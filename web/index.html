@@ -3131,79 +3131,124 @@ let OCMO=null; (function(){ const go=()=>{ if(OCMO) return; OCMO=requestAnimatio
   if(document.body) st(); else document.addEventListener("DOMContentLoaded",st); })();
 function chartBtn(o){ if(!o||!o.token) return ""; const k="c"+(++OCN); OCO[k]=o; if(OCN>4000) OCN=0; return `<button class="pickbtn ocb" style="border-color:#2563eb;color:#93c5fd" onclick="ocOpen(OCO['${k}'])">📈 Chart</button>`; }
 function chartFromCall(id){ const c=CALLMAP.get(id); if(!c){ alert("Call not found — refresh"); return; }
-  ocOpen({symbol:c.symbol,side:c.side,strike:c.strike,expiry:c.expiry,contract:c.contract,token:c.token,exch:c.exch,lot:c.lot,ltp:c.ltp,entry:c.entry,sl:c.sl,targets:c.targets,time:(c.date||"")+" "+String(c.time||"").slice(0,5),ul_trigger:c.ul_trigger||c.trigger,ul_sl:c.ul_sl,from_src:c.source_label||c.source||c.kind}); }
-function ocOpen(o){ OCS={o,tf:"5",d:null,hov:null}; let m=$("ocModal");
-  if(!m){ m=document.createElement("div"); m.id="ocModal"; m.style.cssText="position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,.82);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:18px 8px";
+  ocOpen({symbol:c.symbol,side:c.side,strike:c.strike,expiry:c.expiry,contract:c.contract,token:c.token,exch:c.exch,lot:c.lot,ltp:c.ltp,entry:c.entry,sl:c.sl,targets:c.targets,time:c.date?(c.date+" "+String(c.time||"").slice(0,5)):"",ul_trigger:c.ul_trigger||c.trigger,ul_sl:c.ul_sl,from_src:c.source_label||c.source||c.kind}); }
+/* 📈 v157 SMART STRIKE CHART INTELLIGENCE (V3.0) — all numbers from /api/optchart?an=1 (the strike's own candles + its underlying).
+   Overlays can be switched on/off; nothing is drawn that the engine did not compute; candles are never altered. */
+let OCT=(()=>{ try{ return Object.assign({sr:1,smc:1,prob:1,jp:1,vol:1,vwap:1,plan:1},JSON.parse(localStorage.getItem("ocT")||"{}")); }catch(e){ return {sr:1,smc:1,prob:1,jp:1,vol:1,vwap:1,plan:1}; } })();
+function ocTog(k){ OCT[k]=OCT[k]?0:1; try{ localStorage.setItem("ocT",JSON.stringify(OCT)); }catch(e){} ocDraw(); }
+function ocOpen(o){ OCS={o,tf:"5",d:null,last:null}; let m=$("ocModal");
+  if(!m){ m=document.createElement("div"); m.id="ocModal"; m.style.cssText="position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,.84);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:14px 6px";
     m.onclick=e=>{ if(e.target===m) ocClose(); }; document.body.appendChild(m); }
   m.style.display="flex"; ocDraw(); ocLoad(); }
 function ocClose(){ const m=$("ocModal"); if(m) m.style.display="none"; OCS=null; }
-async function ocLoad(){ if(!OCS) return; const o=OCS.o, tf=OCS.tf;
-  try{ const j=await (await fetch(`/api/optchart?token=${encodeURIComponent(o.token)}&exch=${encodeURIComponent(o.exch||"NFO")}&tf=${tf}`,{cache:"no-store"})).json(); if(OCS&&OCS.o===o&&OCS.tf===tf){ OCS.d=j; ocDraw(); } }
+async function ocLoad(){ if(!OCS) return; const o=OCS.o, tf=OCS.tf, p=o.plan||{};
+  const E=o.entry||p.entry, S=o.sl||p.sl, T=(o.targets||p.targets||[]);
+  const q=new URLSearchParams({token:o.token,exch:o.exch||"NFO",tf,an:"1",sym:o.symbol||"",side:o.side||"CE",lot:o.lot||"",strike:o.strike??"",expiry:o.expiry||""});
+  if(E){ q.set("entry",E); if(S) q.set("sl",S); q.set("tg",T.join(",")); if(o.time) q.set("t0",String(o.time).trim()); }
+  try{ const j=await (await fetch("/api/optchart?"+q.toString(),{cache:"no-store"})).json(); if(OCS&&OCS.o===o&&OCS.tf===tf){ OCS.d=j; ocDraw(); ocAlert(j); } }
   catch(e){ if(OCS){ OCS.d={ok:false,msg:String(e)}; ocDraw(); } } }
+function ocAlert(j){ const A=(j||{}).an||{}; if(!A.ok||!OCS) return; const k=[A.status,(A.jackpot||{}).ladder,(A.traps||[]).join("|")].join("·");
+  if(OCS.last&&OCS.last!==k&&A.signals_on){ const o=OCS.o; toast(`<b>📈 ${esc(A.status)}</b> · ${esc(o.symbol)} ${esc(o.strike??"")} ${esc(o.side)} · ₹${n2(A.px)}<div class="hint">${esc((A.reasons||[]).concat(A.traps||[]).join(" · ")||"status changed")}</div>`,"");
+    if(/JACKPOT|BREAKOUT CONFIRMED|BREAKDOWN|TRAP|FALSE/.test(A.status+" "+(A.traps||[]).join(" "))) speak(`${o.symbol} ${o.strike?Math.round(o.strike):""} ${o.side==="CE"?"call":"put"}. ${A.status.replace(/—/g,"")}.`,true); }
+  OCS.last=k; }
 setInterval(()=>{ if(OCS&&!document.hidden) ocLoad(); },15000);
 function ocTf(tf){ if(!OCS) return; OCS.tf=tf; OCS.d=null; ocDraw(); ocLoad(); }
-function ocPlan(o,K){
-  const E=+(o.entry||(o.plan||{}).entry||o.ltp||0), S=+(o.sl||(o.plan||{}).sl||0)||null, R=S&&E>S?E-S:null;
-  let T=((o.targets||(o.plan||{}).targets||[]).map(Number).filter(x=>x>E)).slice(0,3);
-  const tg=T.map((v,i)=>({n:"T"+(i+1),v,r:R?(v-E)/R:null,kind:"plan"}));
-  if(R) for(let r=tg.length?Math.ceil((tg[tg.length-1].v-E)/R+0.5):2; tg.length<5&&r<=5; r++) tg.push({n:"T"+(tg.length+1),v:+(E+r*R).toFixed(2),r,kind:"R"});
-  const zoneHi=+(E*1.03).toFixed(2);
-  /* status from candles after the call time only (a candle hitting SL and a target together counts as SL — conservative) */
-  const t0=String(o.time||"").trim(); let st="WAIT", hit=null, inAt=null, mfe=null, slAt=null;
-  const after=(K||[]).filter(k=>!t0||k[0]>=t0.replace(/^ /,""));
-  for(const k of after){ if(!inAt){ if(k[3]<=zoneHi&&k[2]>=E*0.97){ inAt=k[0]; } else continue; }
-    if(S&&k[3]<=S){ st="SL HIT"; slAt=k[0]; break; }
-    mfe=Math.max(mfe||0,k[2]); for(const t of tg) if(k[2]>=t.v&&(!hit||t.v>hit.v)) hit=t; }
-  if(st!=="SL HIT") st=!inAt?(after.length&&after[after.length-1][4]>zoneHi?"MISSED":"WAIT"):hit?hit.n+" HIT":"ACTIVE";
-  return {E,S,R,tg,zoneHi,st,hit,inAt,mfe,slAt,t0};
-}
-function ocSVG(o,K,P){ const W=980,H=470,L=8,RM=96,TOP=14,BOT=26, fut=Math.max(8,Math.round(K.length*0.18)), n=K.length+fut, bw=(W-L-RM)/n;
-  const vals=K.flatMap(k=>[k[2],k[3]]).concat([P.E,P.S||P.E,...P.tg.slice(0,3).map(t=>t.v)]).filter(x=>x>0), hi=Math.max(...vals)*1.01, lo=Math.min(...vals)*0.99;
-  const y=v=>TOP+(hi-v)/((hi-lo)||1)*(H-TOP-BOT), x=i=>L+i*bw+bw/2;
-  const i0=Math.max(0,P.t0?K.findIndex(k=>k[0]>=P.t0):K.length-1), xs=x(i0<0?K.length-1:i0)-bw/2, xe=W-RM;
-  let g=""; const step=(hi-lo)/6; for(let v=lo;v<=hi;v+=step) g+=`<line x1="${L}" x2="${W-RM}" y1="${y(v)}" y2="${y(v)}" stroke="#1e293b"/><text x="${W-RM+4}" y="${y(v)+4}" fill="#64748b" font-size="10">${v.toFixed(v<100?2:1)}</text>`;
-  K.forEach((k,i)=>{ if(i&&k[0].slice(0,10)!==K[i-1][0].slice(0,10)) g+=`<line x1="${x(i)-bw/2}" x2="${x(i)-bw/2}" y1="${TOP}" y2="${H-BOT}" stroke="#334155" stroke-dasharray="3 3"/><text x="${x(i)}" y="${H-8}" fill="#64748b" font-size="10">${k[0].slice(5,10)}</text>`;
-    else if(i%Math.max(1,Math.round(n/9))===0) g+=`<text x="${x(i)-12}" y="${H-8}" fill="#64748b" font-size="10">${k[0].slice(11,16)}</text>`; });
-  let box="";
-  if(P.E){ const top=P.tg.length?P.tg[Math.min(2,P.tg.length-1)].v:P.E*1.3;
-    box+=`<rect x="${xs}" y="${y(top)}" width="${xe-xs}" height="${y(P.E)-y(top)}" fill="#16a34a" opacity=".16"/>`;
-    if(P.S) box+=`<rect x="${xs}" y="${y(P.E)}" width="${xe-xs}" height="${y(P.S)-y(P.E)}" fill="#dc2626" opacity=".16"/>
-      <rect x="${xs}" y="${y(P.S+(P.E-P.S)*0.25)}" width="${xe-xs}" height="${y(P.S)-y(P.S+(P.E-P.S)*0.25)}" fill="#dc2626" opacity=".22"/><text x="${xs+4}" y="${y(P.S)-4}" fill="#fca5a5" font-size="10.5">STOP ZONE ${(P.S).toFixed(2)}–${(P.S+(P.E-P.S)*0.25).toFixed(2)}</text>`;
-    box+=`<rect x="${xs}" y="${y(P.zoneHi)}" width="${xe-xs}" height="${Math.max(2,y(P.E)-y(P.zoneHi))}" fill="#16a34a" opacity=".38"/><text x="${xs+4}" y="${y(P.zoneHi)-4}" fill="#86efac" font-size="10.5">ENTRY ZONE ${P.E.toFixed(2)}–${P.zoneHi.toFixed(2)}</text>`;
-    box+=`<line x1="${xs}" x2="${xe}" y1="${y(P.E)}" y2="${y(P.E)}" stroke="#2563eb" stroke-width="2.2"/><rect x="${W-RM}" y="${y(P.E)-9}" width="${RM-2}" height="18" rx="3" fill="#2563eb"/><text x="${W-RM+4}" y="${y(P.E)+4}" fill="#fff" font-size="11" font-weight="700">ENTRY ${P.E.toFixed(2)}</text>`;
-    if(P.S) box+=`<line x1="${xs}" x2="${xe}" y1="${y(P.S)}" y2="${y(P.S)}" stroke="#dc2626" stroke-width="2"/><rect x="${W-RM}" y="${y(P.S)-9}" width="${RM-2}" height="18" rx="3" fill="#dc2626"/><text x="${W-RM+4}" y="${y(P.S)+4}" fill="#fff" font-size="11" font-weight="700">SL ${P.S.toFixed(2)}</text>`;
-    P.tg.forEach(t=>{ if(t.v>hi) return; const done=P.hit&&t.v<=P.hit.v; box+=`<line x1="${xs}" x2="${xe}" y1="${y(t.v)}" y2="${y(t.v)}" stroke="#0f766e" stroke-width="${done?2.4:1.4}" ${t.kind==="R"?'stroke-dasharray="6 4"':""}/><rect x="${W-RM}" y="${y(t.v)-9}" width="${RM-2}" height="18" rx="3" fill="${done?"#16a34a":"#0f766e"}"/><text x="${W-RM+4}" y="${y(t.v)+4}" fill="#fff" font-size="10.5" font-weight="700">${done?"✓ ":""}${t.n} ${t.v.toFixed(2)}${t.r?` ${t.r.toFixed(1)}R`:""}</text>`; });
-    if(i0>=0&&P.t0) box+=`<line x1="${xs}" x2="${xs}" y1="${TOP}" y2="${H-BOT}" stroke="#facc15" stroke-dasharray="4 3"/><text x="${xs+3}" y="${TOP+10}" fill="#facc15" font-size="10.5">call ${esc(P.t0.slice(-5))}</text>`; }
+const OCST={"JACKPOT DETECTED":"#f59e0b","BREAKOUT CONFIRMED":"#22c55e","SUPPORT REVERSAL CONFIRMED":"#22c55e","RESISTANCE TESTING":"#38bdf8","SUPPORT TESTING":"#38bdf8",
+  "CAUTION — WEAK BREAKOUT":"#f97316","BREAKDOWN CONFIRMED":"#ef4444","SKIP":"#ef4444","WATCHING":"#94a3b8","MARKET CLOSED — HISTORICAL ANALYSIS ONLY":"#64748b","STALE DATA — SIGNAL DISABLED":"#ef4444","INSUFFICIENT DATA":"#64748b"};
+function ocSVG(o,K,D){ const A=D.an||{}, W=1000,H=500,L=6,RM=170,TOP=14,VOLH=OCT.vol?58:0,BOT=24, fut=Math.max(6,Math.round(K.length*0.16)), n=K.length+fut, bw=(W-L-RM)/n;
+  const pl=A.plan||null, call=o.entry||(o.plan||{}).entry?{E:+(o.entry||(o.plan||{}).entry),S:+(o.sl||(o.plan||{}).sl||0),T:(o.targets||(o.plan||{}).targets||[]).map(Number)}:null;
+  const lv=[]; (A.zones||[]).forEach(z=>lv.push(z.mid)); if(pl){ lv.push(pl.sl,...pl.entry_zone,...(pl.targets||[]).map(t=>t.v)); } (A.down||[]).forEach(x=>lv.push(x.v)); if(call&&OCT.plan){ lv.push(call.E); if(call.S) lv.push(call.S); }
+  const kv=K.flatMap(k=>[k[2],k[3]]), kh=Math.max(...kv), kl=Math.min(...kv), span=kh-kl||1;
+  const inView=v=>v&&v<=kh+span*0.6&&v>=kl-span*0.4, all=kv.concat(lv.filter(inView)), hi=Math.max(...all)*1.005, lo=Math.min(...all)*0.995;
+  const y=v=>TOP+(hi-v)/((hi-lo)||1)*(H-TOP-BOT-VOLH), x=i=>L+i*bw+bw/2, xe=W-RM, tIdx=t=>{ const i=K.findIndex(k=>k[0]>=t); return i<0?(t>K[K.length-1][0]?K.length-1:-1):i; };
+  let g="", ov="", tags=[]; const tag=(v,txt,bg,fg)=>{ if(v>=lo&&v<=hi) tags.push({y:y(v),txt,bg,fg:fg||"#fff"}); };
+  const step=(hi-lo)/6; for(let v=lo;v<=hi;v+=step) g+=`<line x1="${L}" x2="${xe}" y1="${y(v)}" y2="${y(v)}" stroke="#172033"/><text x="${xe+128}" y="${y(v)+4}" fill="#475569" font-size="9.5">${v.toFixed(v<100?2:1)}</text>`;
+  K.forEach((k,i)=>{ if(i&&k[0].slice(0,10)!==K[i-1][0].slice(0,10)) g+=`<line x1="${x(i)-bw/2}" x2="${x(i)-bw/2}" y1="${TOP}" y2="${H-BOT}" stroke="#334155" stroke-dasharray="3 3"/><text x="${x(i)+2}" y="${H-7}" fill="#94a3b8" font-size="10">${k[0].slice(5,10)}</text>`;
+    else if(i%Math.max(1,Math.round(n/8))===0&&!(K[i+2]&&K[i+2][0].slice(0,10)!==k[0].slice(0,10))) g+=`<text x="${x(i)-12}" y="${H-7}" fill="#64748b" font-size="10">${k[0].slice(11,16)}</text>`; });
+  if(OCT.vol&&K.some(k=>k[5])){ const vm=Math.max(...K.map(k=>k[5]||0))||1; K.forEach((k,i)=>{ const h=(k[5]||0)/vm*(VOLH-6); g+=`<rect x="${x(i)-bw*0.36}" y="${H-BOT-h}" width="${Math.max(1,bw*0.72)}" height="${h}" fill="${k[4]>=k[1]?"#14532d":"#7f1d1d"}" opacity=".85"/>`; }); }
+  if(A.decision&&OCT.sr) ov+=`<rect x="${L}" y="${y(A.decision.hi)-3}" width="${xe-L}" height="${Math.max(6,y(A.decision.lo)-y(A.decision.hi)+6)}" fill="#f59e0b" opacity=".13"/><text x="${L+4}" y="${y(A.decision.hi)-5}" fill="#fbbf24" font-size="10">DECISION ZONE</text>`;
+  if(OCT.smc){ const S=A.structure||{}; (S.fvg||[]).forEach(f=>{ const i=tIdx(f.t); if(i<0) return; ov+=`<rect x="${x(i)}" y="${y(f.top)}" width="${xe-x(i)}" height="${Math.max(2,y(f.bot)-y(f.top))}" fill="${f.kind==="bull"?"#8b5cf6":"#ec4899"}" opacity=".13"/><text x="${x(i)+2}" y="${y(f.top)+9}" fill="#c4b5fd" font-size="9">FVG</text>`; });
+    (S.obs||[]).forEach(b=>{ const i=tIdx(b.t); if(i<0) return; ov+=`<rect x="${x(i)-bw/2}" y="${y(b.top)}" width="${xe-x(i)}" height="${Math.max(2,y(b.bot)-y(b.top))}" fill="${b.dir==="bull"?"#0ea5e9":"#f43f5e"}" opacity=".12" stroke="${b.dir==="bull"?"#0ea5e9":"#f43f5e"}" stroke-opacity=".4"/><text x="${x(i)}" y="${y(b.bot)-2}" fill="#7dd3fc" font-size="9">OB</text>`; });
+    (S.labels||[]).forEach(p=>{ const i=tIdx(p.t); if(i<0) return; const up=p.lab==="HH"||p.lab==="LH"; ov+=`<text x="${x(i)-8}" y="${up?y(p.p)-6:y(p.p)+13}" fill="${p.lab[1]==="H"&&p.lab[0]==="H"||p.lab==="HL"?"#4ade80":"#f87171"}" font-size="10" font-weight="700">${p.lab}</text>`; });
+    (S.events||[]).forEach(e=>{ const i=tIdx(e.t); if(i<0) return; const c=e.dir==="bull"?"#22c55e":"#ef4444";
+      if(/SWEEP/.test(e.kind)) ov+=`<text x="${x(i)-4}" y="${y(e.p)+(e.dir==="bull"?14:-4)}" fill="${c}" font-size="12" font-weight="800"><title>${e.kind} ₹${e.p}</title>✕</text>`;
+      else if(e.kind==="RETEST") ov+=`<text x="${x(i)-4}" y="${y(e.p)+4}" fill="#facc15" font-size="11">◆</text>`;
+      else ov+=`<line x1="${Math.max(L,x(i)-bw*8)}" x2="${x(i)}" y1="${y(e.p)}" y2="${y(e.p)}" stroke="${c}" stroke-dasharray="4 3"/><text x="${Math.max(L,x(i)-bw*8)}" y="${y(e.p)-3}" fill="${c}" font-size="9.5" font-weight="700">${e.kind}</text>`; }); }
+  const taken=[...(pl?[pl.sl,...(pl.targets||[]).map(t=>t.v),(A.breakout||{}).level]:[]),...(A.down||[]).map(x=>x.v)].filter(Boolean);
+  if(OCT.sr) (A.zones||[]).forEach(z=>{ if(!inView(z.mid)||taken.some(v=>Math.abs(v-z.mid)<=Math.max(0.05,z.mid*0.0015))) return; const R=z.kind!=="S", col=R?(z.major?"#ef4444":"#fca5a5"):(z.major?"#22c55e":"#86efac");
+    ov+=`<line x1="${L}" x2="${xe}" y1="${y(z.mid)}" y2="${y(z.mid)}" stroke="${col}" stroke-width="${z.major?1.8:1}" ${z.major?"":'stroke-dasharray="5 4"'} opacity=".9"/>`;
+    const rj=(A.rejection||{})[R?"R":"S"]; const extra=rj&&rj.ok&&Math.abs(rj.level-z.mid)<0.01?(R?` · rej ${rj.rejection}%`:` · bounce ${rj.bounce}%`):"";
+    tag(z.mid,`${z.major?"MAJ":"min"} ${R?"R":"S"} ${z.mid.toFixed(2)}${z.touches>1?` ${z.touches}×`:""}${extra}`,R?(z.major?"#991b1b":"#7f1d1d"):(z.major?"#166534":"#14532d")); });
+  const glow=`<defs><filter id="ocg" x="-5%" y="-50%" width="110%" height="200%"><feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`;
+  if(pl){ const bt=A.breakout; if(bt) { ov+=`<line x1="${L}" x2="${xe}" y1="${y(bt.level)}" y2="${y(bt.level)}" stroke="#3b82f6" stroke-width="2"/>`; tag(bt.level,`BREAKOUT ${(+bt.level).toFixed(2)}`,"#1d4ed8"); }
+    const i0=Math.max(0,tIdx(bt?bt.t:K[K.length-1][0])), xs=x(i0)-bw/2;
+    ov+=`<rect x="${xs}" y="${y(pl.entry_zone[1])}" width="${xe-xs}" height="${Math.max(3,y(pl.entry_zone[0])-y(pl.entry_zone[1]))}" fill="#16a34a" opacity=".35"/><text x="${xs+3}" y="${y(pl.entry_zone[1])-3}" fill="#86efac" font-size="9.5">ENTRY ZONE ${pl.entry_zone[0]}–${pl.entry_zone[1]}</text>`;
+    ov+=`<line x1="${xs}" x2="${xe}" y1="${y(pl.sl)}" y2="${y(pl.sl)}" stroke="#dc2626" stroke-width="2"/>`; tag(pl.sl,`SL ${(+pl.sl).toFixed(2)}`,"#dc2626");
+    if(OCT.prob||true) (pl.targets||[]).forEach(t=>{ ov+=`<line x1="${xs}" x2="${xe}" y1="${y(t.v)}" y2="${y(t.v)}" stroke="#4ade80" stroke-width="2" filter="url(#ocg)" opacity=".95"/>`;
+      tag(t.v,`${t.n} ${t.v.toFixed(2)}${OCT.prob?(t.p!=null?` · ${t.p}%`:" · n/a"):""}`,"#15803d"); }); }
+  (A.down||[]).forEach(s=>{ ov+=`<line x1="${L}" x2="${xe}" y1="${y(s.v)}" y2="${y(s.v)}" stroke="#f87171" stroke-width="2" filter="url(#ocg)"/>`; tag(s.v,`${s.n} ${s.v.toFixed(2)}`,"#b91c1c"); });
+  if(call&&OCT.plan&&call.E){ const C=A.call||{}, t0=String(o.time||"").trim(), i0=t0?tIdx(t0):-1, xs=i0>=0?x(i0)-bw/2:x(K.length-1);
+    const top=call.T.length?Math.max(...call.T.filter(v=>v<=hi)):call.E*1.2;
+    ov+=`<rect x="${xs}" y="${y(Math.min(top,hi))}" width="${xe-xs}" height="${Math.max(0,y(call.E)-y(Math.min(top,hi)))}" fill="#16a34a" opacity=".09"/>`;
+    if(call.S) ov+=`<rect x="${xs}" y="${y(call.E)}" width="${xe-xs}" height="${Math.max(0,y(call.S)-y(call.E))}" fill="#dc2626" opacity=".09"/>`;
+    ov+=`<line x1="${xs}" x2="${xe}" y1="${y(call.E)}" y2="${y(call.E)}" stroke="#60a5fa" stroke-dasharray="6 3" stroke-width="1.6"/>`; tag(call.E,`CALL ENTRY ${call.E.toFixed(2)}`,"#2563eb");
+    if(call.S) tag(call.S,`CALL SL ${call.S.toFixed(2)}`,"#b91c1c");
+    call.T.forEach((v,k)=>{ if(inView(v)){ ov+=`<line x1="${xs}" x2="${xe}" y1="${y(v)}" y2="${y(v)}" stroke="#0f766e" stroke-dasharray="3 3"/>`; tag(v,`call T${k+1} ${v.toFixed(2)}`,"#0f766e"); } });
+    if(i0>=0) ov+=`<line x1="${xs}" x2="${xs}" y1="${TOP}" y2="${H-BOT}" stroke="#facc15" stroke-dasharray="4 3"/><text x="${xs+3}" y="${TOP+10}" fill="#facc15" font-size="10">call ${esc(t0.slice(-5))}</text>`;
+    (C.events||[]).forEach(e=>{ const i=tIdx(e.t); if(i<0) return; const k=K[i]; const m=/SL/.test(e.s)?["✖","#ef4444",y(k[3])+14]:/ENTRY/.test(e.s)?["▲","#60a5fa",y(k[3])+14]:["●","#22c55e",y(k[2])-6];
+      ov+=`<text x="${x(i)-5}" y="${m[2]}" fill="${m[1]}" font-size="13" font-weight="800">${m[0]}</text>`; }); }
+  if(OCT.vwap&&(A.vwap||[]).length){ const pts=A.vwap.map(([t,v])=>{ const i=K.findIndex(k=>k[0]===t); return i>=0?`${x(i)},${y(v)}`:null; }).filter(Boolean); if(pts.length>1) ov+=`<polyline points="${pts.join(" ")}" fill="none" stroke="#a78bfa" stroke-width="1.3" opacity=".85"/>`; }
   const c=K.map((k,i)=>{ const up=k[4]>=k[1], col=up?"#22c55e":"#ef4444"; return `<line x1="${x(i)}" x2="${x(i)}" y1="${y(k[2])}" y2="${y(k[3])}" stroke="${col}"/><rect x="${x(i)-bw*0.36}" y="${y(Math.max(k[1],k[4]))}" width="${Math.max(1,bw*0.72)}" height="${Math.max(1,Math.abs(y(k[1])-y(k[4])))}" fill="${col}"/>`; }).join("");
-  const last=K[K.length-1], ly=last?y(last[4]):0;
-  const busy=[P.E,P.S].concat(P.tg.map(t=>t.v)).filter(v=>v&&v<=hi).some(v=>Math.abs(y(v)-ly)<19), lx=busy?W-RM-RM:W-RM;   /* don't hide a target tag */
-  const lp=last?`<line x1="${L}" x2="${W-RM}" y1="${ly}" y2="${ly}" stroke="#e2e8f0" stroke-dasharray="2 3" opacity=".5"/><rect x="${lx}" y="${ly-9}" width="${RM-2}" height="18" rx="3" fill="#e2e8f0"/><text x="${lx+4}" y="${ly+4}" fill="#0b1220" font-size="11" font-weight="700">LTP ${last[4].toFixed(2)}</text>`:"";
+  const last=K[K.length-1]; tag(last[4],`LTP ${last[4].toFixed(2)}`,"#e2e8f0","#0b1220");
+  /* right-hand labels: keep the true price line, push tags apart so nothing overlaps */
+  tags.forEach(t=>t.y0=t.y); tags.sort((a,b)=>a.y-b.y); for(let i=1;i<tags.length;i++) if(tags[i].y-tags[i-1].y<15) tags[i].y=tags[i-1].y+15;
+  const over=tags.length?tags[tags.length-1].y-(H-BOT-VOLH):0; if(over>0) tags.forEach(t=>t.y-=over);    /* keep the stack inside the chart */
+  const lab=tags.map(t=>`${Math.abs(t.y-t.y0)>3?`<line x1="${xe-10}" x2="${xe+2}" y1="${t.y0}" y2="${t.y}" stroke="${t.bg}" stroke-width="1.2"/>`:""}<rect x="${xe+2}" y="${t.y-7.5}" width="${RM-4}" height="15" rx="3" fill="${t.bg}"/><text x="${xe+6}" y="${t.y+4}" fill="${t.fg}" font-size="9.8" font-weight="700">${esc(t.txt)}</text>`).join("");
   OCS.geo={L,bw,n:K.length};
-  return `<svg id="ocSvg" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:#0b1220;border-radius:10px;cursor:crosshair" onmousemove="ocHover(event)" onmouseleave="ocHover(null)">${g}${box}${c}${lp}<g id="ocCross"></g></svg>`; }
-function ocHover(ev){ const g=$("ocCross"), out=$("ocOhlc"); if(!g||!OCS||!OCS.d||!OCS.d.candles) return; if(!ev){ g.innerHTML=""; return; }
-  const sv=$("ocSvg"), r=sv.getBoundingClientRect(), vx=(ev.clientX-r.left)/r.width*980, i=Math.floor((vx-OCS.geo.L)/OCS.geo.bw), K=OCS.d.candles;
+  const jp=OCT.jp&&(A.jackpot||{}).ok;
+  return `<svg id="ocSvg" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:#0b1220;border-radius:10px;cursor:crosshair;${jp?"box-shadow:0 0 0 3px #f59e0b,0 0 22px #f59e0b;":""}" onmousemove="ocHover(event)" onmouseleave="ocHover(null)">${glow}${g}${ov}${c}${lab}<g id="ocCross"></g></svg>`; }
+function ocHover(ev){ const g=$("ocCross"), out=$("ocOhlc"); if(!g||!OCS||!OCS.d||!OCS.d.candles||!OCS.geo) return; if(!ev){ g.innerHTML=""; return; }
+  const sv=$("ocSvg"), r=sv.getBoundingClientRect(), vx=(ev.clientX-r.left)/r.width*1000, i=Math.floor((vx-OCS.geo.L)/OCS.geo.bw), K=OCS.d.candles;
   if(i<0||i>=K.length){ g.innerHTML=""; return; } const k=K[i], xx=OCS.geo.L+i*OCS.geo.bw+OCS.geo.bw/2;
-  g.innerHTML=`<line x1="${xx}" x2="${xx}" y1="14" y2="444" stroke="#94a3b8" stroke-dasharray="2 2"/>`;
+  g.innerHTML=`<line x1="${xx}" x2="${xx}" y1="14" y2="476" stroke="#94a3b8" stroke-dasharray="2 2"/>`;
   if(out) out.innerHTML=`${esc(k[0])} · O ${k[1]} · H <b class="up">${k[2]}</b> · L <b class="dn">${k[3]}</b> · C <b>${k[4]}</b>${k[5]?` · vol ${Number(k[5]).toLocaleString("en-IN")}`:""}`; }
-function ocDraw(){ const m=$("ocModal"); if(!m||!OCS) return; const o=OCS.o, D=OCS.d, K=(D&&D.candles)||[], P=ocPlan(o,K);
-  const SC={"WAIT":["#f59e0b","WAIT — entry zone not traded since the call"],"MISSED":["#94a3b8","MISSED — premium ran above the entry zone; don't chase"],"ACTIVE":["#38bdf8","ACTIVE — traded in the entry zone, targets not hit yet"],"SL HIT":["#ef4444","SL HIT"+(P.slAt?" at "+P.slAt.slice(-5):"")]}[P.st]||["#22c55e",`${P.st} — price reached the green box ✓`];
-  const L=+(o.lot||0), cost=L&&P.E?Math.round(47+0.0015*P.E*L*2):null, perLot=P.R&&L?Math.round(P.R*L+(cost||0)):null, lots=perLot?Math.floor(2500/perLot):null;
-  const sp=D&&D.bid&&D.ask?((D.ask-D.bid)/((D.ask+D.bid)/2)*100):null;
-  m.innerHTML=`<div style="width:min(1060px,100%);background:#0f172a;border:2px solid #2563eb;border-radius:14px;padding:12px;color:#e2e8f0;box-shadow:0 10px 40px rgba(0,0,0,.6)">
-   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-    <div><b style="font-size:18px" class="${o.side==="CE"?"up":"dn"}">${symIcon(o.symbol,22)}${esc(o.symbol)} ${o.strike!=null?n2(o.strike):""} ${esc(o.side||"")}</b> <span class="hint">exp ${esc(o.expiry||"–")} · ${esc(o.exch||"NFO")} · option premium chart · ${esc(o.from_src||"")}</span></div>
-    <div style="display:flex;gap:6px;align-items:center">${["1","5","15"].map(t=>`<button class="pickbtn" style="${OCS.tf===t?"background:#2563eb;color:#fff":""}" onclick="ocTf('${t}')">${t}m</button>`).join("")}<button class="pickbtn" onclick="ocClose()">✕</button></div></div>
-   <div style="margin:6px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b style="background:${SC[0]};color:#0b1220;border-radius:7px;padding:3px 10px;font-size:14px">${esc(P.st)}</b><span>${esc(SC[1])}</span>${P.mfe&&P.E?`<span class="hint">best since entry ₹${n2(P.mfe)} (${((P.mfe/P.E-1)*100).toFixed(1)}%)</span>`:""}</div>
-   ${!D?'<div class="hint" style="padding:30px;text-align:center">⏳ loading strike candles…</div>':!D.ok?`<div class="cwarn">${esc(D.msg||"no data")}</div>`:ocSVG(o,K,P)}
+const ocChk=v=>v===true?'<b class="up">✓</b>':v===false?'<b class="dn">✗</b>':'<span class="hint">–</span>';
+function ocPanel(o,D){ const A=D.an||{}, Q=A.quality||{}, J=A.jackpot||{}, pl=A.plan, RJ=A.rejection||{}, U=A.underlying, M=A.mtf||{}, BT=(A.backtest||{}), C=A.call, G=A.greeks||{};
+  const sc=Q.score??0, scc=sc>=90?"#f59e0b":sc>=80?"#22c55e":sc>=70?"#a3e635":sc>=50?"#facc15":"#ef4444", lad=["WATCH","DEVELOPING","CONFIRMED","ACTIVE","TARGET HIT"];
+  const box=(t,h,st)=>`<div class="cpbox" style="${st||""}"><b>${t}</b>${h}</div>`, bts=b=>b&&b.n?`${b.n} signals · T1 ${b.t1}%${b.t2!=null?` · T2 ${b.t2}%`:""}${b.t3!=null?` · T3 ${b.t3}%`:""} · SL ${b.sl}% · false ${b.false}% · ${b.exp_r>0?"+":""}${b.exp_r}R/trade · PF ${b.pf??"–"} · DD ${b.max_dd_r}R · ${b.bars} bars avg`:"no signals";
+  const pnames={structure:"structure",sr:"S/R",volume:"volume",oi:"OI",underlying:"underlying",vwap:"VWAP",momentum:"momentum",spread:"spread"};
+  return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:7px;margin-top:7px;font-size:12px">
+   ${J.ok&&OCT.jp?box(`<span style="color:#f59e0b;font-size:15px">⚡ JACKPOT SETUP DETECTED</span>`,`<div>AI quality <b style="color:#f59e0b">${sc}/100</b> · breakout <b>${esc((A.breakout||{}).strength||"–")}</b> · volume <b>${A.rvol??"–"}×</b></div><div>OI ${esc((A.oi||{}).read||"n/a")} · entry ${pl&&!pl.chase?"valid":"wait for retest"} · risk ${pl&&!pl.skip?"within ₹2,500":"over limit"} · targets ${pl&&(pl.targets||[]).some(t=>t.p!=null)?"with probabilities":"probability n/a"}</div><div class="hint">quality score ≠ win probability · no 2×/5× promise</div>`,"border:2px solid #f59e0b;background:rgba(245,158,11,.12)"):""}
+   ${box("AI setup quality",`<div style="display:flex;align-items:center;gap:8px"><b style="font-size:26px;color:${scc}">${sc}</b><div><b style="color:${scc}">${esc(Q.class||"")}</b><div class="hint">scored on ${Q.possible||0}/100 available pts${M.conflict?" · −10 timeframe conflict":""}</div></div></div>
+     <div>${Object.entries(Q.parts||{}).map(([k,v])=>`<div style="display:flex;align-items:center;gap:6px"><span class="hint" style="width:74px">${pnames[k]||k}</span><div style="flex:1;height:6px;background:#1e293b;border-radius:3px"><div style="width:${(v/((Q.max||{})[k]||1))*100}%;height:6px;background:${scc};border-radius:3px"></div></div><small>${v}/${(Q.max||{})[k]}</small></div>`).join("")}</div><div class="hint">a quality score, not a probability of profit</div>`)}
+   ${box("⚡ Jackpot ladder",`<div style="display:flex;gap:3px;flex-wrap:wrap;margin:3px 0">${lad.map(s=>`<span style="padding:1px 6px;border-radius:5px;font-size:10.5px;${J.ladder===s?"background:#f59e0b;color:#0b1220;font-weight:800":"background:#1e293b;color:#64748b"}">${s}</span>`).join("")}${["WEAKENING","INVALIDATED"].includes(J.ladder)?`<span style="padding:1px 6px;border-radius:5px;background:#7f1d1d;color:#fff;font-size:10.5px">${J.ladder}</span>`:""}</div>
+     <details><summary class="hint">mandatory (all needed + score ≥ 90)</summary>${Object.entries(J.mandatory||{}).map(([k,v])=>`<div>${ocChk(v)} ${esc(k)}</div>`).join("")}</details>
+     <details><summary class="hint">early watch signs</summary>${Object.entries(J.early||{}).map(([k,v])=>`<div>${ocChk(v)} ${esc(k)}</div>`).join("")}</details>`)}
+   ${box("Breakout / support engine",`<div style="margin:2px 0"><b style="color:${OCST[A.state]||"#e2e8f0"}">${esc(A.state||"–")}</b>${A.support_state&&A.support_state!==A.state&&!A.breakout?` · <span class="hint">${esc(A.support_state)}</span>`:""}</div>${A.breakout?`<div class="hint">level ₹${n2(A.breakout.level)} · ${esc(A.breakout.t.slice(-5))} · strength <b>${esc(A.breakout.strength)}</b></div>`+Object.entries(A.breakout.checks||{}).map(([k,v])=>`<div>${ocChk(v)} ${esc(k)}</div>`).join(""):'<div class="hint">no breakout on the last closed candles</div>'}`)}
+   ${box("🎯 Targets & probability",pl?`<div class="hint">${esc(pl.type)} plan · horizon <b>${esc(pl.horizon)}</b> · ${esc(pl.p_from||"")} · ${esc(pl.p_basis||"")}</div>${(pl.targets||[]).map((t,k)=>`<div>${t.n} <b class="up">₹${n2(t.v)}</b>${t.major?" (major)":""} · ${(pl.rr||[])[k]??"–"}R · ${t.p!=null?`<b>${t.p}%</b> reach before SL <span class="hint">(${t.samples} samples)</span>${t.p_cal!=null?` · calibrated ${t.p_cal}%`:""}`:'<span style="color:#fbbf24">PROBABILITY UNAVAILABLE — INSUFFICIENT DATA</span>'}</div>`).join("")}<div class="hint">only real levels above — never invented; T1 ≥ T2 ≥ T3</div>`
+       :`<div class="hint">no confirmed setup → no plan. ${A.state==="RESISTANCE TESTING"&&(A.zones||[]).find(z=>z.kind==="R")?`Wait: a 5-min close above ₹${n2((A.zones||[]).filter(z=>z.kind==="R").sort((a,b)=>a.mid-b.mid)[0].hi)} with volume ≥ 1.3×.`:""}</div>`+((A.down||[]).length?`<div style="color:#f87171">Downside: ${(A.down||[]).map(s=>`${s.n} ₹${n2(s.v)}`).join(" · ")}</div>`:""))}
+   ${box("Rejection risk",`${RJ.R?`<div>R ₹${n2(RJ.R.level)}: ${RJ.R.ok?`breakout <b class="up">${RJ.R.breakout}%</b> · rejection <b style="color:${RJ.R.rejection>=50?"#ef4444":RJ.R.rejection>=35?"#f59e0b":"#e2e8f0"}">${RJ.R.rejection}%</b> · unresolved ${RJ.R.unresolved}%`:`<span class="hint">insufficient tests (${RJ.R.n})</span>`}</div>`:""}${RJ.S?`<div>S ₹${n2(RJ.S.level)}: ${RJ.S.ok?`bounce <b class="up">${RJ.S.bounce}%</b> · break <b class="dn">${RJ.S.break}%</b> · unresolved ${RJ.S.unresolved}%`:`<span class="hint">insufficient tests (${RJ.S.n})</span>`}</div>`:""}<div class="hint">past tests of similar-strength levels on this strike · window ${esc(RJ.window||"")} · ${(RJ.R||{}).n||0}+${(RJ.S||{}).n||0} tests · different event from target-hit</div>`)}
+   ${box("Plan & risk (₹2,500)",pl?`<div>Entry zone ₹${n2(pl.entry_zone[0])}–₹${n2(pl.entry_zone[1])} · SL <b class="dn">₹${n2(pl.sl)}</b></div><div class="hint">${esc(pl.basis)}</div><div>Risk/lot ${pl.risk_lot!=null?`<b>₹${Number(pl.risk_lot).toLocaleString("en-IN")}</b> (incl. ≈₹${pl.costs} costs+slippage, entry ₹${n2(pl.ref_entry)})`:"pending lot size"}</div>${pl.skip?`<div><b style="background:#dc2626;color:#fff;border-radius:5px;padding:1px 7px">${esc(pl.skip)}</b></div>`:""}${pl.chase?`<div style="color:#fbbf24">${esc(pl.chase)}</div>`:""}<div class="hint">stop not guaranteed — gaps / slippage can lose more</div>`:'<div class="hint">no structure plan until a breakout / support reversal is confirmed</div>')}
+   ${C?box("Original call plan (never rewritten)",`<div>Status <b>${esc(C.status)}</b>${C.best?` · best ₹${n2(C.best)}`:""}</div>${(C.events||[]).map(e=>`<div>${tBox(e.t)}<b>${esc(e.s)}</b> <span class="hint">${esc(e.why)}</span></div>`).join("")||'<div class="hint">no event since the call yet</div>'}${C.trail&&C.trail.why?`<div style="margin-top:3px">SL: original <b>₹${n2(C.trail.original_sl)}</b>${C.trail.suggested_sl?` → suggested <b class="up">₹${n2(C.trail.suggested_sl)}</b>`:""} <div class="hint">${esc(C.trail.why)}</div></div>`:""}`):""}
+   ${box("Timeframes & underlying",`<div>${["1M","5M","15M","1H"].map(k=>`${k}: <b style="color:${M[k]==="Bullish"?"#4ade80":M[k]==="Bearish"?"#f87171":"#94a3b8"}">${M[k]||"n/a"}</b>`).join(" · ")}</div><div>Overall premium: <b>${esc(M.overall||"–")}</b>${M.conflict?' · <b class="dn">conflict</b>':""}</div>${U?`<div style="margin-top:3px">${esc(o.symbol)} ${n2(U.px)} · 15m <b>${esc(U.t15||"–")}</b> · 1h <b>${esc(U.t60||"–")}</b> · ${U.above_vwap?"above":"below"} VWAP ${n2(U.vwap)} · ${esc(U.brk)} · ${U.aligned?'<b class="up">supports</b>':'<b class="dn">does not support</b>'} a long ${esc(o.side)}</div>`:'<div class="hint">underlying data unavailable</div>'}`)}
+   ${box("Warnings & reasons",`${(A.traps||[]).map(t=>`<div><b style="background:${/TRAP|FALSE|REJECTION|DECAY/.test(t)?"#dc2626":"#d97706"};color:#fff;border-radius:5px;padding:0 6px;font-size:11px">${esc(t)}</b></div>`).join("")}${(A.warn||[]).map(w=>`<div style="color:#fbbf24">⚠ ${esc(w)}</div>`).join("")}${(A.reasons||[]).map(r=>`<div class="up">✓ ${esc(r)}</div>`).join("")}${!(A.traps||[]).length&&!(A.warn||[]).length&&!(A.reasons||[]).length?'<div class="hint">nothing notable</div>':""}`)}
+   ${box("Option data",`<div>LTP ₹${n2(D.ltp??A.px)} · bid ₹${n2(D.bid)} / ask ₹${n2(D.ask)}${A.spread!=null?` · spread <b style="color:${A.spread>3?"#ef4444":"#e2e8f0"}">${A.spread}%</b>`:""}</div><div>OI ${D.oi?Number(D.oi).toLocaleString("en-IN"):"–"}${A.oi?` · ${A.oi.oi_chg>0?"+":""}${A.oi.oi_chg}% since ${esc(A.oi.since)} → ${esc(A.oi.read)}`:" · change n/a"}</div>${G.iv?`<div>IV ${G.iv}% · Δ ${G.delta} · Γ ${G.gamma} · θ ₹${G.theta}/day (${G.theta_pct}%) · vega ${G.vega} <span class="hint">(Black-Scholes model estimate)</span></div>`:'<div class="hint">greeks unavailable</div>'}<div class="hint">volume ${A.rvol??"–"}× — ${esc(A.rvol_note||"")}</div>`)}
+   ${box("📊 Backtest on this strike",`<div class="hint">${esc(BT.period||"no history")} · breakout method replayed on past bars</div><div>All: ${bts(BT.all)}</div><div>Out-of-sample (last 40 %): ${bts(BT.oos)}</div><div>Jackpot-like subset: ${bts(BT.jackpot_like)}</div><details><summary class="hint">rules</summary><div class="hint">${esc(BT.note||"")}</div></details>${(D.calib||{}).n?`<div style="margin-top:3px"><b>Calibration</b> (logged live predictions, ${D.calib.n} target checks): ${(D.calib.rows||[]).map(r=>`${r.bucket} → ${r.actual}% (${r.n})`).join(" · ")}</div>`:'<div class="hint">calibration: no scored live predictions yet</div>'}`)}
+   ${(D.alerts||[]).length?box("🔔 Alerts on this strike",(D.alerts||[]).map(a=>`<div>${tBox(a.t)}<b>${esc(a.status)}</b> <span class="hint">₹${n2(a.px)} · ${esc(a.why)}</span></div>`).join("")):""}
+  </div>`; }
+function ocDraw(){ const m=$("ocModal"); if(!m||!OCS) return; const o=OCS.o, D=OCS.d, K=(D&&D.candles)||[], A=(D&&D.an)||{};
+  const st=A.status||(D&&!D.ok?"INSUFFICIENT DATA":"…"), sc=OCST[st]||"#22c55e";
+  const togs=[["sr","AUTO S/R"],["smc","SMART MONEY"],["prob","PROBABILITY"],["jp","JACKPOT"],["vol","VOLUME"],["vwap","VWAP"],["plan","CALL PLAN"]];
+  m.innerHTML=`<div style="width:min(1120px,100%);background:#0f172a;border:2px solid ${(A.jackpot||{}).ok?"#f59e0b":"#2563eb"};border-radius:14px;padding:10px;color:#e2e8f0;box-shadow:0 10px 40px rgba(0,0,0,.6)">
+   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+    <div><b style="font-size:18px" class="${o.side==="CE"?"up":"dn"}">${symIcon(o.symbol,22)}${esc(o.symbol)} ${o.strike!=null?n2(o.strike):""} ${esc(o.side||"")}</b> <b style="font-size:16px">₹${n2((D||{}).ltp??A.px)}</b> <span class="hint">exp ${esc(o.expiry||"–")} · ${esc(o.exch||"NFO")} · ${esc(OCS.tf==="60"?"1H":OCS.tf+"m")} · ${D&&D.time?"as of "+esc(D.time)+" IST":""} · ${esc(o.from_src||"")}</span></div>
+    <div style="display:flex;gap:5px;align-items:center">${[["1","1 MIN"],["5","5 MIN"],["15","15 MIN"],["60","1 HOUR"]].map(([t,l])=>`<button class="pickbtn" style="${OCS.tf===t?"background:#2563eb;color:#fff":""}" onclick="ocTf('${t}')">${l}</button>`).join("")}<button class="pickbtn" onclick="ocClose()">✕</button></div></div>
+   <div style="margin:5px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b style="background:${sc};color:#0b1220;border-radius:7px;padding:3px 10px;font-size:14px">${esc(st)}</b>${A.data_state&&A.data_state!=="LIVE"?`<b style="color:#fbbf24">${esc(A.data_state)}</b>`:""}${(A.traps||[]).slice(0,2).map(t=>`<b style="background:#dc2626;color:#fff;border-radius:6px;padding:2px 8px;font-size:12px">${esc(t)}</b>`).join("")}<span class="hint">${esc(A.version||"")}</span></div>
+   <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:5px">${togs.map(([k,l])=>`<button class="pickbtn" style="font-size:11px;padding:2px 8px;${OCT[k]?"background:#1e3a8a;color:#bfdbfe;border-color:#3b82f6":"opacity:.55"}" onclick="ocTog('${k}')">${l}</button>`).join("")}</div>
+   ${!D?'<div class="hint" style="padding:30px;text-align:center">⏳ loading strike candles + running the intelligence engine…</div>':!D.ok?`<div class="cwarn">${esc(D.msg||"no data")}</div>`:ocSVG(o,K,D)}
    <div id="ocOhlc" class="hint" style="min-height:16px;margin-top:3px">hover the chart for O / H / L / C</div>
-   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:6px 14px;margin-top:6px;font-size:12.5px">
-    <div class="cpbox"><b>Plan (premium)</b><div>🔵 Entry trigger <b>₹${n2(P.E)}</b> · 🟩 zone ₹${n2(P.E)}–₹${n2(P.zoneHi)}</div><div>🔴 SL <b>${P.S?"₹"+n2(P.S):"pending — no stop given"}</b>${P.R?` · risk/unit ₹${n2(P.R)}`:""}</div>
-      <div>${P.tg.map(t=>`<span style="color:${P.hit&&t.v<=P.hit.v?"#4ade80":"#5eead4"}">${t.n} ₹${n2(t.v)}${t.r?` (${t.r.toFixed(1)}R${t.kind==="R"?" plan":""})`:""}</span>`).join(" · ")||"targets N/A"}</div><div class="hint">T4/T5 dashed = R-multiple planning levels, not observed resistance.</div></div>
-    <div class="cpbox"><b>Underlying (separate)</b><div>Trigger ${o.ul_trigger?n2(o.ul_trigger):"N/A"} · invalidation ${o.ul_sl?n2(o.ul_sl):"N/A"}</div><div class="hint">premium SL is the operative exit; if the stock crosses its invalidation first, exit too.</div><div class="hint">plan valid for today's session — review fresh next day.</div></div>
-    <div class="cpbox"><b>Risk (₹2,500 max)</b><div>Lot ${L||"pending"}${perLot?` · planned loss/lot ≈ ₹${perLot.toLocaleString("en-IN")} (incl. ≈₹${cost} costs)`:""}</div><div>${lots===null?"sizing pending":lots>=1?`<b class="up">${lots} lot${lots>1?"s":""} fit</b> the ₹2,500 limit`:'<b class="dn">no lot fits ₹2,500</b> — skip or a cheaper strike'}</div><div class="hint">a stop is not guaranteed — gaps / spread can fill worse.</div></div>
-    <div class="cpbox"><b>Data</b><div>${D&&D.ok?`${esc(D.source)} · ${esc(OCS.tf)}m · as of ${esc(D.time)} IST`:"–"}</div><div>LTP ₹${n2((D||{}).ltp)} · bid ₹${n2((D||{}).bid)} / ask ₹${n2((D||{}).ask)}${sp!=null?` · spread ${sp.toFixed(1)}%${sp>3?' <b class="dn">wide</b>':""}`:""}</div><div class="hint">${(D||{}).oi?`OI ${Number(D.oi).toLocaleString("en-IN")} · `:""}status uses closed candles after the call; a candle touching SL and a target counts as SL.</div></div>
-   </div>
-   <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${paperOpt(Object.assign({},o,{ltp:(D||{}).ltp||o.ltp}),true)}<span class="hint">Idhu ${esc((D||{}).time||"")} data base panna conditional plan — guarantee illa. Paper / manual only.</span></div></div>`; }
+   ${D&&D.ok&&A.ok?ocPanel(o,D):D&&D.ok&&!A.ok?`<div class="cwarn">${esc(A.status||"")} — ${esc(A.msg||"")}</div>`:""}
+   <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${paperOpt(Object.assign({},o,{ltp:(D||{}).ltp||o.ltp}),true)}<span class="hint">Idhu ${esc((D||{}).time||"")} data base panna analysis — probabilities = past behaviour of this strike, guarantee illa. Paper / manual only.</span></div></div>`; }
 
 function ccPill(lbl,val,col,sub){ return `<div class="cpbox" style="flex:1;min-width:120px;padding:6px 8px"><div class="hint" style="font-size:10.5px">${lbl}</div><b style="color:${col||"#e2e8f0"};font-size:13.5px">${val}</b>${sub?`<div class="hint" style="font-size:10.5px">${sub}</div>`:""}</div>`; }
 const RGC={"STRONG BULLISH":"#16a34a","BULLISH":"#22c55e","SIDEWAYS":"#f59e0b","BEARISH":"#ef4444","STRONG BEARISH":"#b91c1c","HIGH VOLATILITY":"#a78bfa","NO TRADE":"#64748b","UNKNOWN":"#64748b"};
@@ -4240,7 +4285,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v156";
+const APPV="v157";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

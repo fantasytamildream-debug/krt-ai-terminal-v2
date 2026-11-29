@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v156"
+APP_VERSION = "v157"
 EVC = {"t": 0, "d": None}
 
 
@@ -3160,6 +3160,198 @@ def optchart_api(token, exch, tf):
     return out
 
 
+SCX = {"ul": {}, "oi": {}, "oi_day": None, "watch": {}, "alerts": [], "an": {}}
+
+
+def _ul_frame(sym, t0):
+    """underlying 5-min (≈12 days) for the strike engine — index / MCX future / NSE stock (60 s cache)."""
+    from krt.instruments import INDEX_SPOT
+    sym = str(sym or "").upper()
+    hit = SCX["ul"].get(sym)
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
+    inst = load_inst(ROOT / "data" / "cache")
+    if sym in INDEX_SPOT:
+        ex, tok = INDEX_SPOT[sym]
+    elif (inst.get("mcx_fut") or {}).get(sym):
+        ex, tok = "MCX", inst["mcx_fut"][sym][0]
+    else:
+        ex, tok = "NSE", (inst.get("eq") or {}).get(sym)
+    if not tok:
+        return None
+    df = get_angel().candles(ex, tok, "FIVE_MINUTE", t0 - pd.Timedelta(days=12), t0)
+    if df is not None and len(df):
+        SCX["ul"][sym] = (time.time(), df)
+        if len(SCX["ul"]) > 40:
+            SCX["ul"].clear()
+    return df
+
+
+def strike_analysis(token, exch, tf, sym=None, side="CE", lot=None, strike=None, expiry=None, call=None):
+    """📈 v157 Smart Strike Chart Intelligence (V3.0): display candles + quote + the full evidence-based analysis."""
+    from krt import strikechart as SC
+    from krt.calls import STORE as _S
+    token, exch = str(token or "").strip(), str(exch or "NFO").upper()
+    if not token.isdigit():
+        return {"ok": False, "msg": "no option token"}
+    key = f"{exch}|{token}|{tf}|{json.dumps(call, sort_keys=True, default=str)[:200]}"
+    hit = SCX["an"].get(key)
+    if hit and time.time() - hit[0] < 15:
+        return hit[1]
+    if not angel_configured():
+        return {"ok": False, "msg": "broker data not configured"}
+    t = now_ist()
+    t0 = t.tz_localize(None)
+    mcx = exch == "MCX"
+    mo = (t.weekday() < 5 and "09:00" <= t.strftime("%H:%M") <= "23:30") if mcx else market_open(t)
+    p5 = get_angel().candles(exch, token, "FIVE_MINUTE", t0 - pd.Timedelta(days=12), t0)
+    if p5 is None or not len(p5):
+        out = {"ok": False, "msg": "no candles for this strike yet (illiquid or not traded)"}
+        SCX["an"][key] = (time.time(), out)
+        return out
+    p1 = None
+    if tf == "1":
+        try:
+            p1 = get_angel().candles(exch, token, "ONE_MINUTE", t0 - pd.Timedelta(days=3), t0)
+        except Exception:
+            p1 = None
+    q = opt_quotes([(exch, token)]).get(token) or {}
+    day = str(t0.date())
+    if SCX["oi_day"] != day:
+        SCX["oi"], SCX["oi_day"] = {}, day
+    if q.get("oi") and q.get("ltp") and mo:
+        SCX["oi"].setdefault(token, {"oi": float(q["oi"]), "ltp": float(q["ltp"]), "t": t0.strftime("%H:%M")})
+    u5 = None
+    if sym:
+        try:
+            u5 = _ul_frame(sym, t0)
+        except Exception:
+            u5 = None
+    log = (_S.load().get("strike_log") or [])
+    cal = SC.calib_table(log)
+    A = SC.analyze(p5, p1, u5, side or "CE", tf if tf in ("1", "5", "15") else "5", lot=lot, call=call, quote=q, now=t0, market_open=mo,
+                   close_hm="23:25" if mcx else "15:25", strike=strike, expiry=expiry, oi_first=SCX["oi"].get(token), calib=cal)
+    if tf == "1" and p1 is not None and len(p1):
+        disp = p1[p1.index.date >= p1.index[-1].date()]
+    elif tf == "60":
+        from krt.trident import resample as _rs
+        disp = _rs(p5, "60min").tail(70)
+    elif tf == "15":
+        from krt.trident import resample as _rs
+        r15 = _rs(p5, "15min")
+        disp = r15[r15.index.date >= sorted(set(r15.index.date))[max(0, len(set(r15.index.date)) - 3)]]
+    else:
+        ds = sorted(set(p5.index.date))
+        disp = p5[p5.index.date >= ds[max(0, len(ds) - 2)]]
+    out = {"ok": True, "tf": tf, "exch": exch, "token": token, "time": t.strftime("%H:%M:%S"), "source": "Angel One", "market_open": mo,
+           "candles": [[i.strftime("%Y-%m-%d %H:%M"), round(float(r["open"]), 2), round(float(r["high"]), 2), round(float(r["low"]), 2),
+                        round(float(r["close"]), 2), int(r["volume"]) if "volume" in disp.columns and pd.notna(r["volume"]) else 0] for i, r in disp.iterrows()],
+           "ltp": q.get("ltp"), "bid": q.get("bid"), "ask": q.get("ask"), "oi": q.get("oi"), "vol": q.get("vol"), "an": A, "calib": cal,
+           "alerts": [a for a in SCX["alerts"] if a.get("token") == token][:8]}
+    SCX["an"][key] = (time.time(), out)
+    if len(SCX["an"]) > 120:
+        SCX["an"].clear()
+    return out
+
+
+def strike_watch_tick():
+    """🔔 every 5 min in market hours: run the engine on up to 6 open calls' strikes → alert only on a MEANINGFUL status change;
+    log breakout predictions and later score them (calibration). Paper / alerts only — never places an order."""
+    from krt.calls import STORE as _S, CALLS_LOCK as _CL, OPEN as _OP, PROVEN
+    from krt import strikechart as SC
+    from krt.notify import both as _b
+    t = now_ist()
+    day = str(t.date())
+    with _CL:
+        calls = [dict(c) for c in (_S.load().get("calls") or {}).values() if c.get("date") == day and c.get("status") in _OP
+                 and c.get("token") and c.get("kind") != "PICK" and not c.get("hits")]
+    star = {k for k, v in (PROVEN.get("tiers") or {}).items() if v.get("tier") == "STAR"}
+    calls.sort(key=lambda c: (bool(c.get("shadow")), c.get("source") not in star, str(c.get("time") or "")), reverse=False)
+    calls = calls[:6]
+    for c in calls:
+        try:
+            r = strike_analysis(c["token"], c.get("exch") or "NFO", "5", c.get("symbol"), c.get("side"), c.get("lot"), c.get("strike"), c.get("expiry"),
+                                {"entry": c.get("entry"), "sl": c.get("sl"), "targets": c.get("targets"), "time": f"{c['date']} {str(c.get('time'))[:5]}"})
+        except Exception:
+            traceback.print_exc()
+            continue
+        A = (r or {}).get("an") or {}
+        if not A.get("ok") or not A.get("signals_on"):
+            continue
+        prev = SCX["watch"].get(c["id"]) or {}
+        cur = {"status": A["status"], "ladder": (A.get("jackpot") or {}).get("ladder"), "traps": tuple(A.get("traps") or []),
+               "call": ((A.get("call") or {}).get("status"))}
+        msgs = []
+        if cur["status"] != prev.get("status") and cur["status"] in ("BREAKOUT CONFIRMED", "BREAKDOWN CONFIRMED", "JACKPOT DETECTED",
+                                                                     "SUPPORT REVERSAL CONFIRMED", "RESISTANCE TESTING", "SKIP"):
+            why = "; ".join((A.get("reasons") or []) + (A.get("warn") or [])[:1]) or cur["status"].lower()
+            msgs.append((cur["status"], why))
+        for tr in cur["traps"]:
+            if tr not in (prev.get("traps") or ()):
+                msgs.append((tr, "trap / rejection check on the strike chart"))
+        if cur["ladder"] in ("WATCH", "TARGET HIT", "INVALIDATED") and cur["ladder"] != prev.get("ladder"):
+            msgs.append(({"WATCH": "EARLY JACKPOT WATCH"}.get(cur["ladder"], cur["ladder"]), "jackpot ladder changed"))
+        if cur["call"] and cur["call"] != prev.get("call") and prev:
+            msgs.append((f"CALL {cur['call']}", "original call plan status"))
+        SCX["watch"][c["id"]] = cur
+        if not prev:
+            continue                                           # first look only sets the baseline (no duplicate burst)
+        for st, why in msgs[:3]:
+            txt = (f"📈 {st} · {c['symbol']} {c.get('strike')} {c.get('side')} · exp {c.get('expiry')}\nPremium ₹{A.get('px')} · 5m · {t.strftime('%H:%M')}\n"
+                   f"Why: {why}\nQuality {A['quality']['score']}/100 ({A['quality']['class']}) — a score, not a win probability")
+            SCX["alerts"].insert(0, {"t": t.strftime("%H:%M"), "token": str(c["token"]), "symbol": c["symbol"], "strike": c.get("strike"), "side": c.get("side"),
+                                     "status": st, "why": why, "px": A.get("px")})
+            try:
+                _b(txt, f"sc|{c['id']}|{st}", st in ("JACKPOT DETECTED", "BREAKOUT CONFIRMED", "BULL TRAP DETECTED", "BREAKDOWN CONFIRMED"))
+            except Exception:
+                pass
+        del SCX["alerts"][60:]
+        # log a breakout prediction once (calibration) — never edited afterwards except the outcome fields
+        pl = A.get("plan") or {}
+        if A["state"] == "BREAKOUT CONFIRMED" and any(x.get("p") is not None for x in pl.get("targets") or []):
+            lid = f"{c['token']}|{(A.get('breakout') or {}).get('t')}"
+            with _CL:
+                d = _S.load()
+                L_ = d.setdefault("strike_log", [])
+                if not any(x.get("id") == lid for x in L_):
+                    L_.append({"id": lid, "token": str(c["token"]), "exch": c.get("exch") or "NFO", "day": day, "t": (A.get("breakout") or {}).get("t"),
+                               "ref": A.get("px"), "sl": pl.get("sl"), "end": (t + pd.Timedelta(minutes=A.get("horizon_min") or 60)).strftime("%Y-%m-%d %H:%M"),
+                               "targets": [{"v": x["v"], "p": x.get("p")} for x in pl["targets"]], "version": SC.VERSION, "done": False})
+                    del L_[:-500]
+                    _S.dirty = True
+    # score finished predictions (first passage target before SL by the horizon end)
+    with _CL:
+        d = _S.load()
+        todo = [x for x in d.get("strike_log") or [] if not x.get("done") and x.get("end") and x["end"] <= t.strftime("%Y-%m-%d %H:%M")]
+    for x in todo[:6]:
+        try:
+            f = get_angel().candles(x.get("exch") or "NFO", x["token"], "FIVE_MINUTE", pd.Timestamp(x["t"]) - pd.Timedelta(minutes=5), pd.Timestamp(x["end"]) + pd.Timedelta(minutes=5))
+            if f is None or not len(f):
+                continue
+            f = f[(f.index > pd.Timestamp(x["t"])) & (f.index <= pd.Timestamp(x["end"]))]
+            slt = next((ts for ts, r in f.iterrows() if r["low"] <= (x.get("sl") or -1)), None)
+            for tg in x["targets"]:
+                ht = next((ts for ts, r in f.iterrows() if r["high"] >= tg["v"]), None)
+                tg["hit"] = bool(ht is not None and (slt is None or ht < slt))
+            with _CL:
+                x["done"] = True
+                _S.dirty = True
+        except Exception:
+            traceback.print_exc()
+
+
+def strike_watch_loop():
+    time.sleep(120)
+    while True:
+        try:
+            t = now_ist()
+            if angel_configured() and not mem_high() and market_open(t):
+                strike_watch_tick()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(300)
+
+
 def candles_api(sym, tf):
     """📈 Chart Room multi-timeframe: 1 / 5 / 15 min candles (30 sec cache)."""
     from krt.instruments import INDEX_SPOT, load as load_inst
@@ -4047,6 +4239,18 @@ class H(BaseHTTPRequestHandler):
             from urllib.parse import urlparse, parse_qs
             qq = parse_qs(urlparse(self.path).query)
             try:
+                g_ = lambda k, dv="": (qq.get(k) or [dv])[0]
+                if g_("an") == "1":
+                    call_ = None
+                    if g_("entry"):
+                        try:
+                            call_ = {"entry": float(g_("entry")), "sl": float(g_("sl")) if g_("sl") else None,
+                                     "targets": [float(x) for x in g_("tg").split(",") if x.strip()], "time": g_("t0")}
+                        except Exception:
+                            call_ = None
+                    lot_ = float(g_("lot")) if g_("lot") else None
+                    return self._send(200, _json(strike_analysis(g_("token"), g_("exch", "NFO"), g_("tf", "5"), g_("sym"), g_("side", "CE"), lot_,
+                                                                 g_("strike") or None, g_("expiry") or None, call_)))
                 return self._send(200, _json(optchart_api((qq.get("token") or [""])[0], (qq.get("exch") or ["NFO"])[0], (qq.get("tf") or ["5"])[0])))
             except Exception as e:
                 traceback.print_exc()
@@ -4468,6 +4672,7 @@ if __name__ == "__main__":
     threading.Thread(target=behav_loop, daemon=True).start()
     threading.Thread(target=trident_loop, daemon=True, name="trident").start()
     threading.Thread(target=worldtop_loop, daemon=True, name="worldtop").start()
+    threading.Thread(target=strike_watch_loop, daemon=True, name="strikewatch").start()
     try:
         from krt import predict as _PRD
         _PRD.LIVE["fn"] = lambda: (TICK["items"].get("NIFTY") or {}).get("ltp") if market_open(now_ist()) else None

@@ -24,5 +24,5 @@ def test_optchart_api(monkeypatch):
 def test_chart_button_everywhere():
     h = open("web/index.html", encoding="utf-8").read()
     assert "chartBtn(o)" in h and "chartFromCall(" in h and "function ocAddBtns()" in h and "if(OCCAP){ OCCAP=o||{}; return; }" in h
-    for k in ("ENTRY ZONE", "STOP ZONE", "#2563eb", "#0f766e", "no lot fits ₹2,500"):
+    for k in ("ENTRY ZONE", "DECISION ZONE", "#2563eb", "#0f766e", "PROBABILITY UNAVAILABLE — INSUFFICIENT DATA", "JACKPOT SETUP DETECTED"):
         assert k in h
