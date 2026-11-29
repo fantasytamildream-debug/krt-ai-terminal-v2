@@ -3152,64 +3152,105 @@ function ocAlert(j){ const A=(j||{}).an||{}; if(!A.ok||!OCS) return; const k=[A.
     if(/JACKPOT|BREAKOUT CONFIRMED|BREAKDOWN|TRAP|FALSE/.test(A.status+" "+(A.traps||[]).join(" "))) speak(`${o.symbol} ${o.strike?Math.round(o.strike):""} ${o.side==="CE"?"call":"put"}. ${A.status.replace(/—/g,"")}.`,true); }
   OCS.last=k; }
 setInterval(()=>{ if(OCS&&!document.hidden) ocLoad(); },15000);
-function ocTf(tf){ if(!OCS) return; OCS.tf=tf; OCS.d=null; ocDraw(); ocLoad(); }
+function ocTf(tf){ if(!OCS) return; OCS.tf=tf; OCS.d=null; OCS.view=null; ocDraw(); ocLoad(); }
 const OCST={"JACKPOT DETECTED":"#f59e0b","BREAKOUT CONFIRMED":"#22c55e","SUPPORT REVERSAL CONFIRMED":"#22c55e","RESISTANCE TESTING":"#38bdf8","SUPPORT TESTING":"#38bdf8",
   "CAUTION — WEAK BREAKOUT":"#f97316","BREAKDOWN CONFIRMED":"#ef4444","SKIP":"#ef4444","WATCHING":"#94a3b8","MARKET CLOSED — HISTORICAL ANALYSIS ONLY":"#64748b","STALE DATA — SIGNAL DISABLED":"#ef4444","INSUFFICIENT DATA":"#64748b"};
-function ocSVG(o,K,D){ const A=D.an||{}, W=1000,H=500,L=6,RM=170,TOP=14,VOLH=OCT.vol?58:0,BOT=24, fut=Math.max(6,Math.round(K.length*0.16)), n=K.length+fut, bw=(W-L-RM)/n;
+/* v158: zoom + pan (mouse wheel · drag · pinch · buttons) — only the chart block redraws while you move it */
+function ocViewInit(n){ const def={"1":120,"5":90,"15":60,"60":50}[OCS.tf]||90; OCS.view={s:Math.max(0,n-def),e:n-1,live:true}; }
+function ocClampView(n){ const v=OCS.view; let c=v.e-v.s+1; c=Math.max(15,Math.min(n,c)); if(v.e>n-1){ v.e=n-1; } v.s=v.e-c+1; if(v.s<0){ v.s=0; v.e=Math.min(n-1,c-1); } v.live=v.e>=n-1; }
+function ocZoom(f,frac){ if(!OCS||!OCS.d||!OCS.d.candles) return; const n=OCS.d.candles.length, v=OCS.view; const c=v.e-v.s+1, nc=Math.round(Math.max(15,Math.min(n,c*f)));
+  frac=frac==null?(v.live?1:0.5):frac; const anchor=v.s+frac*(c-1); v.s=Math.round(anchor-frac*(nc-1)); v.e=v.s+nc-1; if(v.live&&frac>=0.95){ v.e=n-1; v.s=n-nc; } ocClampView(n); ocRedraw(); }
+function ocPan(d){ if(!OCS||!OCS.d||!OCS.d.candles) return; const n=OCS.d.candles.length, v=OCS.view; d=Math.round(d); if(v.s+d<0) d=-v.s; if(v.e+d>n-1) d=n-1-v.e; v.s+=d; v.e+=d; v.live=v.e>=n-1; ocRedraw(); }
+function ocReset(){ if(!OCS||!OCS.d||!OCS.d.candles) return; ocViewInit(OCS.d.candles.length); ocRedraw(); }
+let OCRAF=null; function ocRedraw(){ if(OCRAF) return; OCRAF=requestAnimationFrame(()=>{ OCRAF=null; const el=$("ocChart"); if(el&&OCS&&OCS.d&&OCS.d.ok) el.innerHTML=ocSVG(OCS.o,OCS.d.candles,OCS.d); }); }
+function ocBind(){ const el=$("ocChart"); if(!el||el._b) return; el._b=1; const P=new Map(); let st=null;
+  const bars=()=>{ const v=OCS.view, w=el.getBoundingClientRect().width||1; return (v.e-v.s+1)*1.25/(w*0.83); };      /* candles per screen pixel (≈ incl. future space) */
+  el.addEventListener("wheel",e=>{ if(!OCS||!OCS.d) return; e.preventDefault(); const r=el.getBoundingClientRect(); ocZoom(e.deltaY>0?1.15:0.87,Math.min(1,Math.max(0,(e.clientX-r.left)/(r.width*0.83)))); },{passive:false});
+  el.addEventListener("pointerdown",e=>{ P.set(e.pointerId,e.clientX); try{ el.setPointerCapture(e.pointerId); }catch(_){}
+    st=P.size===2?{pinch:Math.abs([...P.values()][0]-[...P.values()][1])||1}:{x:e.clientX,acc:0}; });
+  el.addEventListener("pointermove",e=>{ if(!P.has(e.pointerId)||!st) return; P.set(e.pointerId,e.clientX);
+    if(P.size===2&&st.pinch){ const d=Math.abs([...P.values()][0]-[...P.values()][1])||1; if(Math.abs(d/st.pinch-1)>0.06){ ocZoom(st.pinch/d); st.pinch=d; } return; }
+    if(st.x!=null){ const dx=e.clientX-st.x; st.x=e.clientX; st.acc+=-dx*bars(); if(Math.abs(st.acc)>=1){ const k=Math.trunc(st.acc); st.acc-=k; ocPan(k); } } });
+  const up=e=>{ P.delete(e.pointerId); if(!P.size) st=null; else if(P.size===1) st={x:[...P.values()][0],acc:0}; };
+  el.addEventListener("pointerup",up); el.addEventListener("pointercancel",up); el.addEventListener("pointerleave",e=>{ if(e.pointerType==="mouse") up(e); }); }
+/* v158: one plain answer on top — what the chart says, in a sentence, with a single verdict */
+function ocSummary(A,o){ if(!A||!A.ok) return null; const pl=A.plan, Q=A.quality||{}, J=A.jackpot||{}, tg=(pl&&pl.targets)||[], traps=A.traps||[], R=(A.zones||[]).filter(z=>z.kind==="R").sort((a,b)=>a.mid-b.mid)[0], S=(A.zones||[]).filter(z=>z.kind==="S").sort((a,b)=>b.mid-a.mid)[0];
+  const tl=tg.map(t=>`₹${n2(t.v)}${t.p!=null?` (${t.p}%)`:""}`).join(" → ");
+  let v="WAIT", c="#f59e0b", say="";
+  if(!A.signals_on){ v="REVIEW ONLY"; c="#64748b"; say=`${A.data_state}. This is the last session's picture — no live signal.`; }
+  else if(J.ok){ v="JACKPOT — TAKE (paper)"; c="#f59e0b"; say=`Strong breakout with every check passed.`; }
+  else if(A.state==="BREAKDOWN CONFIRMED"){ v="AVOID / EXIT"; c="#ef4444"; say=`Premium broke support ₹${n2(S?S.mid:A.px)} — falling premium is not a buy.`; }
+  else if(pl&&pl.skip){ v="SKIP"; c="#ef4444"; say=`Setup is there but 1 lot risk ₹${(pl.risk_lot||0).toLocaleString("en-IN")} is above ₹2,500.`; }
+  else if(pl&&traps.length){ v="AVOID"; c="#ef4444"; say=`${traps[0]} — don't enter fresh.`; }
+  else if(pl&&pl.chase){ v="WAIT FOR DIP"; c="#f59e0b"; say=`Price already above the entry zone — wait for ₹${n2(pl.entry_zone[0])}–₹${n2(pl.entry_zone[1])}.`; }
+  else if(pl&&(Q.score||0)>=70){ v="TAKE (paper)"; c="#22c55e"; say=`Buy ₹${n2(pl.entry_zone[0])}–₹${n2(pl.entry_zone[1])} · SL ₹${n2(pl.sl)}.`; }
+  else if(pl){ v="AVOID"; c="#ef4444"; say=`${A.state==="SUPPORT REVERSAL CONFIRMED"?"Support held":"Breakout seen"}, but quality is only ${Q.score}/100${(A.mtf||{}).conflict?" and 15M/1H disagree":""} — too weak.`; }
+  else if(A.state==="RESISTANCE TESTING"&&R){ say=`Testing resistance ₹${n2(R.mid)} — buy only on a 5-min close above ₹${n2(R.hi)} with volume.`; }
+  else if(A.state==="SUPPORT TESTING"&&S){ say=`Sitting on support ₹${n2(S.mid)} — buy only if a reversal candle closes back up.`; }
+  else { say=`No setup. ${R?`Next resistance ₹${n2(R.mid)}`:""}${R&&S?" · ":""}${S?`support ₹${n2(S.mid)}`:""}.`; }
+  const line2=pl?`Targets ${tl||"–"} in ${esc(pl.horizon||"60 min")} · quality ${Q.score}/100 (${esc(Q.class||"")})`:`Quality ${Q.score}/100 (${esc(Q.class||"")})`;
+  return {v,c,say,line2}; }
+function ocSVG(o,Kall,D){ const A=D.an||{}, W=1000,H=500,L=6,RM=150,TOP=14,VOLH=OCT.vol?58:0,BOT=24;
+  if(!OCS.view||OCS.view.n!==Kall.length){ const keep=OCS.view&&!OCS.view.live; if(!OCS.view||!keep) ocViewInit(Kall.length); OCS.view.n=Kall.length; ocClampView(Kall.length); }
+  const V=OCS.view, s0=V.s, K=Kall.slice(V.s,V.e+1), cnt=K.length, fut=Math.max(8,Math.round(cnt*0.25)), n=cnt+fut, bw=(W-L-RM)/n, xe=W-RM;
   const pl=A.plan||null, call=o.entry||(o.plan||{}).entry?{E:+(o.entry||(o.plan||{}).entry),S:+(o.sl||(o.plan||{}).sl||0),T:(o.targets||(o.plan||{}).targets||[]).map(Number)}:null;
-  const lv=[]; (A.zones||[]).forEach(z=>lv.push(z.mid)); if(pl){ lv.push(pl.sl,...pl.entry_zone,...(pl.targets||[]).map(t=>t.v)); } (A.down||[]).forEach(x=>lv.push(x.v)); if(call&&OCT.plan){ lv.push(call.E); if(call.S) lv.push(call.S); }
   const kv=K.flatMap(k=>[k[2],k[3]]), kh=Math.max(...kv), kl=Math.min(...kv), span=kh-kl||1;
-  const inView=v=>v&&v<=kh+span*0.6&&v>=kl-span*0.4, all=kv.concat(lv.filter(inView)), hi=Math.max(...all)*1.005, lo=Math.min(...all)*0.995;
-  const y=v=>TOP+(hi-v)/((hi-lo)||1)*(H-TOP-BOT-VOLH), x=i=>L+i*bw+bw/2, xe=W-RM, tIdx=t=>{ const i=K.findIndex(k=>k[0]>=t); return i<0?(t>K[K.length-1][0]?K.length-1:-1):i; };
+  const inView=v=>v&&v<=kh+span*0.45&&v>=kl-span*0.35;
+  const lv=[]; if(pl&&V.live){ lv.push(pl.sl,...pl.entry_zone,...(pl.targets||[]).map(t=>t.v)); } (A.down||[]).forEach(x=>lv.push(x.v)); if(call&&OCT.plan){ lv.push(call.E); if(call.S) lv.push(call.S); }
+  const all=kv.concat(lv.filter(inView)), hi=Math.max(...all)+span*0.04, lo=Math.min(...all)-span*0.04;
+  const y=v=>TOP+(hi-v)/((hi-lo)||1)*(H-TOP-BOT-VOLH), x=gi=>L+(gi-s0)*bw+bw/2;
+  const tIdx=t=>{ const i=Kall.findIndex(k=>k[0]>=t); return i<0?(t>Kall[Kall.length-1][0]?Kall.length-1:-1):i; }, cx=v=>Math.max(L,Math.min(xe,v));
   let g="", ov="", tags=[]; const tag=(v,txt,bg,fg)=>{ if(v>=lo&&v<=hi) tags.push({y:y(v),txt,bg,fg:fg||"#fff"}); };
-  const step=(hi-lo)/6; for(let v=lo;v<=hi;v+=step) g+=`<line x1="${L}" x2="${xe}" y1="${y(v)}" y2="${y(v)}" stroke="#172033"/><text x="${xe+128}" y="${y(v)+4}" fill="#475569" font-size="9.5">${v.toFixed(v<100?2:1)}</text>`;
-  K.forEach((k,i)=>{ if(i&&k[0].slice(0,10)!==K[i-1][0].slice(0,10)) g+=`<line x1="${x(i)-bw/2}" x2="${x(i)-bw/2}" y1="${TOP}" y2="${H-BOT}" stroke="#334155" stroke-dasharray="3 3"/><text x="${x(i)+2}" y="${H-7}" fill="#94a3b8" font-size="10">${k[0].slice(5,10)}</text>`;
-    else if(i%Math.max(1,Math.round(n/8))===0&&!(K[i+2]&&K[i+2][0].slice(0,10)!==k[0].slice(0,10))) g+=`<text x="${x(i)-12}" y="${H-7}" fill="#64748b" font-size="10">${k[0].slice(11,16)}</text>`; });
-  if(OCT.vol&&K.some(k=>k[5])){ const vm=Math.max(...K.map(k=>k[5]||0))||1; K.forEach((k,i)=>{ const h=(k[5]||0)/vm*(VOLH-6); g+=`<rect x="${x(i)-bw*0.36}" y="${H-BOT-h}" width="${Math.max(1,bw*0.72)}" height="${h}" fill="${k[4]>=k[1]?"#14532d":"#7f1d1d"}" opacity=".85"/>`; }); }
-  if(A.decision&&OCT.sr) ov+=`<rect x="${L}" y="${y(A.decision.hi)-3}" width="${xe-L}" height="${Math.max(6,y(A.decision.lo)-y(A.decision.hi)+6)}" fill="#f59e0b" opacity=".13"/><text x="${L+4}" y="${y(A.decision.hi)-5}" fill="#fbbf24" font-size="10">DECISION ZONE</text>`;
-  if(OCT.smc){ const S=A.structure||{}; (S.fvg||[]).forEach(f=>{ const i=tIdx(f.t); if(i<0) return; ov+=`<rect x="${x(i)}" y="${y(f.top)}" width="${xe-x(i)}" height="${Math.max(2,y(f.bot)-y(f.top))}" fill="${f.kind==="bull"?"#8b5cf6":"#ec4899"}" opacity=".13"/><text x="${x(i)+2}" y="${y(f.top)+9}" fill="#c4b5fd" font-size="9">FVG</text>`; });
-    (S.obs||[]).forEach(b=>{ const i=tIdx(b.t); if(i<0) return; ov+=`<rect x="${x(i)-bw/2}" y="${y(b.top)}" width="${xe-x(i)}" height="${Math.max(2,y(b.bot)-y(b.top))}" fill="${b.dir==="bull"?"#0ea5e9":"#f43f5e"}" opacity=".12" stroke="${b.dir==="bull"?"#0ea5e9":"#f43f5e"}" stroke-opacity=".4"/><text x="${x(i)}" y="${y(b.bot)-2}" fill="#7dd3fc" font-size="9">OB</text>`; });
-    (S.labels||[]).forEach(p=>{ const i=tIdx(p.t); if(i<0) return; const up=p.lab==="HH"||p.lab==="LH"; ov+=`<text x="${x(i)-8}" y="${up?y(p.p)-6:y(p.p)+13}" fill="${p.lab[1]==="H"&&p.lab[0]==="H"||p.lab==="HL"?"#4ade80":"#f87171"}" font-size="10" font-weight="700">${p.lab}</text>`; });
-    (S.events||[]).forEach(e=>{ const i=tIdx(e.t); if(i<0) return; const c=e.dir==="bull"?"#22c55e":"#ef4444";
+  const step=(hi-lo)/6; for(let v=lo+step*0.5;v<=hi;v+=step) g+=`<line x1="${L}" x2="${xe}" y1="${y(v)}" y2="${y(v)}" stroke="#172033"/>`;
+  K.forEach((k,j)=>{ const gi=s0+j; if(j&&k[0].slice(0,10)!==K[j-1][0].slice(0,10)) g+=`<line x1="${x(gi)-bw/2}" x2="${x(gi)-bw/2}" y1="${TOP}" y2="${H-BOT}" stroke="#334155" stroke-dasharray="3 3"/><text x="${x(gi)+2}" y="${H-7}" fill="#94a3b8" font-size="10">${k[0].slice(5,10)}</text>`;
+    else if(j%Math.max(1,Math.round(n/8))===0&&!(K[j+3]&&K[j+3][0].slice(0,10)!==k[0].slice(0,10))&&!(j>0&&j<3&&K[0][0].slice(0,10)!==k[0].slice(0,10))) g+=`<text x="${x(gi)-12}" y="${H-7}" fill="#64748b" font-size="10">${k[0].slice(11,16)}</text>`; });
+  if(OCT.vol&&K.some(k=>k[5])){ const vm=Math.max(...K.map(k=>k[5]||0))||1; K.forEach((k,j)=>{ const h=(k[5]||0)/vm*(VOLH-6); g+=`<rect x="${x(s0+j)-bw*0.36}" y="${H-BOT-h}" width="${Math.max(1,bw*0.72)}" height="${h}" fill="${k[4]>=k[1]?"#14532d":"#7f1d1d"}" opacity=".85"/>`; }); }
+  if(A.decision&&OCT.sr&&V.live) ov+=`<rect x="${L}" y="${y(A.decision.hi)-3}" width="${xe-L}" height="${Math.max(6,y(A.decision.lo)-y(A.decision.hi)+6)}" fill="#f59e0b" opacity=".12"/><text x="${L+4}" y="${y(A.decision.hi)-5}" fill="#fbbf24" font-size="10">DECISION ZONE</text>`;
+  if(OCT.smc){ const S=A.structure||{}; (S.fvg||[]).forEach(f=>{ const i=tIdx(f.t); if(i<0||f.top<lo||f.bot>hi) return; ov+=`<rect x="${cx(x(i))}" y="${y(f.top)}" width="${Math.max(0,xe-cx(x(i)))}" height="${Math.max(2,y(f.bot)-y(f.top))}" fill="${f.kind==="bull"?"#8b5cf6":"#ec4899"}" opacity=".12"/><text x="${cx(x(i))+2}" y="${y(f.top)+9}" fill="#c4b5fd" font-size="9">FVG</text>`; });
+    (S.obs||[]).forEach(b=>{ const i=tIdx(b.t); if(i<0) return; ov+=`<rect x="${cx(x(i)-bw/2)}" y="${y(b.top)}" width="${Math.max(0,xe-cx(x(i)))}" height="${Math.max(2,y(b.bot)-y(b.top))}" fill="${b.dir==="bull"?"#0ea5e9":"#f43f5e"}" opacity=".11" stroke="${b.dir==="bull"?"#0ea5e9":"#f43f5e"}" stroke-opacity=".35"/><text x="${cx(x(i))}" y="${y(b.bot)-2}" fill="#7dd3fc" font-size="9">OB</text>`; });
+    (S.labels||[]).forEach(p=>{ const i=tIdx(p.t); if(i<s0||i>V.e) return; const up=p.lab==="HH"||p.lab==="LH"; ov+=`<text x="${x(i)-8}" y="${up?y(p.p)-6:y(p.p)+13}" fill="${p.lab==="HH"||p.lab==="HL"?"#4ade80":"#f87171"}" font-size="10" font-weight="700">${p.lab}</text>`; });
+    (S.events||[]).forEach(e=>{ const i=tIdx(e.t); if(i<s0||i>V.e) return; const c=e.dir==="bull"?"#22c55e":"#ef4444";
       if(/SWEEP/.test(e.kind)) ov+=`<text x="${x(i)-4}" y="${y(e.p)+(e.dir==="bull"?14:-4)}" fill="${c}" font-size="12" font-weight="800"><title>${e.kind} ₹${e.p}</title>✕</text>`;
       else if(e.kind==="RETEST") ov+=`<text x="${x(i)-4}" y="${y(e.p)+4}" fill="#facc15" font-size="11">◆</text>`;
-      else ov+=`<line x1="${Math.max(L,x(i)-bw*8)}" x2="${x(i)}" y1="${y(e.p)}" y2="${y(e.p)}" stroke="${c}" stroke-dasharray="4 3"/><text x="${Math.max(L,x(i)-bw*8)}" y="${y(e.p)-3}" fill="${c}" font-size="9.5" font-weight="700">${e.kind}</text>`; }); }
+      else ov+=`<line x1="${cx(x(i)-bw*8)}" x2="${x(i)}" y1="${y(e.p)}" y2="${y(e.p)}" stroke="${c}" stroke-dasharray="4 3"/><text x="${cx(x(i)-bw*8)}" y="${y(e.p)-3}" fill="${c}" font-size="9.5" font-weight="700">${e.kind}</text>`; }); }
   const taken=[...(pl?[pl.sl,...(pl.targets||[]).map(t=>t.v),(A.breakout||{}).level]:[]),...(A.down||[]).map(x=>x.v)].filter(Boolean);
-  if(OCT.sr) (A.zones||[]).forEach(z=>{ if(!inView(z.mid)||taken.some(v=>Math.abs(v-z.mid)<=Math.max(0.05,z.mid*0.0015))) return; const R=z.kind!=="S", col=R?(z.major?"#ef4444":"#fca5a5"):(z.major?"#22c55e":"#86efac");
-    ov+=`<line x1="${L}" x2="${xe}" y1="${y(z.mid)}" y2="${y(z.mid)}" stroke="${col}" stroke-width="${z.major?1.8:1}" ${z.major?"":'stroke-dasharray="5 4"'} opacity=".9"/>`;
+  if(OCT.sr) (A.zones||[]).forEach(z=>{ if(z.mid<lo||z.mid>hi||taken.some(v=>Math.abs(v-z.mid)<=Math.max(0.05,z.mid*0.0015))) return; const R=z.kind!=="S", col=R?(z.major?"#ef4444":"#fca5a5"):(z.major?"#22c55e":"#86efac");
+    ov+=`<line x1="${L}" x2="${xe}" y1="${y(z.mid)}" y2="${y(z.mid)}" stroke="${col}" stroke-width="${z.major?1.6:1}" ${z.major?"":'stroke-dasharray="5 4"'} opacity=".75"/>`;
     const rj=(A.rejection||{})[R?"R":"S"]; const extra=rj&&rj.ok&&Math.abs(rj.level-z.mid)<0.01?(R?` · rej ${rj.rejection}%`:` · bounce ${rj.bounce}%`):"";
-    tag(z.mid,`${z.major?"MAJ":"min"} ${R?"R":"S"} ${z.mid.toFixed(2)}${z.touches>1?` ${z.touches}×`:""}${extra}`,R?(z.major?"#991b1b":"#7f1d1d"):(z.major?"#166534":"#14532d")); });
-  const glow=`<defs><filter id="ocg" x="-5%" y="-50%" width="110%" height="200%"><feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`;
-  if(pl){ const bt=A.breakout; if(bt) { ov+=`<line x1="${L}" x2="${xe}" y1="${y(bt.level)}" y2="${y(bt.level)}" stroke="#3b82f6" stroke-width="2"/>`; tag(bt.level,`BREAKOUT ${(+bt.level).toFixed(2)}`,"#1d4ed8"); }
-    const i0=Math.max(0,tIdx(bt?bt.t:K[K.length-1][0])), xs=x(i0)-bw/2;
-    ov+=`<rect x="${xs}" y="${y(pl.entry_zone[1])}" width="${xe-xs}" height="${Math.max(3,y(pl.entry_zone[0])-y(pl.entry_zone[1]))}" fill="#16a34a" opacity=".35"/><text x="${xs+3}" y="${y(pl.entry_zone[1])-3}" fill="#86efac" font-size="9.5">ENTRY ZONE ${pl.entry_zone[0]}–${pl.entry_zone[1]}</text>`;
-    ov+=`<line x1="${xs}" x2="${xe}" y1="${y(pl.sl)}" y2="${y(pl.sl)}" stroke="#dc2626" stroke-width="2"/>`; tag(pl.sl,`SL ${(+pl.sl).toFixed(2)}`,"#dc2626");
-    if(OCT.prob||true) (pl.targets||[]).forEach(t=>{ ov+=`<line x1="${xs}" x2="${xe}" y1="${y(t.v)}" y2="${y(t.v)}" stroke="#4ade80" stroke-width="2" filter="url(#ocg)" opacity=".95"/>`;
-      tag(t.v,`${t.n} ${t.v.toFixed(2)}${OCT.prob?(t.p!=null?` · ${t.p}%`:" · n/a"):""}`,"#15803d"); }); }
-  (A.down||[]).forEach(s=>{ ov+=`<line x1="${L}" x2="${xe}" y1="${y(s.v)}" y2="${y(s.v)}" stroke="#f87171" stroke-width="2" filter="url(#ocg)"/>`; tag(s.v,`${s.n} ${s.v.toFixed(2)}`,"#b91c1c"); });
-  if(call&&OCT.plan&&call.E){ const C=A.call||{}, t0=String(o.time||"").trim(), i0=t0?tIdx(t0):-1, xs=i0>=0?x(i0)-bw/2:x(K.length-1);
-    const top=call.T.length?Math.max(...call.T.filter(v=>v<=hi)):call.E*1.2;
-    ov+=`<rect x="${xs}" y="${y(Math.min(top,hi))}" width="${xe-xs}" height="${Math.max(0,y(call.E)-y(Math.min(top,hi)))}" fill="#16a34a" opacity=".09"/>`;
-    if(call.S) ov+=`<rect x="${xs}" y="${y(call.E)}" width="${xe-xs}" height="${Math.max(0,y(call.S)-y(call.E))}" fill="#dc2626" opacity=".09"/>`;
-    ov+=`<line x1="${xs}" x2="${xe}" y1="${y(call.E)}" y2="${y(call.E)}" stroke="#60a5fa" stroke-dasharray="6 3" stroke-width="1.6"/>`; tag(call.E,`CALL ENTRY ${call.E.toFixed(2)}`,"#2563eb");
+    tag(z.mid,`${z.major?"MAJ":"min"} ${R?"R":"S"} ${z.mid.toFixed(2)}${extra}`,R?(z.major?"#991b1b":"#7f1d1d"):(z.major?"#166534":"#14532d")); });
+  const glow=`<defs><filter id="ocg" x="-5%" y="-50%" width="110%" height="200%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter><clipPath id="ocClip"><rect x="${L}" y="0" width="${xe-L}" height="${H}"/></clipPath></defs>`;
+  /* TradingView-style position box: green = target area, red = risk area, starts at the setup candle and runs into the empty space on the right */
+  if(pl){ const bt=A.breakout; if(bt&&bt.level>=lo&&bt.level<=hi){ ov+=`<line x1="${L}" x2="${xe}" y1="${y(bt.level)}" y2="${y(bt.level)}" stroke="#3b82f6" stroke-width="1.8"/>`; tag(bt.level,`BREAKOUT ${(+bt.level).toFixed(2)}`,"#1d4ed8"); }
+    const i0=bt?tIdx(bt.t):Kall.length-1, xs=cx(x(i0)-bw/2), T=(pl.targets||[]), top=T.length?Math.min(hi,T[T.length-1].v):Math.min(hi,pl.entry_zone[1]*1.2), ez=pl.entry_zone;
+    ov+=`<rect x="${xs}" y="${y(top)}" width="${xe-xs}" height="${Math.max(0,y(ez[1])-y(top))}" fill="#16a34a" opacity=".20"/>`;
+    ov+=`<rect x="${xs}" y="${y(ez[1])}" width="${xe-xs}" height="${Math.max(3,y(ez[0])-y(ez[1]))}" fill="#22c55e" opacity=".42"/>`;
+    ov+=`<rect x="${xs}" y="${y(ez[0])}" width="${xe-xs}" height="${Math.max(0,y(Math.max(lo,pl.sl))-y(ez[0]))}" fill="#dc2626" opacity=".22"/>`;
+    ov+=`<line x1="${xs}" x2="${xe}" y1="${y(pl.sl)}" y2="${y(pl.sl)}" stroke="#dc2626" stroke-width="2"/>`;
+    ov+=`<text x="${xe-6}" y="${y(ez[0])+12}" text-anchor="end" fill="#fca5a5" font-size="10.5" font-weight="700">RISK · SL ₹${(+pl.sl).toFixed(2)}</text><text x="${xs+4}" y="${y(ez[1])-3}" fill="#bbf7d0" font-size="10">ENTRY ${ez[0]}–${ez[1]}</text>`;
+    tag(pl.sl,`SL ${(+pl.sl).toFixed(2)}`,"#dc2626"); tag(ez[1],`ENTRY ${(+ez[1]).toFixed(2)}`,"#16a34a");
+    T.forEach(t=>{ if(t.v>hi) return; ov+=`<line x1="${xs}" x2="${xe}" y1="${y(t.v)}" y2="${y(t.v)}" stroke="#4ade80" stroke-width="2" filter="url(#ocg)"/><text x="${xe-6}" y="${y(t.v)-4}" text-anchor="end" fill="#dcfce7" font-size="11" font-weight="800">${t.n} ₹${t.v.toFixed(2)}${OCT.prob?(t.p!=null?` · ${t.p}%`:" · n/a"):""}</text>`; });
+    if(T.length&&T[T.length-1].v>hi) ov+=`<text x="${xe-6}" y="${TOP+12}" text-anchor="end" fill="#86efac" font-size="10">▲ more targets above — zoom out</text>`; }
+  (A.down||[]).forEach(s=>{ if(s.v<lo||s.v>hi) return; ov+=`<line x1="${L}" x2="${xe}" y1="${y(s.v)}" y2="${y(s.v)}" stroke="#f87171" stroke-width="2" filter="url(#ocg)"/><text x="${xe-6}" y="${y(s.v)-4}" text-anchor="end" fill="#fecaca" font-size="11" font-weight="800">${s.n} ₹${s.v.toFixed(2)}</text>`; });
+  if(call&&OCT.plan&&call.E){ const C=A.call||{}, t0=String(o.time||"").trim(), i0=t0?tIdx(t0):-1, xs=cx(i0>=0?x(i0)-bw/2:x(Kall.length-1));
+    ov+=`<line x1="${xs}" x2="${xe}" y1="${y(call.E)}" y2="${y(call.E)}" stroke="#60a5fa" stroke-dasharray="6 3" stroke-width="1.5"/>`; tag(call.E,`CALL ENTRY ${call.E.toFixed(2)}`,"#2563eb");
     if(call.S) tag(call.S,`CALL SL ${call.S.toFixed(2)}`,"#b91c1c");
-    call.T.forEach((v,k)=>{ if(inView(v)){ ov+=`<line x1="${xs}" x2="${xe}" y1="${y(v)}" y2="${y(v)}" stroke="#0f766e" stroke-dasharray="3 3"/>`; tag(v,`call T${k+1} ${v.toFixed(2)}`,"#0f766e"); } });
-    if(i0>=0) ov+=`<line x1="${xs}" x2="${xs}" y1="${TOP}" y2="${H-BOT}" stroke="#facc15" stroke-dasharray="4 3"/><text x="${xs+3}" y="${TOP+10}" fill="#facc15" font-size="10">call ${esc(t0.slice(-5))}</text>`;
-    (C.events||[]).forEach(e=>{ const i=tIdx(e.t); if(i<0) return; const k=K[i]; const m=/SL/.test(e.s)?["✖","#ef4444",y(k[3])+14]:/ENTRY/.test(e.s)?["▲","#60a5fa",y(k[3])+14]:["●","#22c55e",y(k[2])-6];
-      ov+=`<text x="${x(i)-5}" y="${m[2]}" fill="${m[1]}" font-size="13" font-weight="800">${m[0]}</text>`; }); }
-  if(OCT.vwap&&(A.vwap||[]).length){ const pts=A.vwap.map(([t,v])=>{ const i=K.findIndex(k=>k[0]===t); return i>=0?`${x(i)},${y(v)}`:null; }).filter(Boolean); if(pts.length>1) ov+=`<polyline points="${pts.join(" ")}" fill="none" stroke="#a78bfa" stroke-width="1.3" opacity=".85"/>`; }
-  const c=K.map((k,i)=>{ const up=k[4]>=k[1], col=up?"#22c55e":"#ef4444"; return `<line x1="${x(i)}" x2="${x(i)}" y1="${y(k[2])}" y2="${y(k[3])}" stroke="${col}"/><rect x="${x(i)-bw*0.36}" y="${y(Math.max(k[1],k[4]))}" width="${Math.max(1,bw*0.72)}" height="${Math.max(1,Math.abs(y(k[1])-y(k[4])))}" fill="${col}"/>`; }).join("");
-  const last=K[K.length-1]; tag(last[4],`LTP ${last[4].toFixed(2)}`,"#e2e8f0","#0b1220");
-  /* right-hand labels: keep the true price line, push tags apart so nothing overlaps */
+    call.T.forEach((v,k)=>{ if(v>=lo&&v<=hi){ ov+=`<line x1="${xs}" x2="${xe}" y1="${y(v)}" y2="${y(v)}" stroke="#0f766e" stroke-dasharray="3 3"/>`; tag(v,`call T${k+1} ${v.toFixed(2)}`,"#0f766e"); } });
+    if(i0>=s0&&i0<=V.e) ov+=`<line x1="${xs}" x2="${xs}" y1="${TOP}" y2="${H-BOT}" stroke="#facc15" stroke-dasharray="4 3"/><text x="${xs+3}" y="${TOP+10}" fill="#facc15" font-size="10">call ${esc(t0.slice(-5))}</text>`;
+    (C.events||[]).forEach(e=>{ const i=tIdx(e.t); if(i<s0||i>V.e) return; const k=Kall[i]; const m=/SL/.test(e.s)?["✖","#ef4444",y(k[3])+14]:/ENTRY/.test(e.s)?["▲","#60a5fa",y(k[3])+14]:["●","#22c55e",y(k[2])-6];
+      ov+=`<text x="${x(i)-5}" y="${m[2]}" fill="${m[1]}" font-size="13" font-weight="800"><title>${esc(e.s)} ${esc(e.t)}</title>${m[0]}</text>`; }); }
+  if(OCT.vwap&&(A.vwap||[]).length){ const pts=A.vwap.map(([t,v])=>{ const i=Kall.findIndex(k=>k[0]===t); return i>=s0&&i<=V.e?`${x(i)},${y(v)}`:null; }).filter(Boolean); if(pts.length>1) ov+=`<polyline points="${pts.join(" ")}" fill="none" stroke="#a78bfa" stroke-width="1.3" opacity=".85"/>`; }
+  const c=K.map((k,j)=>{ const gi=s0+j, up=k[4]>=k[1], col=up?"#22c55e":"#ef4444"; return `<line x1="${x(gi)}" x2="${x(gi)}" y1="${y(k[2])}" y2="${y(k[3])}" stroke="${col}"/><rect x="${x(gi)-bw*0.36}" y="${y(Math.max(k[1],k[4]))}" width="${Math.max(1,bw*0.72)}" height="${Math.max(1,Math.abs(y(k[1])-y(k[4])))}" fill="${col}"/>`; }).join("");
+  const last=K[K.length-1]; tag(last[4],`${V.live?"LTP":"close"} ${last[4].toFixed(2)}`,"#e2e8f0","#0b1220");
   tags.forEach(t=>t.y0=t.y); tags.sort((a,b)=>a.y-b.y); for(let i=1;i<tags.length;i++) if(tags[i].y-tags[i-1].y<15) tags[i].y=tags[i-1].y+15;
-  const over=tags.length?tags[tags.length-1].y-(H-BOT-VOLH):0; if(over>0) tags.forEach(t=>t.y-=over);    /* keep the stack inside the chart */
-  const lab=tags.map(t=>`${Math.abs(t.y-t.y0)>3?`<line x1="${xe-10}" x2="${xe+2}" y1="${t.y0}" y2="${t.y}" stroke="${t.bg}" stroke-width="1.2"/>`:""}<rect x="${xe+2}" y="${t.y-7.5}" width="${RM-4}" height="15" rx="3" fill="${t.bg}"/><text x="${xe+6}" y="${t.y+4}" fill="${t.fg}" font-size="9.8" font-weight="700">${esc(t.txt)}</text>`).join("");
-  OCS.geo={L,bw,n:K.length};
+  const over=tags.length?tags[tags.length-1].y-(H-BOT-VOLH):0; if(over>0) tags.forEach(t=>t.y-=over);
+  const lab=tags.map(t=>`${Math.abs(t.y-t.y0)>3?`<line x1="${xe-8}" x2="${xe+2}" y1="${t.y0}" y2="${t.y}" stroke="${t.bg}" stroke-width="1.2"/>`:""}<rect x="${xe+2}" y="${t.y-7.5}" width="${RM-4}" height="15" rx="3" fill="${t.bg}"/><text x="${xe+6}" y="${t.y+4}" fill="${t.fg}" font-size="9.8" font-weight="700">${esc(t.txt)}</text>`).join("");
+  let pax=""; for(let v=lo+step*0.5;v<=hi;v+=step) pax+=`<text x="${W-4}" y="${y(v)+3}" text-anchor="end" fill="#475569" font-size="9">${v.toFixed(v<100?2:1)}</text>`;
+  OCS.geo={L,bw,s0,n:Kall.length};
   const jp=OCT.jp&&(A.jackpot||{}).ok;
-  return `<svg id="ocSvg" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:#0b1220;border-radius:10px;cursor:crosshair;${jp?"box-shadow:0 0 0 3px #f59e0b,0 0 22px #f59e0b;":""}" onmousemove="ocHover(event)" onmouseleave="ocHover(null)">${glow}${g}${ov}${c}${lab}<g id="ocCross"></g></svg>`; }
+  return `<svg id="ocSvg" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:#0b1220;border-radius:10px;cursor:grab;touch-action:none;user-select:none;${jp?"box-shadow:0 0 0 3px #f59e0b,0 0 22px #f59e0b;":""}" onmousemove="ocHover(event)" onmouseleave="ocHover(null)">${glow}<g clip-path="url(#ocClip)">${g}${ov}${c}</g>${pax}${lab}<g id="ocCross"></g></svg>`; }
 function ocHover(ev){ const g=$("ocCross"), out=$("ocOhlc"); if(!g||!OCS||!OCS.d||!OCS.d.candles||!OCS.geo) return; if(!ev){ g.innerHTML=""; return; }
-  const sv=$("ocSvg"), r=sv.getBoundingClientRect(), vx=(ev.clientX-r.left)/r.width*1000, i=Math.floor((vx-OCS.geo.L)/OCS.geo.bw), K=OCS.d.candles;
-  if(i<0||i>=K.length){ g.innerHTML=""; return; } const k=K[i], xx=OCS.geo.L+i*OCS.geo.bw+OCS.geo.bw/2;
+  const sv=$("ocSvg"), r=sv.getBoundingClientRect(), vx=(ev.clientX-r.left)/r.width*1000, i=OCS.geo.s0+Math.floor((vx-OCS.geo.L)/OCS.geo.bw), K=OCS.d.candles;
+  if(i<OCS.view.s||i>OCS.view.e){ g.innerHTML=""; return; } const k=K[i], xx=OCS.geo.L+(i-OCS.geo.s0)*OCS.geo.bw+OCS.geo.bw/2;
   g.innerHTML=`<line x1="${xx}" x2="${xx}" y1="14" y2="476" stroke="#94a3b8" stroke-dasharray="2 2"/>`;
   if(out) out.innerHTML=`${esc(k[0])} · O ${k[1]} · H <b class="up">${k[2]}</b> · L <b class="dn">${k[3]}</b> · C <b>${k[4]}</b>${k[5]?` · vol ${Number(k[5]).toLocaleString("en-IN")}`:""}`; }
 const ocChk=v=>v===true?'<b class="up">✓</b>':v===false?'<b class="dn">✗</b>':'<span class="hint">–</span>';
@@ -3245,10 +3286,13 @@ function ocDraw(){ const m=$("ocModal"); if(!m||!OCS) return; const o=OCS.o, D=O
     <div style="display:flex;gap:5px;align-items:center">${[["1","1 MIN"],["5","5 MIN"],["15","15 MIN"],["60","1 HOUR"]].map(([t,l])=>`<button class="pickbtn" style="${OCS.tf===t?"background:#2563eb;color:#fff":""}" onclick="ocTf('${t}')">${l}</button>`).join("")}<button class="pickbtn" onclick="ocClose()">✕</button></div></div>
    <div style="margin:5px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><b style="background:${sc};color:#0b1220;border-radius:7px;padding:3px 10px;font-size:14px">${esc(st)}</b>${A.data_state&&A.data_state!=="LIVE"?`<b style="color:#fbbf24">${esc(A.data_state)}</b>`:""}${(A.traps||[]).slice(0,2).map(t=>`<b style="background:#dc2626;color:#fff;border-radius:6px;padding:2px 8px;font-size:12px">${esc(t)}</b>`).join("")}<span class="hint">${esc(A.version||"")}</span></div>
    <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:5px">${togs.map(([k,l])=>`<button class="pickbtn" style="font-size:11px;padding:2px 8px;${OCT[k]?"background:#1e3a8a;color:#bfdbfe;border-color:#3b82f6":"opacity:.55"}" onclick="ocTog('${k}')">${l}</button>`).join("")}</div>
-   ${!D?'<div class="hint" style="padding:30px;text-align:center">⏳ loading strike candles + running the intelligence engine…</div>':!D.ok?`<div class="cwarn">${esc(D.msg||"no data")}</div>`:ocSVG(o,K,D)}
+   ${(()=>{ const S_=ocSummary(A,o); return S_?`<div style="margin:2px 0 6px;padding:7px 10px;border-radius:10px;border:2px solid ${S_.c};background:rgba(15,23,42,.6);display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <b style="background:${S_.c};color:#0b1220;border-radius:7px;padding:4px 12px;font-size:16px">${esc(S_.v)}</b><div><div style="font-size:14px"><b>🤖 What this chart says:</b> ${esc(S_.say)}</div><div class="hint">${S_.line2}</div></div></div>`:""; })()}
+   ${D&&D.ok?`<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-bottom:4px"><button class="pickbtn" onclick="ocZoom(0.7)" title="zoom in">➕</button><button class="pickbtn" onclick="ocZoom(1.4)" title="zoom out">➖</button><button class="pickbtn" onclick="ocPan(-Math.max(5,Math.round((OCS.view.e-OCS.view.s)/3)))">◀</button><button class="pickbtn" onclick="ocPan(Math.max(5,Math.round((OCS.view.e-OCS.view.s)/3)))">▶</button><button class="pickbtn" onclick="ocReset()">⟲ latest</button><span class="hint">mouse wheel = zoom · drag = move · phone: pinch = zoom, swipe = move</span></div>`:""}
+   ${!D?'<div class="hint" style="padding:30px;text-align:center">⏳ loading strike candles + running the intelligence engine…</div>':!D.ok?`<div class="cwarn">${esc(D.msg||"no data")}</div>`:`<div id="ocChart">${ocSVG(o,K,D)}</div>`}
    <div id="ocOhlc" class="hint" style="min-height:16px;margin-top:3px">hover the chart for O / H / L / C</div>
    ${D&&D.ok&&A.ok?ocPanel(o,D):D&&D.ok&&!A.ok?`<div class="cwarn">${esc(A.status||"")} — ${esc(A.msg||"")}</div>`:""}
-   <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${paperOpt(Object.assign({},o,{ltp:(D||{}).ltp||o.ltp}),true)}<span class="hint">Idhu ${esc((D||{}).time||"")} data base panna analysis — probabilities = past behaviour of this strike, guarantee illa. Paper / manual only.</span></div></div>`; }
+   <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${paperOpt(Object.assign({},o,{ltp:(D||{}).ltp||o.ltp}),true)}<span class="hint">Idhu ${esc((D||{}).time||"")} data base panna analysis — probabilities = past behaviour of this strike, guarantee illa. Paper / manual only.</span></div></div>`; setTimeout(ocBind,0); }
 
 function ccPill(lbl,val,col,sub){ return `<div class="cpbox" style="flex:1;min-width:120px;padding:6px 8px"><div class="hint" style="font-size:10.5px">${lbl}</div><b style="color:${col||"#e2e8f0"};font-size:13.5px">${val}</b>${sub?`<div class="hint" style="font-size:10.5px">${sub}</div>`:""}</div>`; }
 const RGC={"STRONG BULLISH":"#16a34a","BULLISH":"#22c55e","SIDEWAYS":"#f59e0b","BEARISH":"#ef4444","STRONG BEARISH":"#b91c1c","HIGH VOLATILITY":"#a78bfa","NO TRADE":"#64748b","UNKNOWN":"#64748b"};
@@ -4285,7 +4329,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v157";
+const APPV="v158";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

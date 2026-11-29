@@ -123,3 +123,9 @@ def test_endpoint_wires_analysis(monkeypatch):
     S.SCX["an"].clear()
     r = S.strike_analysis("123", "NFO", "5", "ENRIN", "CE", 175, 3100, "2026-12-29", None)
     assert r["ok"] and r["an"]["ok"] and len(r["candles"]) > 50 and "calib" in r
+
+
+def test_v158_zoom_pan_summary_present():
+    h = open("web/index.html", encoding="utf-8").read()
+    for k in ("function ocZoom(", "function ocPan(", "function ocBind(", "pinch", "What this chart says", "function ocSummary(", "RISK · SL", 'clip-path="url(#ocClip)"'):
+        assert k in h, k
