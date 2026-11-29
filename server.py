@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v158"
+APP_VERSION = "v159"
 EVC = {"t": 0, "d": None}
 
 
@@ -4235,6 +4235,15 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _json(symbols_list()))
             except Exception as e:
                 return self._send(200, _json({"symbols": [], "err": str(e)[:80]}))
+        if self.path.startswith("/api/optq"):
+            from urllib.parse import urlparse, parse_qs
+            qq = parse_qs(urlparse(self.path).query)
+            tk_ = (qq.get("token") or [""])[0]
+            try:
+                q_ = opt_quotes([((qq.get("exch") or ["NFO"])[0], tk_)], ttl=3).get(str(tk_)) or {}
+                return self._send(200, _json({k: q_.get(k) for k in ("ltp", "bid", "ask", "oi", "vol")}))
+            except Exception as e:
+                return self._send(200, _json({"err": str(e)[:80]}))
         if self.path.startswith("/api/optchart"):
             from urllib.parse import urlparse, parse_qs
             qq = parse_qs(urlparse(self.path).query)

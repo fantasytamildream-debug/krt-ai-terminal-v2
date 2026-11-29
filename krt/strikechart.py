@@ -23,7 +23,7 @@ import pandas as pd
 
 from .trident import resample, _ema, _atr
 
-VERSION = "SCI v3.0"
+VERSION = "SCI v3.1"
 CFG = {"risk": 2500, "k": 3, "zone_atr": 0.35, "test_atr": 0.5, "rvol_brk": 1.3, "rvol_jp": 1.5, "body": 0.5, "min_n": 30,
        "min_tests": 15, "spread_max": 3.0, "cost_fixed": 47.0, "cost_pct": 0.0015, "slip_pct": 0.005, "theta_max": 0.06,
        "jp_score": 90, "horizon_min": 60, "test_win": 6}
@@ -423,6 +423,174 @@ def backtest(d, atr, Zs, rv, ul_ok=None):
             "touching SL and a target counts as SL"}
 
 
+def tech_sl(level_lo, sup, a, e_hi):
+    """Technical stop: just below the level that must hold … then, if a MAJOR support sits within 1.5 ATR under that stop, the stop
+    goes below it too (otherwise price can tag the stop and bounce off that support), and it is never closer than 1 ATR to the
+    entry-zone top (inside normal candle noise). Never tightened to fit a risk budget."""
+    sl, why = level_lo - 0.3 * a, [f"below ₹{level_lo:g} − 0.3 ATR"]
+    for z in sorted([z for z in sup if z["hi"] < sl + 0.01], key=lambda z: -z["hi"]):      # one step only (not a chain)
+        if z["major"] and sl - z["hi"] <= 1.5 * a:
+            sl = z["lo"] - 0.3 * a
+            why.append(f"major support ₹{z['mid']:g} just below → stop under it")
+        break
+    if e_hi - sl < a:
+        sl = e_hi - a
+        why.append("kept ≥ 1 ATR from entry (outside normal noise)")
+    return round(sl, 2), " · ".join(why)
+
+
+def passage3(d, atr, up_mult, dn_mult, H):
+    """Two-way first passage on this strike's past bars: share that reached +up first / −down first / neither within H bars."""
+    hi, lo, c = d["high"].values, d["low"].values, d["close"].values
+    days = d.index.normalize().values
+    A = atr.values
+    n = len(d)
+    u = dn = no = 0
+    for s in range(20, n - 1):
+        a = A[s]
+        if not np.isfinite(a) or a <= 0:
+            continue
+        end = s + H
+        if end >= n or days[end] != days[s]:
+            continue
+        up, dw = c[s] + up_mult * a, c[s] - dn_mult * a
+        r = 0
+        for j in range(s + 1, end + 1):
+            if lo[j] <= dw:
+                r = -1
+                break
+            if hi[j] >= up:
+                r = 1
+                break
+        u += r == 1
+        dn += r == -1
+        no += r == 0
+    t = u + dn + no
+    return (round(u / t * 100), round(dn / t * 100), round(no / t * 100), t) if t else (None, None, None, 0)
+
+
+def fibonacci(d, P, a):
+    """Last significant swing leg (≥ 2 ATR, confirmed pivots only) → retracements, the golden zone (0.5–0.618), the golden pocket
+    (0.618–0.65) and extensions (1.272 / 1.618)."""
+    hi, lo = P
+    if not hi or not lo or not a:
+        return None
+    ph, pl = hi[-1], lo[-1]
+    if ph[0] > pl[0]:                                   # up-leg: low → high, pullback zone below
+        a_, b_ = pl, ph
+        dirn = "up"
+    else:
+        a_, b_ = ph, pl
+        dirn = "down"
+    rng = abs(b_[1] - a_[1])
+    if rng < 2 * a:
+        return None
+    sg = 1 if dirn == "up" else -1
+    lv = lambda f: round(b_[1] - sg * rng * f, 2)
+    ext = lambda f: round(a_[1] + sg * rng * f, 2)
+    return {"dir": dirn, "from": round(a_[1], 2), "to": round(b_[1], 2), "t_from": d.index[a_[0]].strftime("%Y-%m-%d %H:%M"),
+            "t_to": d.index[b_[0]].strftime("%Y-%m-%d %H:%M"), "levels": {k: lv(f) for k, f in (("0.236", .236), ("0.382", .382), ("0.5", .5), ("0.618", .618), ("0.786", .786))},
+            "golden": sorted([lv(.5), lv(.618)]), "pocket": sorted([lv(.618), lv(.65)]), "ext": {"1.272": ext(1.272), "1.618": ext(1.618)}}
+
+
+def trendlines(d, P, a):
+    """Auto trendlines from the last two confirmed swing lows / highs (no future bars) · value now · broken or holding."""
+    out = []
+    C = d["close"].values
+    n = len(d)
+    for kind, pts in (("support", P[1]), ("resistance", P[0])):
+        if len(pts) < 2:
+            continue
+        (i1, p1, _), (i2, p2, _) = pts[-2], pts[-1]
+        if i2 - i1 < 3:
+            continue
+        slope = (p2 - p1) / (i2 - i1)
+        now_v = p2 + slope * (n - 1 - i2)
+        if abs(now_v - C[-1]) > 6 * a:
+            continue
+        broken = (C[-1] < now_v - 0.1 * a) if kind == "support" else (C[-1] > now_v + 0.1 * a)
+        out.append({"kind": kind, "rising": slope > 0, "t1": d.index[i1].strftime("%Y-%m-%d %H:%M"), "p1": round(p1, 2),
+                    "t2": d.index[i2].strftime("%Y-%m-%d %H:%M"), "p2": round(p2, 2), "slope": round(slope, 4), "now": round(now_v, 2), "broken": bool(broken)})
+    return out
+
+
+def agents(A_, fib, tl, proj, px, a):
+    """🤖 rule-based analyst agents — each looks at ONE thing and votes for a long-premium buyer (+1 / 0 / −1); the chief combines
+    them, and the risk / trap agents can veto. Fast and repeatable (no guessing, no external AI call)."""
+    out = []
+
+    def ag(name, icon, vote, say, veto=False):
+        out.append({"name": name, "icon": icon, "vote": vote, "say": say, "veto": veto})
+    st = A_["structure"]
+    last = next((e for e in reversed(st["events"]) if e["kind"] in ("BOS", "CHOCH", "MSS")), None)
+    ag("Structure", "🧱", 1 if st["trend"] == "bull" else -1 if st["trend"] == "bear" else 0,
+       f"trend {st['trend'] or 'unclear'}" + (f" · last {last['kind']} {'up' if last['dir'] == 'bull' else 'down'} at {last['t'][-5:]}" if last else ""))
+    stt = A_["state"]
+    lv = 1 if stt in ("BREAKOUT CONFIRMED", "SUPPORT REVERSAL CONFIRMED") else -1 if stt == "BREAKDOWN CONFIRMED" else 0
+    ag("Levels", "📏", lv, {"RESISTANCE TESTING": "at resistance — needs a close above", "SUPPORT TESTING": "on support — needs a reversal candle"}.get(stt, stt.lower()))
+    rv_, vw_ = A_.get("rvol"), (A_.get("quality", {}).get("parts", {}).get("vwap") or 0)
+    mv = (1 if (rv_ or 0) >= 1.3 else 0) + (1 if vw_ >= 7 else -1)
+    ag("Volume & momentum", "🔊", max(-1, min(1, mv)), f"volume {rv_ if rv_ is not None else '–'}× · {'above' if vw_ >= 7 else 'below'} VWAP")
+    if fib:
+        g0, g1 = fib["golden"]
+        inz = g0 <= px <= g1
+        if fib["dir"] == "up":
+            v_ = 1 if inz else -1 if px < fib["levels"]["0.786"] else 0
+            ag("Fibonacci", "🌀", v_, f"up-leg ₹{fib['from']:g}→₹{fib['to']:g} · golden zone ₹{g0:g}–₹{g1:g} · " +
+               ("price IN the golden zone (classic buy-the-dip area)" if inz else "below 0.786 — leg failing" if v_ < 0 else "outside the golden zone"))
+        else:
+            v_ = -1 if inz else 1 if px > fib["levels"]["0.786"] else 0
+            ag("Fibonacci", "🌀", v_, f"down-leg ₹{fib['from']:g}→₹{fib['to']:g} · golden zone ₹{g0:g}–₹{g1:g} · " +
+               ("price IN the golden zone of a fall (sellers' area)" if inz else "above 0.786 — fall reversing" if v_ > 0 else "outside the golden zone"))
+    else:
+        ag("Fibonacci", "🌀", 0, "no clean swing leg (≥ 2 ATR) to measure")
+    if tl:
+        sup_ = next((t for t in tl if t["kind"] == "support"), None)
+        res_ = next((t for t in tl if t["kind"] == "resistance"), None)
+        v_, say = 0, []
+        if sup_:
+            v_ += -1 if sup_["broken"] else (1 if sup_["rising"] else 0)
+            say.append(f"support line ₹{sup_['now']:g} {'BROKEN' if sup_['broken'] else 'holding'}")
+        if res_:
+            v_ += 1 if res_["broken"] else 0
+            say.append(f"resistance line ₹{res_['now']:g} {'BROKEN up' if res_['broken'] else 'above'}")
+        ag("Trendlines", "📐", max(-1, min(1, v_)), " · ".join(say))
+    else:
+        ag("Trendlines", "📐", 0, "no valid trendline yet")
+    U = A_.get("underlying")
+    ag("Underlying", "🏢", 0 if not U else (1 if U["aligned"] else -1), "no data" if not U else
+       f"15m {U['t15']} · 1h {U['t60']} · {'above' if U['above_vwap'] else 'below'} VWAP → {'supports' if U['aligned'] else 'does not support'} this option")
+    sw = next((e for e in reversed(st["events"]) if "SWEEP" in e["kind"]), None)
+    ag("Smart money", "🧲", 0 if not sw else (1 if sw["dir"] == "bull" else -1),
+       "no recent liquidity sweep" if not sw else f"{sw['kind']} at ₹{sw['p']:g} ({sw['t'][-5:]}) → {'buyers trapped sellers' if sw['dir'] == 'bull' else 'sellers trapped buyers'}")
+    if proj and proj.get("p_up") is not None:
+        d_ = proj["p_up"] - proj["p_dn"]
+        ag("Probability", "📊", 1 if d_ >= 15 else -1 if d_ <= -15 else 0,
+           f"past {proj['n']} moves: up to ₹{proj['up']:g} first {proj['p_up']}% · down to ₹{proj['dn']:g} first {proj['p_dn']}% · neither {proj['p_none']}%")
+    else:
+        ag("Probability", "📊", 0, "not enough history for a two-way estimate")
+    pl = A_.get("plan")
+    ag("Risk", "🛡", 0, "SKIP — 1 lot risk over ₹2,500" if pl and pl.get("skip") else ("within ₹2,500" if pl else "no plan yet"), veto=bool(pl and pl.get("skip")))
+    tr = A_.get("traps") or []
+    ag("Trap guard", "🪤", -1 if tr else 0, " · ".join(tr) if tr else "no trap seen", veto=any(t.startswith(("BULL TRAP", "FALSE", "FAILED", "HIGH REJECTION")) for t in tr))
+    score = sum(x["vote"] for x in out)
+    veto = [x["name"] for x in out if x["veto"]]
+    if not A_.get("signals_on"):
+        verdict = "REVIEW ONLY"
+    elif veto:
+        verdict = "AVOID"
+    elif pl and score >= 4 and not pl.get("chase"):
+        verdict = "BUY (paper)"
+    elif pl and pl.get("chase") and score >= 4:
+        verdict = "WAIT FOR DIP"
+    elif score <= -3:
+        verdict = "AVOID"
+    else:
+        verdict = "WAIT"
+    return {"agents": out, "score": score, "of": len(out), "veto": veto, "verdict": verdict,
+            "bulls": sum(1 for x in out if x["vote"] > 0), "bears": sum(1 for x in out if x["vote"] < 0)}
+
+
 # ───────────────────────── underlying ─────────────────────────
 def underlying_view(u5, side):
     if u5 is None or len(u5) < 40:
@@ -456,7 +624,18 @@ def ul_mask(d, u5, side):
 
 
 # ───────────────────────── main ─────────────────────────
-def analyze(p5, p1=None, u5=None, side="CE", tf="5", lot=None, call=None, quote=None, now=None, market_open=True, close_hm="15:25",
+def analyze(*args, **kw):
+    """public entry: core analysis + the agent desk on top of it."""
+    R = _analyze(*args, **kw)
+    if R.get("ok"):
+        try:
+            R["agents"] = clean(agents(R, R.get("fib"), R.get("trend"), R.get("proj"), R["px"], R["atr"]))
+        except Exception as e:
+            R["agents"] = {"agents": [], "verdict": "WAIT", "err": str(e)[:80]}
+    return R
+
+
+def _analyze(p5, p1=None, u5=None, side="CE", tf="5", lot=None, call=None, quote=None, now=None, market_open=True, close_hm="15:25",
             strike=None, expiry=None, oi_first=None, calib=None):
     """p5: option 5-min candles (≈10 days) · p1: 1-min (optional) · u5: underlying 5-min · call: original call plan (never rewritten)."""
     if p5 is None or len(p5) < 60:
@@ -651,16 +830,16 @@ def analyze(p5, p1=None, u5=None, side="CE", tf="5", lot=None, call=None, quote=
             cond_mask[idx] = True
         lvl = brk["level"]
         e_lo, e_hi = round(lvl, 2), round(lvl + 0.3 * a, 2)
-        sl = round(brk["lo"] - 0.3 * a, 2)
+        sl, why_sl = tech_sl(brk["lo"], sup, a, e_hi)
         tz = [z for z in res if z["lo"] > e_hi][:3]
         if tz:
-            plan = {"type": "BREAKOUT", "entry_zone": [e_lo, e_hi], "sl": sl, "basis": f"back below the broken level ₹{brk['lo']:g} − 0.3 ATR = failed breakout"}
+            plan = {"type": "BREAKOUT", "entry_zone": [e_lo, e_hi], "sl": sl, "basis": f"failed breakout = back below ₹{brk['lo']:g} · {why_sl}"}
     elif state == "SUPPORT REVERSAL CONFIRMED" and near_s:
         e_lo, e_hi = round(near_s["hi"], 2), round(near_s["hi"] + 0.3 * a, 2)
-        sl = round(near_s["lo"] - 0.3 * a, 2)
+        sl, why_sl = tech_sl(near_s["lo"], [z for z in sup if z is not near_s], a, e_hi)
         tz = [z for z in res if z["lo"] > e_hi][:3]
         if tz:
-            plan = {"type": "SUPPORT REVERSAL", "entry_zone": [e_lo, e_hi], "sl": sl, "basis": f"below support ₹{near_s['lo']:g} − 0.3 ATR"}
+            plan = {"type": "SUPPORT REVERSAL", "entry_zone": [e_lo, e_hi], "sl": sl, "basis": f"support ₹{near_s['mid']:g} must hold · {why_sl}"}
     if plan:
         ref = plan["entry_zone"][1] if px <= plan["entry_zone"][1] + 0.2 * a else px
         plan["p_from"] = f"from the entry-zone top ₹{ref:g}" if ref != px else f"from the current premium ₹{px:g} (already above the entry zone)"
@@ -827,7 +1006,16 @@ def analyze(p5, p1=None, u5=None, side="CE", tf="5", lot=None, call=None, quote=
         decision = {"lo": near_s["lo"], "hi": near_s["hi"]}
     if plan and Hb < 2:
         plan["horizon"] = "too close to the close"
-    return clean({"ok": True, "version": VERSION, "status": status, "state": state, "data_state": data_state, "signals_on": signals_on,
+    fib = fibonacci(sig_d, P, a)
+    tl = trendlines(sig_d, P, a)
+    up_v = (plan["targets"][0]["v"] if plan and plan.get("targets") else (near_r["mid"] if near_r else px + a))
+    dn_v = (plan["sl"] if plan else (near_s["mid"] if near_s else px - a))
+    pu, pd_, pn, pnn = passage3(sig_d, atr, max(0.05, (up_v - px) / a), max(0.05, (px - dn_v) / a), max(2, Hb if Hb >= 2 else int(CFG["horizon_min"] // tfm)))
+    proj = {"up": round(up_v, 2), "dn": round(dn_v, 2), "p_up": pu if pnn >= CFG["min_n"] else None, "p_dn": pd_ if pnn >= CFG["min_n"] else None,
+            "p_none": pn if pnn >= CFG["min_n"] else None, "n": pnn, "horizon": f"{int(hz)} min", "from": round(px, 2)}
+    if proj["p_up"] is not None:
+        proj["bias"] = "UP" if pu - pd_ >= 10 else "DOWN" if pd_ - pu >= 10 else "SIDEWAYS"
+    return clean({"ok": True, "version": VERSION, "status": status, "fib": fib, "trend": tl, "proj": proj, "state": state, "data_state": data_state, "signals_on": signals_on,
             "atr": round(a, 2), "px": round(px, 2), "zones": zones_out, "decision": decision, "breakout": brk, "support_state": sup_state,
             "plan": plan, "down": dn, "rejection": rej, "traps": traps, "warn": list(dict.fromkeys(warn)), "reasons": reasons,
             "structure": {"labels": st["labels"], "events": st["events"], "trend": st["trend"], "obs": st["obs"], "fvg": fv},

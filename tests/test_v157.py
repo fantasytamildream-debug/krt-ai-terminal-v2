@@ -129,3 +129,32 @@ def test_v158_zoom_pan_summary_present():
     h = open("web/index.html", encoding="utf-8").read()
     for k in ("function ocZoom(", "function ocPan(", "function ocBind(", "pinch", "What this chart says", "function ocSummary(", "RISK · SL", 'clip-path="url(#ocClip)"'):
         assert k in h, k
+
+
+def test_v159_tech_sl_goes_under_major_support_and_outside_noise():
+    sup = [{"lo": 160.8, "hi": 161.5, "mid": 161.15, "major": True}, {"lo": 159.0, "hi": 159.6, "mid": 159.31, "major": True}]
+    sl, why = SC.tech_sl(164.0, sup, 3.5, 165.06)
+    assert sl < 160.8 and "major support ₹161.15" in why          # stop not parked right above a major support
+    assert sl > 158.0                                               # one step only, not a chain through every support
+    sl2, why2 = SC.tech_sl(164.0, [], 3.5, 165.06)
+    assert 165.06 - sl2 >= 3.5 - 1e-9 and "1 ATR" in why2           # never inside normal noise
+
+
+def test_v159_fib_trend_projection_agents():
+    p5, u5 = _scenario()
+    A = _run(p5, u5)
+    if A.get("fib"):
+        g0, g1 = A["fib"]["golden"]
+        assert g0 <= g1 and A["fib"]["dir"] in ("up", "down")
+    for t in A.get("trend") or []:
+        assert t["t2"] <= str(p5.index[-1])[:16]                     # anchors are past, confirmed swings
+    pj = A["proj"]
+    if pj["p_up"] is not None:
+        assert pj["p_up"] + pj["p_dn"] + pj["p_none"] in (99, 100, 101) and pj["n"] >= SC.CFG["min_n"]
+    ag = A["agents"]
+    assert len(ag["agents"]) == 10 and ag["verdict"] in ("BUY (paper)", "WAIT FOR DIP", "WAIT", "AVOID", "REVIEW ONLY")
+    B = dict(A, traps=["BULL TRAP DETECTED"])
+    v = SC.agents(B, A.get("fib"), A.get("trend"), A.get("proj"), A["px"], A["atr"])
+    assert v["verdict"] == "AVOID" and "Trap guard" in v["veto"]
+    C = _run(p5, u5, market_open=False)
+    assert C["agents"]["verdict"] == "REVIEW ONLY"
