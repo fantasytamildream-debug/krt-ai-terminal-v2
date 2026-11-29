@@ -158,3 +158,17 @@ def test_v159_fib_trend_projection_agents():
     assert v["verdict"] == "AVOID" and "Trap guard" in v["veto"]
     C = _run(p5, u5, market_open=False)
     assert C["agents"]["verdict"] == "REVIEW ONLY"
+
+
+def test_v160_call_plan_drives_box_and_path():
+    p5, u5 = _scenario()
+    px = float(p5["close"].iloc[-1])
+    call = {"entry": 171.0, "sl": 150.0, "targets": [px + 5, px + 20], "time": str(p5.index[-30])[:16]}
+    A = _run(p5, u5, call=dict(call))
+    C = A["call"]
+    assert C["sl"] == 150.0 and [t["v"] for t in C["probs"]] == [round(px + 5, 2), round(px + 20, 2)]
+    ps = [t["p"] for t in C["probs"] if t["p"] is not None]
+    assert ps == sorted(ps, reverse=True)
+    assert A["proj"]["up"] == round(px + 5, 2) and A["proj"]["dn"] == 150.0
+    h = open("web/index.html", encoding="utf-8").read()
+    assert "function ocWithCall(o)" in h and "useCall" in h

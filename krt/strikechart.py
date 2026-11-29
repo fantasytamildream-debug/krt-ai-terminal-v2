@@ -987,6 +987,24 @@ def _analyze(p5, p1=None, u5=None, side="CE", tf="5", lot=None, call=None, quote
     if call and call.get("entry"):
         try:
             cp = call_track(d, call, a)
+            # probabilities for the CALL's own targets vs the CALL's own SL (same method as the structure plan)
+            if cp.get("sl") and cp.get("targets") and Hb >= 2:
+                ref_ = px
+                pr = []
+                for k_, tv in enumerate(cp["targets"]):
+                    if tv <= ref_ or cp["sl"] >= ref_:
+                        pr.append({"n": f"T{k_ + 1}", "v": round(tv, 2), "p": 100 if tv <= ref_ else None, "samples": 0, "done": tv <= ref_})
+                        continue
+                    p_, n_ = first_passage(sig_d, atr, (tv - ref_) / a, (ref_ - cp["sl"]) / a, Hb, None)
+                    pr.append({"n": f"T{k_ + 1}", "v": round(tv, 2), "p": round(p_ * 100) if p_ is not None and n_ >= CFG["min_n"] else None, "samples": n_})
+                for k_ in range(1, len(pr)):
+                    if pr[k_]["p"] is not None and pr[k_ - 1]["p"] is not None:
+                        pr[k_]["p"] = min(pr[k_]["p"], pr[k_ - 1]["p"])
+                cp["probs"] = pr
+                L_ = float(lot or 0)
+                if L_ and cp["entry"] > cp["sl"]:
+                    cost_ = CFG["cost_fixed"] + (CFG["cost_pct"] + CFG["slip_pct"]) * (cp["entry"] + cp["sl"]) * L_
+                    cp["risk_lot"] = round((cp["entry"] - cp["sl"]) * L_ + cost_)
         except Exception as e:
             cp = {"status": "INSUFFICIENT DATA", "events": [], "err": str(e)[:80]}
     if traps and state not in ("BREAKDOWN CONFIRMED",):
@@ -1010,6 +1028,10 @@ def _analyze(p5, p1=None, u5=None, side="CE", tf="5", lot=None, call=None, quote
     tl = trendlines(sig_d, P, a)
     up_v = (plan["targets"][0]["v"] if plan and plan.get("targets") else (near_r["mid"] if near_r else px + a))
     dn_v = (plan["sl"] if plan else (near_s["mid"] if near_s else px - a))
+    if cp and cp.get("sl") and cp.get("targets"):            # chart opened for a call → the path uses the CALL's next target and SL
+        nxt = next((t for t in cp["targets"] if t > px), None)
+        if nxt and cp["sl"] < px:
+            up_v, dn_v = nxt, cp["sl"]
     pu, pd_, pn, pnn = passage3(sig_d, atr, max(0.05, (up_v - px) / a), max(0.05, (px - dn_v) / a), max(2, Hb if Hb >= 2 else int(CFG["horizon_min"] // tfm)))
     proj = {"up": round(up_v, 2), "dn": round(dn_v, 2), "p_up": pu if pnn >= CFG["min_n"] else None, "p_dn": pd_ if pnn >= CFG["min_n"] else None,
             "p_none": pn if pnn >= CFG["min_n"] else None, "n": pnn, "horizon": f"{int(hz)} min", "from": round(px, 2)}
