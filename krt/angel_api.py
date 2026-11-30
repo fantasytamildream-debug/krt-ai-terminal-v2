@@ -65,9 +65,29 @@ class Angel:
                 return False
         return _P()
 
+    _TL = threading.local()
+
+    def interactive(self):
+        """v162: with ag.interactive(): ... — a request the user is WAITING on (chart click, search). It never queues behind a
+        background priority scan (Goki held everyone up to 120 s → '⏳ loading strike candles…' forever) and skips the
+        per-minute candle queue wait (the call is still counted). Background loops are unaffected."""
+        ag = self
+
+        class _I:
+            def __enter__(self_):
+                ag._TL.on = True
+
+            def __exit__(self_, *e):
+                ag._TL.on = False
+                return False
+        return _I()
+
+    def _is_interactive(self):
+        return bool(getattr(self._TL, "on", False))
+
     def _yield(self):
         p = getattr(self, "_prio", None)
-        if not p or p == threading.get_ident():
+        if not p or p == threading.get_ident() or self._is_interactive():
             return
         end = time.time() + 120
         while getattr(self, "_prio", None) and time.time() < end and time.time() - getattr(self, "_prio_t", 0) < 180:
@@ -83,7 +103,7 @@ class Angel:
             now = time.time()
             while w and now - w[0] > 60:
                 w.popleft()
-            wait = (60 - (now - w[0]) + 0.05) if len(w) >= self.CANDLE_PER_MIN else 0
+            wait = (60 - (now - w[0]) + 0.05) if len(w) >= self.CANDLE_PER_MIN and not self._is_interactive() else 0
         if wait > 0:
             self.rate_waits = getattr(self, "rate_waits", 0) + 1
             time.sleep(min(wait, 30))
@@ -97,7 +117,7 @@ class Angel:
         for i in range(tries):
             cd = getattr(self, "_cool", 0) - time.time()
             if cd > 0:
-                time.sleep(min(cd, 5))               # rate-limit cool-down — எல்லா threads-ம் காத்திருக்கும்
+                time.sleep(min(cd, 1.5 if self._is_interactive() else 5))               # rate-limit cool-down — எல்லா threads-ம் காத்திருக்கும்
             self._wait(gap)
             try:
                 res = fn(*a)

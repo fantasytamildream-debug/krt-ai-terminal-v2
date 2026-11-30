@@ -17,7 +17,7 @@ STATE = {"time": None, "alerts": [], "live": [], "day": None}
 
 
 AIP = {"day": None, "seen": set()}
-AI_CFG = {"min": 55, "top": 2}
+AI_CFG = {"min": 55, "top": 2, "jackpot": 70}
 
 
 def restore(saved, day):
@@ -94,6 +94,9 @@ def ai_rank(rows, ctx=None):
             sc -= 10
         r["ai"], r["ai_why"], r["ai_pick"] = int(sc), why, False
         r["ai_against"] = bool(mkt and (mkt == "UP") != ce)
+        # 🎰 v162 JACKPOT CHANCE: strong + real size + early + with the market (the kind of card that runs +30–100 %)
+        r["jackpot"] = bool(sc >= AI_CFG["jackpot"] and not r["ai_against"] and fe <= 8 and (r.get("state") == "STRONG" or r.get("burst"))
+                            and (lots >= 100 or not r.get("watch")))
     ok = sorted([r for r in rows if r["ai"] >= AI_CFG["min"] and not r["ai_against"] and r.get("state") != "BUILDING"], key=lambda r: -r["ai"])
     for r in ok[:AI_CFG["top"]]:
         r["ai_pick"] = True
@@ -173,6 +176,11 @@ def scan(calls, now, send=None, extra=None, ctx=None):
                     pass
     try:
         picks = ai_rank(live, ctx)
+        lv_ = {r["id"]: r for r in live}
+        for a in STATE.get("alerts") or []:                # v162: today's alert cards carry the CURRENT AI answer + jackpot flag
+            r = lv_.get(a.get("id"))
+            if r:
+                a.update(ai=r["ai"], ai_against=r["ai_against"], jackpot=r["jackpot"], ai_pick=r["ai_pick"], now=r.get("ltp"))
     except Exception:
         picks = []
     if AIP["day"] != day:
@@ -187,7 +195,7 @@ def scan(calls, now, send=None, extra=None, ctx=None):
         del STATE["ai_alerts"][20:]
         if send:
             try:
-                send(f"🩷 AI PICK (Rising) · {r['symbol']} {r['strike']:g} {r['side']} · score {r['ai']}\n"
+                send(f"{'🎰 JACKPOT · ' if r.get('jackpot') else ''}🩷 AI PICK (Rising) · {r['symbol']} {r['strike']:g} {r['side']} · score {r['ai']}\n"
                      f"Premium ₹{r['ltp']:g} · +{r['chg3m']}% in 3 min · {' · '.join(r['ai_why'][:4])}\n👉 {r['act']}",
                      f"aipick|{r['id']}", True)
             except Exception:

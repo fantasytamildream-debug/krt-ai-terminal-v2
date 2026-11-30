@@ -468,6 +468,9 @@ def oi_buildups(ag):
     return out
 
 
+JPSEEN = {}
+
+
 def run_full(ag, prog=lambda m: None) -> dict:
     t_start = time.time()
     cfg = load_settings()
@@ -985,7 +988,14 @@ def fast_tick(ag, res):
                     P_["jp_why"] = "crash radar ALERT agrees"
             except Exception:
                 pass
+            if P_.get("trend_day") and jp_min > 62:
+                jp_min = 62                                    # v162: clear trend day (NIFTY ≥ 0.7 % + breadth) = already confirmed
+                P_["jp_why"] = P_["trend_day"]
             P_["jp_min"] = jp_min
+            if jp_:                                            # v162: when the Index Jackpot setup FIRST showed today (time on the card)
+                k_ = f"{now.date()}|{jp_[0]['side']}"
+                JPSEEN.setdefault(k_, now.strftime("%H:%M"))
+                P_["jp_since"] = JPSEEN[k_]
             if live and jp_ and P_["prob"] >= jp_min and 9 * 60 + 45 <= mins_ <= 14 * 60 + 30:
                 from .calls import add_simple
                 j = jp_[0]

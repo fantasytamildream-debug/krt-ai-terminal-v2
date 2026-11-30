@@ -3015,7 +3015,7 @@ function wtBt(W){ const M=W.methods||[], st=x=>x==="on"?'<b class="up">✅ ON</b
 function worldHTML(W){ if(!W) return ""; if(W.err&&!(W.methods||[]).length) return `<div class="cwarn">World Top: ${esc(W.err)}</div>`;
   const P=W.picks||[], Q=(W.qual_now||[]).filter(q=>!P.some(p=>p.symbol===q.symbol)), Wt=W.watch||[];
   return `<div class="cpbox" style="margin-top:8px;padding:9px;border:2px solid #22d3ee;background:linear-gradient(135deg,rgba(34,211,238,.10),transparent)">
-   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="font-size:15px;color:#22d3ee">🌍 WORLD TOP STRATEGIES</b><span class="hint">${esc(W.time||"")} · scanned ${W.scanned??0}${W.scan_sec!=null?` · pass ${W.scan_sec}s · refresh every ~30 s`:""} · ${Object.entries(W.regimes||{}).map(([k,v])=>`${k} ${v}`).join(" · ")}</span></div>
+   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="font-size:15px;color:#22d3ee">🌍 WORLD TOP STRATEGIES</b><span class="hint">${esc(W.time||"")} · ${W.checked!=null?`checked ${W.checked}/${W.universe??"?"} stocks+indices · `:""}with a method signal ${W.scanned??0}${W.scan_sec!=null?` · pass ${W.scan_sec}s · refresh every ~30 s`:""} · ${Object.entries(W.regimes||{}).map(([k,v])=>`${k} ${v}`).join(" · ")}</span></div>
    <div class="hint">12 global methods as measurable rules (Williams · Raschke · Minervini · O'Neil · Wyckoff · ICT · Crabel · Dennis · Darvas · Bollinger · Weinstein · Quant) + your terminal strategies + big moves · 1h trend → 15m setup → 5m entry · best 2–3 a day · ₹2,500 max risk · R:R ≥ 1:2 · never forced. Score = rule-based setup quality, not a win probability. Not advice from the people named.</div>
    ${W.gate?`<div style="margin-top:4px;color:#fbbf24"><b>🔒 Not actionable now: ${esc(W.gate)}</b> — setups shown for planning only.</div>`:""}
    <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">${P.map(c=>wtCard(c,c.status==="OPEN")).join("")}${Q.map(c=>wtCard(c,true)).join("")}
@@ -3150,6 +3150,7 @@ async function ocLoad(){ if(!OCS) return; const o=OCS.o, tf=OCS.tf, p=o.plan||{}
   const q=new URLSearchParams({token:o.token,exch:o.exch||"NFO",tf,an:"1",sym:o.symbol||"",side:o.side||"CE",lot:o.lot||"",strike:o.strike??"",expiry:o.expiry||""});
   if(E){ q.set("entry",E); if(S) q.set("sl",S); q.set("tg",T.join(",")); if(o.time) q.set("t0",String(o.time).trim()); }
   if(OCS.busy) return; OCS.busy=1;
+  if(!OCS.d){ const o_=o; setTimeout(()=>{ if(OCS&&OCS.o===o_&&!OCS.d){ OCS.slow=1; ocDraw(); } },8000); }
   /* ⚡ v161 progressive: plain candles first (one quick broker call, shared cache) → chart on screen in ~1 s; the AI engine fills in after */
   if(!OCS.d){ try{ const j0=await (await fetch(`/api/optchart?token=${encodeURIComponent(o.token)}&exch=${encodeURIComponent(o.exch||"NFO")}&tf=${tf==="60"?"5":tf}`,{cache:"no-store"})).json();
       if(OCS&&OCS.o===o&&OCS.tf===tf&&!(OCS.d&&OCS.d.an)&&j0&&j0.ok){ OCS.d=Object.assign({},j0,{an:{},quick:1,market_open:true}); ocDraw(); } }catch(e){} }
@@ -3352,7 +3353,7 @@ function ocDraw(){ const m=$("ocModal"); if(!m||!OCS) return; const o=OCS.o, D=O
       <b style="background:${S_.c};color:#0b1220;border-radius:7px;padding:4px 12px;font-size:16px">${esc(S_.v)}</b><div><div style="font-size:14px"><b>🤖 What this chart says:</b> ${esc(S_.say)}</div><div class="hint">${S_.line2}</div></div></div>`:""; })()}
    ${D&&D.ok?`<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-bottom:4px"><button class="pickbtn" onclick="ocZoom(0.7)" title="zoom in">➕</button><button class="pickbtn" onclick="ocZoom(1.4)" title="zoom out">➖</button><button class="pickbtn" onclick="ocPan(-Math.max(5,Math.round((OCS.view.e-OCS.view.s)/3)))">◀</button><button class="pickbtn" onclick="ocPan(Math.max(5,Math.round((OCS.view.e-OCS.view.s)/3)))">▶</button><button class="pickbtn" onclick="ocReset()">⟲ latest</button><span class="hint">mouse wheel = zoom · drag = move · phone: pinch = zoom, swipe = move</span></div>`:""}
    ${D&&D.quick?'<div style="margin:2px 0 5px;color:#f472b6;font-weight:700">🧠 candles loaded — AI engine (levels · targets · agents) finishing…</div>':""}
-   ${!D?'<div class="hint" style="padding:30px;text-align:center">⏳ loading strike candles…</div>':!D.ok?`<div class="cwarn">${esc(D.msg||"no data")}</div>`:`<div id="ocChart">${ocSVG(o,K,D)}</div>`}
+   ${!D?`<div class="hint" style="padding:30px;text-align:center">⏳ loading strike candles…${OCS.slow?'<br><b style="color:#fbbf24">broker is slow right now — still trying (your click is first in the queue)</b> <button class="pp" onclick="OCS.busy=0;ocLoad()">↻ retry</button>':""}</div>`:!D.ok?`<div class="cwarn">${esc(D.msg||"no data")}</div>`:`<div id="ocChart">${ocSVG(o,K,D)}</div>`}
    <div id="ocOhlc" class="hint" style="min-height:16px;margin-top:3px">hover the chart for O / H / L / C</div>
    ${D&&D.ok&&A.ok?ocPanel(o,D):D&&D.ok&&!A.ok?`<div class="cwarn">${esc(A.status||"")} — ${esc(A.msg||"")}</div>`:""}
    <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${paperOpt(Object.assign({},o,{ltp:(D||{}).ltp||o.ltp}),true)}<span class="hint">Idhu ${esc((D||{}).time||"")} data base panna analysis — probabilities = past behaviour of this strike, guarantee illa. Paper / manual only.</span></div></div>`; setTimeout(ocBind,0); }
@@ -3883,6 +3884,10 @@ function riseTag(id,s){ const r=(((s||LAST_S||{}).riser||{}).live||[]).find(x=>x
 let RISE_SEEN=null;
 function rsPaper(r){ return r.watch||String(r.id||"").startsWith("W|")?(r.token?paperOpt({symbol:r.symbol,side:r.side,strike:r.strike,expiry:r.expiry,contract:r.contract,token:r.token,exch:r.exch,lot:r.lot,ltp:r.ltp,sl:r.sl,from_src:"🚀 Rising · "+(r.source||""),src_modules:["Rising"]}):""):paperBtn(r.id); }
 function rsTags(r){ return `${r.burst?' <b style="background:#f97316;color:#fff;border-radius:5px;padding:0 6px;font-size:11px">⚡ BURST +3%/1m</b>':""}${r.watch?' <b style="background:#0ea5e9;color:#fff;border-radius:5px;padding:0 6px;font-size:11px">👀 watched strike</b>':""}${r.lots3m?` <small class="hint">${Number(r.lots3m).toLocaleString("en-IN")} lots in 3 min</small>`:""}`; }
+/* 🎰 v162: jackpot marks on Rising cards — CHANCE (AI: strong + size + early + with market) · MOVE (already ran ≥ +20 %) · against market */
+function rsJack(a,fe,open){ if(a.jackpot&&open&&fe<=8) return `<div style="margin:2px 0"><b style="background:#f97316;color:#fff;border-radius:7px;padding:1px 8px;box-shadow:0 0 10px rgba(249,115,22,.7)">🎰 JACKPOT CHANCE${a.ai!=null?" · AI "+a.ai:""}</b></div>`;
+  if(fe>=20) return `<div style="margin:2px 0"><b style="background:#b45309;color:#fff;border-radius:7px;padding:1px 8px">💰 JACKPOT MOVE +${fe.toFixed(0)}%</b> <small class="hint">already ran — don't chase</small></div>`;
+  if(a.ai_against&&open) return `<div style="margin:2px 0"><small style="background:#475569;color:#fff;border-radius:6px;padding:1px 6px">⛔ against market — skip</small></div>`; return ""; }
 function riseAiTag(r){ if(r.ai==null) return ""; return r.ai_pick?`<div style="margin-bottom:3px"><b style="background:#ec4899;color:#fff;border-radius:7px;padding:1px 8px;font-size:12px">🩷 AI PICK · TAKE · ${r.ai}/100</b> <small class="hint">${esc((r.ai_why||[]).join(" · "))}</small></div>`
   :r.ai_against?`<div style="margin-bottom:3px"><b style="background:#475569;color:#fff;border-radius:7px;padding:1px 8px;font-size:11px">⛔ AI: SKIP — against market</b> <small class="hint">${esc((r.ai_why||[]).join(" · "))}</small></div>`
   :`<div style="margin-bottom:3px"><small class="hint">AI ${r.ai}/100 · ${r.ai<55?"WAIT — not strong enough":"OK, not top pick"}</small></div>`; }
@@ -3895,14 +3900,14 @@ function riserHTML(s){ const R=s.riser||{}, L=R.live||[], A=(R.alerts||[]).filte
   if(!L.length&&!A.length) return "";
   return `<div class="labbox" style="border:2px solid #16a34a;font-size:13px"><h2>🚀 Rising now — premium climbing fast <small class="hint">🌱 building +2.5% · 🚀 rising +4% · 🔥 strong +8% in 3 min · ⚡ burst +3% in 1 min · watches every open call + 🌍 World Top setups + 🐋 big-player strikes · every 10 s · alerts kept all day · ${esc(R.time||"")}</small></h2>
     ${aipBox(R)}
-    ${L.length?L.slice().sort((a,b)=>(b.ai_pick?1:0)-(a.ai_pick?1:0)).map(r=>`<div class="rrow${r.ai_pick?" aipick":""}" style="border-color:${r.ai_pick?"#ec4899":r.state==="BUILDING"?"#f59e0b":"#16a34a"}">${riseAiTag(r)}<div class="ctop"><b class="${r.side==="CE"?"up":"dn"}">${r.state==="STRONG"?"🔥 STRONG":r.state==="RISING"?"🚀 RISING":"🌱 BUILDING"} · ${esc(r.symbol)} ${n2(r.strike)} ${r.side}</b>${rsTags(r)}<span>${srcTag(r.source)}${r.hidden?' · <b style="color:#f59e0b">hidden module (losing record)</b>':""}</span></div>
+    ${L.length?L.slice().sort((a,b)=>(b.ai_pick?1:0)-(a.ai_pick?1:0)).map(r=>`<div class="rrow${r.ai_pick?" aipick":""}" style="border-color:${r.ai_pick?"#ec4899":r.state==="BUILDING"?"#f59e0b":"#16a34a"}">${r.jackpot?rsJack(r,r.from_entry||0,true):""}${riseAiTag(r)}<div class="ctop"><b class="${r.side==="CE"?"up":"dn"}">${r.state==="STRONG"?"🔥 STRONG":r.state==="RISING"?"🚀 RISING":"🌱 BUILDING"} · ${esc(r.symbol)} ${n2(r.strike)} ${r.side}</b>${rsTags(r)}<span>${srcTag(r.source)}${r.hidden?' · <b style="color:#f59e0b">hidden module (losing record)</b>':""}</span></div>
       ${r.act?`<div><b>👉 ${esc(r.act)}</b></div>`:""}
       <div>₹${n2(r.ltp)} · <b class="up">+${r.chg3m}% in 3 min</b> · ${r.from_entry>=0?"+":""}${r.from_entry}% from entry ₹${n2(r.entry)}${r.t1?` · T1 ₹${n2(r.t1)} (${r.to_t1>=0?"+":""}${r.to_t1}%)`:""}</div>
       ${r.coach?coachHTML(r.coach):'<div class="hint">👉 In the trade? move SL up. Not in? only on a small pullback — fast moves can reverse.</div>'}${r.vr?`<div class="hint">stock volume ${r.vr}× · ${esc(r.oi||"")}</div>`:""}${rsPaper(r)}</div>`).join(""):'<div class="hint">Nothing rising right now.</div>'}
     ${A.length?`<div style="margin-top:6px"><b>Today's rising alerts (${A.length})</b> <small class="hint">each card: when it rose · entry · price then → now · AI answer</small>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:7px;margin-top:4px">${A.slice(0,20).map(a=>{ const c=CALLMAP.get(a.id)||{}, now_=c.ltp||a.ltp, e=a.entry||c.entry, open=OPEN_ST.includes(c.status||"OPEN"), fe=e?(now_/e-1)*100:0;
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:7px;margin-top:4px">${A.slice(0,20).map(a=>{ const c=CALLMAP.get(a.id)||{}, now_=c.ltp||a.now||a.ltp, e=a.entry||c.entry, open=OPEN_ST.includes(c.status||"OPEN"), fe=e?(now_/e-1)*100:0;
         const v=!open?{t:`Done — ${c.status} (${(c.pnl_lot||0)>=0?"+":"−"}₹${n2(Math.abs(c.pnl_lot||0))}/lot)`,c:"#64748b"}:fe>15?{t:`LATE — already +${fe.toFixed(0)}% from entry. Don't chase.`,c:"#64748b"}:fe>5?{t:`Only on a dip to ≈₹${n2(e*1.03)} — SL ₹${n2(c.sl||a.sl)}`,c:"#d97706"}:fe>=-3?{t:`ENTER OK up to ₹${n2(e*1.05)} · SL ₹${n2(c.sl||a.sl)}`,c:"#16a34a"}:{t:`Fell back below entry — wait`,c:"#dc2626"};
-        return `<div class="rrow" style="border-color:${srcWin(a.source)?(srcWin(a.source).star?"#fbbf24":"#4ade80"):v.c};${srcWin(a.source)?"box-shadow:0 0 0 1px "+(srcWin(a.source).star?"#fbbf24":"#4ade80")+" inset;":""}padding:7px;font-size:12px"><div class="ctop"><b class="${a.side==="CE"?"up":"dn"}">${a.state==="STRONG"?"🔥":"🚀"} ${esc(a.symbol)} ${n2(a.strike)} ${a.side}</b>${tBox(a.time)}</div>${rsTags(a)}
+        return `<div class="rrow" style="border-color:${srcWin(a.source)?(srcWin(a.source).star?"#fbbf24":"#4ade80"):v.c};${srcWin(a.source)?"box-shadow:0 0 0 1px "+(srcWin(a.source).star?"#fbbf24":"#4ade80")+" inset;":""}padding:7px;font-size:12px"><div class="ctop"><b class="${a.side==="CE"?"up":"dn"}">${a.state==="STRONG"?"🔥":"🚀"} ${esc(a.symbol)} ${n2(a.strike)} ${a.side}</b>${tBox(a.time)}</div>${rsJack(a,fe,open)}${rsTags(a)}
           <div>${srcTag(a.source)}</div><div>Entry ₹${n2(e)} · then ₹${n2(a.ltp)} (+${a.chg3m}%/3m) · now <b>₹${n2(now_)}</b></div>
           <div style="color:${v.c};font-weight:700;margin-top:2px">🤖 ${esc(v.t)}</div>${open?rsPaper(a):""}</div>`; }).join("")}</div></div>`:""}</div>`; }
 function hpHTML(s){ const H=s.highprofit||{}, M=H.modules||[], T=H.today||[], St=H.stats||{}, rs=v=>(v>=0?"+":"−")+"₹"+n2(Math.abs(Math.round(v||0)));
@@ -4400,7 +4405,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v161";
+const APPV="v162";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -4533,7 +4538,7 @@ function aiPickVoice(top){ try{ const k=top.k||{}, sym=k.symbol||k.market||"", p
 function aiPickRender(){ const el=$("aiPick"); if(!el) return; const C=[];
   ((TRD||{}).index||[]).concat((TRD||{}).stock||[],(TRD||{}).comm||[]).filter(r=>r.plan&&/ELITE|HIGH|ACTIVE/.test(r.status||"")).forEach(r=>C.push({rank:r.score>=85?100+r.score:60+r.score,
      k:{market:r.market,side:r.side,strike:(r.opt||{}).strike,expiry:(r.opt||{}).expiry,token:(r.opt||{}).token,exch:(r.opt||{}).exch,contract:(r.opt||{}).contract,lot:(r.plan||{}).lot,plan:r.plan},
-     label:`🔱 Trident ${r.score}/100`,extra:r.score>=85?"full size":"half size"}));
+     label:`🔱 Trident ${r.score}/100`,extra:r.score>=85?"full size":"half size",t:r.since||r.first||r.time}));
   ((MNDATA||{}).rows||[]).filter(r=>r.verdict==="TAKE").forEach(r=>C.push({rank:80+(r.conf||0)/5,k:{symbol:r.symbol,side:r.side,strike:r.strike,expiry:r.expiry,token:r.token,exch:r.exch,contract:r.contract,lot:r.lot,ltp:r.ltp,plan:{entry:r.entry,sl:r.sl,targets:r.targets}},label:`👑 ${r.src} ${r.conf}%`,extra:"Mannan box"}));
   Object.entries(TKP||{}).forEach(([key,k])=>{ if(k.take) C.push({rank:key==="turn"?92:key.startsWith("IDX")?88:84,k,label:key==="turn"?(k.side==="CE"?"📈 short covering":"📉 profit booking"):key.startsWith("IDX")?"🐋 futures big "+(k.side==="CE"?"buyers":"sellers"):(k.side==="PE"?"🔻 stock crash":"🚀 stock surge"),extra:"small size"}); });
   /* v154: more engines feed the one AI pick — Mannan AI best (score ≥ 60) · 🌍 World Top qualified · 🧠 Market Brain TAKE */
@@ -4543,10 +4548,18 @@ function aiPickRender(){ const el=$("aiPick"); if(!el) return; const C=[];
   Object.entries((BRD||{}).picks||{}).forEach(([n,L])=>(L||[]).filter(k=>k.tag==="TAKE"&&k.plan&&k.plan.ok!==false).forEach(k=>C.push({rank:83,k:{symbol:n,side:k.side,strike:k.strike,expiry:k.expiry,token:k.token,exch:k.exch,contract:k.contract,lot:k.lot,ltp:k.ltp,plan:k.plan},label:`🧠 Market Brain · ${k.advice||""}`,extra:"",t:k.since})));
   C.sort((a,b)=>b.rank-a.rank);
   if(!C.length){ el.innerHTML=`<div style="margin-top:8px;padding:7px 12px;border-radius:12px;border:2px solid #64748b;font-size:14px">🎯 <b>AI pick now:</b> nothing clean to take — <b>wait</b>. (No engine has a TAKE call right now.)</div>`; return; }
-  const top=C[0]; aiPickVoice(top);
+  const top=C[0]; aiPickVoice(top); const tt=aipFirst(top);
   el.innerHTML=`<div style="margin-top:8px;padding:8px 12px;border-radius:12px;border:3px solid #22d3ee;background:rgba(34,211,238,.08);box-shadow:0 0 14px rgba(34,211,238,.35)">
     <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="color:#22d3ee;font-size:15px">🎯 AI PICK NOW — take only this one${top.extra==="small size"||top.extra==="half size"?" (small size)":""}</b><small class="hint">${C.length>1?`${C.length-1} more below in their boxes`:""}</small></div>
+    <div style="margin:3px 0"><b style="background:#0e7490;color:#fff;border-radius:7px;padding:2px 9px">🕒 AI picked at ${esc(tt.first)}</b>${tt.src&&tt.src!==tt.first?` <span class="hint">· signal came ${esc(tt.src)}</span>`:""} <span class="hint">· now ${new Date().toTimeString().slice(0,5)}</span></div>
     ${pickLine(top.k,top.label,top.extra)}</div>`; }
+/* 🕒 v162: every AI pick shows WHEN it became the pick (first time this browser saw it today) + the engine's own signal time */
+let AIPFT=null;
+function aipFirst(top){ const d=new Date().toDateString(); if(!AIPFT){ try{ AIPFT=JSON.parse(localStorage.getItem("aipft")||"{}"); }catch(e){ AIPFT={}; } }
+  if(AIPFT.d!==d) AIPFT={d,m:{}}; const k=top.k||{}, key=`${k.symbol||k.market||""}|${k.strike??""}|${k.side||""}`;
+  const src=top.t?(String(top.t).match(/\d{1,2}:\d{2}/)||[""])[0]:"";
+  if(!AIPFT.m[key]){ AIPFT.m[key]=new Date().toTimeString().slice(0,5); try{ localStorage.setItem("aipft",JSON.stringify(AIPFT)); }catch(e){} }
+  return {first:src&&src<AIPFT.m[key]?src:AIPFT.m[key],src}; }
 /* 🧭 v147 COMBINED MARKET VIEW — the 1-line answer the prediction box lacked: independent signals vote, majority decides */
 function consRender(){ const el=$("consBox"); if(!el) return; const S=LAST_S||{}, v=[];
   const P=(S.full||{}).predict||{}; if(P.dir==="UP"||P.dir==="DOWN") v.push([P.dir==="UP"?1:-1,`prediction ${P.dir} ${P.prob||""}%`]); else v.push([0,"prediction sideways"]);
@@ -4791,7 +4804,7 @@ function predHTML(s){
   el.innerHTML=`<div class="predbox" style="border-color:${col}"><div class="ctop"><b style="font-size:17px;color:${col}">🔮 ${esc(P.text)}</b><span class="hint">${esc(P.horizon)} · ${esc(P.time)} · score ${P.score}</span></div>
    <div class="predbar"><i style="width:${P.dir==="UP"?P.prob:100-P.prob}%;background:#22c55e"></i><i style="flex:1;background:#ef4444"></i></div>
    <div class="chk" style="margin-top:4px">${(P.signals||[]).map(x=>`<span class="${x.pts>0?'up':x.pts<0?'dn':''}">${x.pts>0?'▲':x.pts<0?'▼':'•'} ${esc(x.name)}: ${esc(x.txt)}</span>`).join("")}</div>
-   ${PRJ.length?`<div class="predjp">👑 <b>INDEX JACKPOT SETUP</b> (${P.prob}%) — ${PRJ.map((j,i)=>`<span class="jpchip" onclick="paperFromPred(${i})"><b class="${j.side==='CE'?'up':'dn'}">${esc(j.index)} ${n2(j.strike)} ${j.side}</b> · exp ${esc(j.expiry||"")} · Entry ₹${n2(j.entry)} · SL ₹${n2(j.sl)} · T ${j.targets.map(n2).join("/")} <small>(+₹${n2(j.t_rs[0])} / +₹${n2(j.t_rs[1])} / +₹${n2(j.t_rs[2])})</small></span>`).join("")}<span class="hint"> click = 📝 Paper · 75%+ ஆனா auto call</span></div>`:""}
+   ${PRJ.length?`<div class="predjp">👑 <b>INDEX JACKPOT SETUP</b> (${P.prob}%)${P.jp_since?tBox(P.jp_since):""}${P.trend_day?` <b style="color:#fb923c">📈 ${esc(P.trend_day)}</b>`:""} — ${PRJ.map((j,i)=>`<span class="jpchip" onclick="paperFromPred(${i})"><b class="${j.side==='CE'?'up':'dn'}">${esc(j.index)} ${n2(j.strike)} ${j.side}</b> · exp ${esc(j.expiry||"")} · Entry ₹${n2(j.entry)} · SL ₹${n2(j.sl)} · T ${j.targets.map(n2).join("/")} <small>(+₹${n2(j.t_rs[0])} / +₹${n2(j.t_rs[1])} / +₹${n2(j.t_rs[2])})</small></span>`).join("")}<span class="hint"> click = 📝 Paper · ${P.jp_min||70}%+ ஆனா auto call${P.jp_why?` (${esc(P.jp_why)})`:""}</span></div>`:""}
    <div class="hint" style="margin-top:4px">🎯 Prediction accuracy (45 நிமிடம் கழிச்சு check): மொத்தம் ${A.all||"–"}${A.all_pct!=null?` (${A.all_pct}%)`:""} · இன்று ${A.today||"–"} · 70%+ predictions ${A.hi_pct!=null?A.hi_pct+"%":"–"} (${A.hi_n||0}) · ⬆⬇ direction மட்டும் ${A.dir_pct!=null?A.dir_pct+"%":"–"} · ⚠ guarantee இல்லை</div>
     <div class="hint">🧠 ${P.src==="learned"?"<b class=\"up\">கத்துக்கிட்ட weights ON</b> — ":""}${esc(((A.learned||{}).why)||"Signals save ஆகுது — 40 predictions வந்ததும் mistakes-ல் இருந்து weights கத்துக்கும்")}</div>
    ${(A.recent||[]).length?`<details class="tech"><summary>📋 Prediction history</summary>${simpleTbl(A.recent,[["Time",p=>`${esc(p.date)} ${esc(p.time)}`],["NIFTY",p=>n2(p.spot)],["Prediction",p=>`${p.dir==="UP"?'<b class="up">⬆</b>':p.dir==="DOWN"?'<b class="dn">⬇</b>':"↔"} ${p.prob!=null?p.prob+"%":"தெளிவில்லை"}${p.src==="learned"?" 🧠":""}`],["45 நிமிடம் கழிச்சு",p=>p.move!=null?`${p.move>0?"+":""}${p.move}%`:"–"],["Result",p=>p.status==="✓"?'<b class="up">✓ சரி</b>':p.status==="✗"?'<b class="dn">✗ தப்பு</b>':esc(p.status)]])}</details>`:""}</div>`;

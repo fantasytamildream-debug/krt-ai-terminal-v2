@@ -13,10 +13,22 @@ def _clip(x, a=1.0):
     return max(-a, min(a, x))
 
 
+LIVE = {"fn": None}          # v138: server plugs in the live NIFTY price — the scan's index spot was sometimes YESTERDAY's close (25,349.65)
+
+
+TREND_DAY = {"pct": 0.7, "breadth": 0.3, "pos": 0.4}
+
+
 def compute(res, live_q, now):
     I = {x.get("index"): x for x in res.get("index") or []}
     nf = I.get("NIFTY") or {}
     spot = nf.get("spot")
+    try:
+        ls = LIVE["fn"]() if LIVE["fn"] else None
+        if ls:
+            spot = float(ls)
+    except Exception:
+        pass
     if not spot:
         return None
     sig = []
@@ -80,10 +92,30 @@ def compute(res, live_q, now):
         else:
             dirn, prob = "RANGE", int(max(1 - pu, 1 - pd_) * 100)
         src = "learned"
+    # v162 TREND-DAY OVERRIDE — 30 Nov: NIFTY +0.9 % by 09:30 with 160 of 200 stocks up, yet the learned model said "RANGE 59–61 %"
+    # for two hours (it weighs only the last 5–15 min). When the DAY itself is a clear trend (|NIFTY| ≥ 0.7 %), breadth agrees and price
+    # is holding in the right part of the day range, sideways is the wrong answer: follow the day's trend.
+    trend_day = None
+    try:
+        npct = float(nf.get("pct")) if nf.get("pct") is not None else None
+        hi_, lo_ = nf.get("day_high") or spot, nf.get("day_low") or spot
+        pos_ = (spot - lo_) / (hi_ - lo_) if hi_ > lo_ else 0.5
+        br_ = (up - dn) / (up + dn) if (up + dn) else 0
+        if dirn == "RANGE" and npct is not None and abs(npct) >= TREND_DAY["pct"]:
+            sd_ = "UP" if npct > 0 else "DOWN"
+            sg_ = 1 if sd_ == "UP" else -1
+            if br_ * sg_ >= TREND_DAY["breadth"] and (pos_ >= 1 - TREND_DAY["pos"] if sd_ == "UP" else pos_ <= TREND_DAY["pos"]):
+                dirn, prob = sd_, max(62, min(72, 55 + int(abs(npct) * 8)))
+                src = src + "+trend-day"
+                trend_day = f"trend day: NIFTY {npct:+.2f}% · breadth {'up' if sg_ > 0 else 'down'} {abs(br_) * 100:.0f}% · holding the day {'high' if sg_ > 0 else 'low'} side"
+    except Exception:
+        pass
     out = {"time": now.strftime("%H:%M"), "spot": spot, "score": score, "dir": dirn, "prob": prob if (dirn != "RANGE" or src == "learned") else None,
-           "signals": sig, "horizon": "அடுத்த 30–60 நிமிடம்", "src": src}
+           "signals": sig, "horizon": "அடுத்த 30–60 நிமிடம்", "src": src, "trend_day": trend_day}
     out["text"] = ({"UP": f"⬆ NIFTY மேலே போக வாய்ப்பு {out['prob']}%", "DOWN": f"⬇ NIFTY கீழே வர வாய்ப்பு {out['prob']}%",
                     "RANGE": "↔ தெளிவில்லை / sideways — இப்போ direction சொல்ல data போதல (தப்பா சொல்றதை விட இது நல்லது)"}[dirn])
+    if trend_day:
+        out["text"] = f"📈 {out['text']} — {trend_day}"
     out["jackpot"] = jackpot(I, dirn, out["prob"]) if dirn != "RANGE" and out["prob"] >= 62 else None
     return out
 

@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v161"
+APP_VERSION = "v162"
 EVC = {"t": 0, "d": None}
 
 
@@ -1745,6 +1745,8 @@ def _wt_one(sym, d5, t, ctx, ccache, inst):
                "terminal": term[side], "terminal_opp": term["PE" if side == "CE" else "CE"], "plan": plan, "plan_bad": bad,
                "delta": max(0.2, 0.5 - 0.08 * otm), "dte": dte, "pcr": ctx["pcr"] if sym == "NIFTY" else None}
         sc = W.score(ev, side, ext, W.STATE["enabled"])
+        if pre < WT_PRE and not fo:                    # v162: say the real reason (was the misleading "no live option premium")
+            sc["reject"] = f"setup only {pre}/100 even with a perfect option — not strong enough yet"
         lot = (plan or {}).get("lot") or st.get("lot")
         row = {"symbol": sym, "side": side, "market": "INDEX" if is_idx else "COMMODITY" if mcx else "STOCK", "regime": ev["regime"],
                "regime_info": ev["info"], "score": sc["total"], "band": sc["band"], "reject": sc["reject"], "parts": sc["parts"], "possible": sc["possible"], "raw": sc["raw"],
@@ -1787,7 +1789,15 @@ def worldtop_scan(t=None):
         syms += [r.get("symbol") for r in BV.SCR.values() if r.get("date") == day]
         for b in (EXC.get("d") or {}).get("boxes") or []:
             syms += [p["symbol"] for p in b.get("picks") or []]
-    syms = [s_ for s_ in dict.fromkeys(syms) if s_][:45]
+        try:                                           # v162: today's top movers + rising strikes too (where the action is)
+            mv_ = (full or {}).get("movers") or {}
+            syms += [r.get("symbol") for r in (mv_.get("gainers") or [])[:10] + (mv_.get("losers") or [])[:10]]
+            from krt import riser as _RS
+            syms += [r.get("symbol") for r in (_RS.STATE.get("live") or [])[:10]]
+        except Exception:
+            pass
+    syms = [s_ for s_ in dict.fromkeys(syms) if s_][:60]
+    WT["checked"] = 0
     rows, ccache, fetched = [], {}, 0
     t_start = time.time()
 
@@ -1812,6 +1822,7 @@ def worldtop_scan(t=None):
                 continue
             if (t0 - d5.index[-1]).total_seconds() > 20 * 60:
                 continue                       # stale candles → never actionable
+            WT["checked"] += 1
             r = _wt_one(sym, d5, t0, ctx, ccache, inst)
             if r:
                 rows.append(r)
@@ -1880,7 +1891,7 @@ def worldtop_scan(t=None):
     for r in rows:
         reg[r["regime"]] = reg.get(r["regime"], 0) + 1
     W.STATE.update(time=t0.strftime("%d %b %H:%M:%S"), picks=picks, watch=[r for r in rows if r not in qual][:6], qual_now=qual[:3],
-                   scanned=len(rows), gate=gate, regimes=reg, err=None, scan_sec=round(time.time() - t_start), fetched=fetched)
+                   scanned=len(rows), gate=gate, regimes=reg, err=None, scan_sec=round(time.time() - t_start), fetched=fetched, checked=WT.get("checked"), universe=len(syms))
     return W.STATE
 
 
@@ -3157,6 +3168,16 @@ CANC = {}
 OPCC = {}
 
 
+def _interactive():
+    """v162: Angel calls in this block skip background priority / queue waits (chart clicks, search)."""
+    import contextlib
+    try:
+        ag = get_angel()
+        return ag.interactive() if hasattr(ag, "interactive") else contextlib.nullcontext()
+    except Exception:
+        return contextlib.nullcontext()
+
+
 def optchart_api(token, exch, tf):
     tf = "5" if tf == "60" else tf
     """📈 v156 strike chart: the OPTION's own premium candles (1 / 5 / 15 min) + live quote — for the pro position chart."""
@@ -4327,9 +4348,13 @@ class H(BaseHTTPRequestHandler):
                         except Exception:
                             call_ = None
                     lot_ = float(g_("lot")) if g_("lot") else None
-                    return self._send(200, _json(strike_analysis(g_("token"), g_("exch", "NFO"), g_("tf", "5"), g_("sym"), g_("side", "CE"), lot_,
-                                                                 g_("strike") or None, g_("expiry") or None, call_)))
-                return self._send(200, _json(optchart_api((qq.get("token") or [""])[0], (qq.get("exch") or ["NFO"])[0], (qq.get("tf") or ["5"])[0])))
+                    with _interactive():                 # v162: the user is waiting — never queue behind background scans
+                        out_ = strike_analysis(g_("token"), g_("exch", "NFO"), g_("tf", "5"), g_("sym"), g_("side", "CE"), lot_,
+                                               g_("strike") or None, g_("expiry") or None, call_)
+                    return self._send(200, _json(out_))
+                with _interactive():
+                    out_ = optchart_api((qq.get("token") or [""])[0], (qq.get("exch") or ["NFO"])[0], (qq.get("tf") or ["5"])[0])
+                return self._send(200, _json(out_))
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": str(e)[:120]}))
@@ -4337,7 +4362,9 @@ class H(BaseHTTPRequestHandler):
             from urllib.parse import urlparse, parse_qs
             qq = parse_qs(urlparse(self.path).query)
             try:
-                return self._send(200, _json(lookup_state((qq.get("symbol") or [""])[0])))
+                with _interactive():
+                    out_ = lookup_state((qq.get("symbol") or [""])[0])
+                return self._send(200, _json(out_))
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": str(e)[:120]}))
