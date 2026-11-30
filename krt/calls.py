@@ -465,6 +465,9 @@ def best_gate(c, d, now):
     if star:                                   # ⭐ proven strategies are not stopped by other modules' losses on the same side
         return None
     if net <= BEST["side_stop"]:
+        if QV6.get("no_limits"):                   # v163 (user: no daily lock) — warning, the call still comes
+            c.setdefault("risk_warn", []).append(f"⚠ {c.get('side')} side already lost ₹{-net:,.0f} today — small size")
+            return None
         return ("Q_SIDE_BRAKE", f"{c.get('side')} side lost ₹{-net:,.0f} today — no more {c.get('side')} {'index' if is_idx else 'stock'} calls today")
     last = lane[-BEST["brake_n"]:]
     if len(last) == BEST["brake_n"] and all((x.get("pnl_lot") or 0) < 0 for x in last):
@@ -472,6 +475,9 @@ def best_gate(c, d, now):
             ago = (now - pd.Timestamp(str(last[-1].get("exit_time"))[:19])).total_seconds() / 60
         except Exception:
             ago = 0
+        if ago < BEST["brake_min"] and QV6.get("no_limits"):
+            c.setdefault("risk_warn", []).append(f"⚠ last {BEST['brake_n']} {c.get('side')} calls hit SL — wait for a clean entry")
+            return None
         if ago < BEST["brake_min"]:
             return ("Q_SIDE_BRAKE", f"last {BEST['brake_n']} {c.get('side')} calls hit SL — {c.get('side')} paused for {BEST['brake_min'] - int(ago)} more min")
     return None
@@ -662,6 +668,9 @@ def brake_state(calls, today):
     return {"stop_after_2sl": sorted(stop, key=lambda r: r["net"]), "bad_flags": sorted(bad, key=lambda r: r["net"])}
 
 
+MCX_LATE_HIDE = False     # v163: evening commodity calls show (warning only)
+
+
 def quality_v6(c, now):
     """→ None (pass) அல்லது (code, காரணம்). FREE LANE modules: only duplicates block; the rest become warnings."""
     why = _quality_v6(c, now)
@@ -674,7 +683,10 @@ def quality_v6(c, now):
 
 def _quality_v6(c, now):
     if BEST["on"] and c.get("kind") in ("MCX", "MANNAN-CMD") and now.hour * 60 + now.minute >= 13 * 60 + 30:
-        return ("Q_MCX_LATE", "MCX calls after 1:30 PM lost ₹-1,276/call (56 calls) — watch-only; MCX 9:00–1:30 made +₹58,593")
+        if MCX_LATE_HIDE:
+            return ("Q_MCX_LATE", "MCX calls after 1:30 PM lost ₹-1,276/call (56 calls) — watch-only; MCX 9:00–1:30 made +₹58,593")
+        # v163 (user: commodity calls all day till 11:30 PM) — the call COMES; the old record is shown as a warning, half size
+        c.setdefault("risk_warn", []).append("⚠ evening MCX: in the past, calls after 1:30 PM lost ₹1,276/call (56 calls) — half size, strict SL")
     if not QV6["on"] or c.get("kind") in ("PICK", "MCX", "MANNAN-CMD") or c.get("hold_until"):
         return None
     if str(c.get("kind", "")).startswith("POWER"):

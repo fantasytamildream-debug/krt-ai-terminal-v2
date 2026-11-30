@@ -333,6 +333,14 @@ def pick_options(ag, inst, rows):
         r["option_alts"] = sorted([a for a in alts if not best or a["contract"] != best["contract"]], key=lambda a: a["ask"])
 
 
+def _apl(k):
+    try:
+        from .autopilot import level
+        return level(k)
+    except Exception:
+        return 0
+
+
 MGU = {"drop": 8.0, "jump": 15.0, "mom": 0.12, "wall_pct": 1.2, "wall_share": 0.5, "lookback_min": 5}
 
 
@@ -365,7 +373,9 @@ def mgu_signal(idx, spot, rows, now, H):
             drop = (pk[tok] - oi) / pk[tok] * 100 if pk[tok] else 0
             jump = (ltp / p_old - 1) * 100 if p_old else 0
             mom = (spot / sp_old - 1) * 100 * sign if sp_old else 0
-            if drop >= MGU["drop"] and jump >= MGU["jump"] and mom >= MGU["mom"]:
+            lv_ = _apl("MGU")                          # v163 🤖 autopilot: no call for days → one step looser (max 3)
+            dn_, jn_, mn_ = (MGU["drop"], MGU["jump"], MGU["mom"]) if not lv_ else ((6.5, 12.0, 0.10), (5.0, 10.0, 0.08), (4.0, 8.0, 0.06))[lv_ - 1]
+            if drop >= dn_ and jump >= jn_ and mom >= mn_:
                 sig = {"side": typ, "strike": r["strike"], "drop": round(drop, 1), "jump": round(jump, 1), "mom": round(mom, 2),
                        "why": f"{r['strike']:g} {typ} wall OI peak-ல் இருந்து −{drop:.1f}% (writers cover) · premium +{jump:.1f}% · spot {mom:+.2f}%"}
                 if not best or drop > best["drop"]:
@@ -1364,8 +1374,17 @@ def run_strong(ag, inst, live_q, res, now, live):
             sc = sum(wi for wi, v in zip(w, chk.values()) if v) + (5 if oi_ok else 0) + min(5, int(vr))
             must = ["1st 5-min candle break", f"{'PDH' if ce else 'PDL'} break (5m close)", f"Volume ≥{STRONG['vol_x']:g}× (5m)",
                     "Fresh break / retest", "வலுவான candle", f"VWAP {'மேல்' if ce else 'கீழ்'}", "Market திசை எதிர் இல்லை"]
-            strong = all(chk[m] for m in must)
-            miss = [m for m in must if not chk[m]]
+            lv_ = _apl("STRONG")                       # v163 🤖 autopilot: loosen one check per missed day (direction checks never)
+            vol_ok15 = bool(base and vols[-1] >= 1.5 * base)
+            relax = set()
+            if lv_ >= 1:
+                relax.add("வலுவான candle")
+            if lv_ >= 2 and vol_ok15:
+                relax.add(f"Volume ≥{STRONG['vol_x']:g}× (5m)")
+            if lv_ >= 3:
+                relax.add("Fresh break / retest")
+            strong = all(chk[m] for m in must if m not in relax)
+            miss = [m for m in must if not chk[m] and m not in relax]
             q = live_q[n]
             r = {"symbol": n, "side": side, "price": q.get("ltp"), "pct": q.get("pct"), "vol_ratio": vr, "score": int(min(100, sc)),
                  "checks": chk, "strong": strong, "miss": miss, "near": len(miss) == 1, "retest": bool(retest), "oi": k, "bar": (df.index[-1] + pd.Timedelta(minutes=5)).strftime("%H:%M"), "level": pd_, "pwl": pw,

@@ -67,8 +67,9 @@ def test_one_call_per_stock_side_across_modules_and_index_open_rule(fs):
 def test_side_brake_after_three_sl(fs):
     fs.data["calls"] = {f"s{i}": {"id": f"s{i}", "date": DAY, "symbol": f"S{i}", "side": "CE", "kind": "MOVERS", "source": "Top Movers", "status": "SL HIT",
                                   "pnl_lot": -1500, "exit_time": f"{DAY} 10:{10 + i}:00"} for i in range(3)}
-    r = CL.best_gate(_c(), fs.data, NOW)
-    assert r[0] == "Q_SIDE_BRAKE" and "paused" in r[1]
+    c_ = _c()
+    assert CL.best_gate(c_, fs.data, NOW) is None                                      # v163 (user: no daily lock) → warning only
+    assert any("hit SL" in w for w in c_.get("risk_warn") or [])
     assert CL.best_gate(_c(), fs.data, pd.Timestamp(f"{DAY} 11:30")) is None           # brake lifts after 45 min
     assert CL.best_gate(_c(side="PE"), fs.data, NOW)[0] != "Q_SIDE_BRAKE"              # other side unaffected
 
@@ -76,7 +77,9 @@ def test_side_brake_after_three_sl(fs):
 def test_mcx_after_130_is_hidden(fs):
     c = _c(kind="MCX", symbol="CRUDEOIL", source="🛢 🔥 MCX Momentum Breakout", exch="MCX")
     assert CL.quality_v6(dict(c), pd.Timestamp(f"{DAY} 11:00")) is None
-    assert CL.quality_v6(dict(c), pd.Timestamp(f"{DAY} 19:00"))[0] == "Q_MCX_LATE"
+    c2 = dict(c)
+    assert CL.quality_v6(c2, pd.Timestamp(f"{DAY} 19:00")) is None                  # v163: evening commodity calls come, with a warning
+    assert any("evening MCX" in w for w in c2.get("risk_warn") or [])
 
 
 class AG:

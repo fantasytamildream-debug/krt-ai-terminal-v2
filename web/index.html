@@ -2977,10 +2977,10 @@ function expHTML(s){ const E=s.experts||{}; if(E.err) return `<div class="cwarn"
       ${p.entry?`<div>⏱ <b>Entry:</b> ${esc(p.entry)}</div>`:""}${p.sl!=null?`<div><span class="dn">SL (stock) ${n2(p.sl)}</span>${p.target!=null?` · <span class="up">target (stock) ${n2(p.target)}</span>`:""}</div>`:""}
       <details><summary class="hint">why</summary>${(p.why||[]).map(w=>`<div class="hint">• ${esc(w)}</div>`).join("")}</details>
       ${c?paperBtn(c.id):st&&st.token?paperOpt({symbol:p.symbol,side:p.side,strike:st.strike,expiry:st.expiry,contract:st.contract,token:st.token,exch:st.exch,lot:st.lot,ltp:st.ltp,from_src:"🎓 "+p.method,src_modules:[p.method]}):""}</div>`; };
-  return `<div class="labbox" style="border:3px solid #a78bfa;font-size:12.5px"><h2>🎓 Expert-style picks <small class="hint">4 screens built from well-known trading METHODS, run on your live data · ${esc(E.time||"")}</small></h2>
+  return `<div class="labbox" style="border:3px solid #a78bfa;font-size:12.5px"><h2>🎓 Expert-style picks <small class="hint">6 screens — stocks · 📊 index · 🛢 commodity — built from well-known trading METHODS, run on your live data · ${esc(E.time||"")}</small></h2>
    <div class="hint" style="color:#fbbf24">These are rule-based screens inspired by each method — NOT calls or advice from the people named. Same rules every time, no guessing; a plan, not a guarantee.</div>
    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:8px;margin-top:6px">${B.map(b=>`<div class="cpbox" style="padding:8px"><b style="font-size:14px">${esc(b.title)}</b><div class="hint"><i>${esc(b.style)}</i> — ${esc(b.rule)}</div>
-     <div style="display:flex;flex-direction:column;gap:5px;margin-top:5px">${(b.picks||[]).map(card).join("")||'<div class="hint">No stock passes this method right now — waiting is part of the method.</div>'}</div></div>`).join("")}</div>${worldHTML(E.world)}</div>`; }
+     <div style="display:flex;flex-direction:column;gap:5px;margin-top:5px">${(b.picks||[]).map(card).join("")||`<div class="hint">${b.key==="cmd"?"No commodity setup is READY / CONFIRMED right now (MCX 9:00 AM – 11:30 PM)":b.key==="idx"?"No index side has chain + trend agreement right now":"No stock passes this method right now"} — waiting is part of the method.</div>`}</div></div>`).join("")}</div>${worldHTML(E.world)}</div>`; }
 /* 🌍 v150 WORLD TOP STRATEGIES — 12 global methods + terminal strategies · 100-point consensus · best 2–3 a day, never forced */
 const WTB={"ELITE SETUP":"#22c55e","A+ SETUP":"#4ade80","A GRADE SETUP":"#a3e635","WATCHLIST / NO TRADE":"#94a3b8"};
 function wtCard(c,live){ const p=c.plan||{}, T=p.targets||[], jp=(c.score||0)>=85, big=(c.score||0)>=90, col=jp?"#f97316":c.side==="CE"?"#22c55e":"#ef4444";
@@ -3366,7 +3366,7 @@ function ccStripHTML(s){ const C=s.cc||{}, S=C.strip||{}, R=S.risk||{}, Sc=S.sca
    ${ccPill("Market regime",esc(S.regime||"–"),RGC[S.regime],`evidence ${esc(S.agree||"–")} · ${esc(rg.time||"")}`)}
    ${ccPill("Institutional flow",esc(S.flow||"–"),S.flow==="BUYERS"?"#22c55e":S.flow==="SELLERS"?"#ef4444":"#f59e0b",esc(S.flow_txt||""))}
    ${ccPill("Your paper P&L",`${R.net>=0?"+":"−"}₹${n2(Math.abs(R.net||0))} today`,R.net>=0?"#22c55e":"#ef4444",`your paper trades: ${R.open||0} open · ${R.closed||0} closed`)}
-   ${ccPill("Risk status",esc(R.status||"–"),R.status==="OK"?"#22c55e":"#ef4444",R.status==="LOCKED"?"daily loss limit hit — no new trades":R.status==="COOLDOWN"?`${R.sl_streak} SL in a row — wait 30 min`:"within limits")}
+   ${ccPill("Risk status",esc(R.status||"–"),R.status==="OK"?"#22c55e":"#ef4444",R.status==="LOCKED"?"daily loss limit hit — no new trades":R.status==="OVER LIMIT"?"today's loss is past ₹7,500 — calls still come, use small size":R.status==="COOLDOWN"?`${R.sl_streak} SL in a row — wait 30 min`:"within limits")}
    ${ccPill("Scan status",esc(Sc.fresh||"–"),Sc.fresh==="LIVE"?"#22c55e":"#f59e0b",Sc.age!=null?`quotes ${Sc.age}s old · ${Sc.market_open?"market open":"market closed"}`:"no live quotes yet")}</div>`; }
 
 /* 🎓 v126 SENIOR TRADER'S DESK — the day plan a 40-year trader would write: read · plan · levels · timing · risk · best setups now */
@@ -4405,7 +4405,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v162";
+const APPV="v163";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -4540,7 +4540,7 @@ function aiPickRender(){ const el=$("aiPick"); if(!el) return; const C=[];
      k:{market:r.market,side:r.side,strike:(r.opt||{}).strike,expiry:(r.opt||{}).expiry,token:(r.opt||{}).token,exch:(r.opt||{}).exch,contract:(r.opt||{}).contract,lot:(r.plan||{}).lot,plan:r.plan},
      label:`🔱 Trident ${r.score}/100`,extra:r.score>=85?"full size":"half size",t:r.since||r.first||r.time}));
   ((MNDATA||{}).rows||[]).filter(r=>r.verdict==="TAKE").forEach(r=>C.push({rank:80+(r.conf||0)/5,k:{symbol:r.symbol,side:r.side,strike:r.strike,expiry:r.expiry,token:r.token,exch:r.exch,contract:r.contract,lot:r.lot,ltp:r.ltp,plan:{entry:r.entry,sl:r.sl,targets:r.targets}},label:`👑 ${r.src} ${r.conf}%`,extra:"Mannan box"}));
-  Object.entries(TKP||{}).forEach(([key,k])=>{ if(k.take) C.push({rank:key==="turn"?92:key.startsWith("IDX")?88:84,k,label:key==="turn"?(k.side==="CE"?"📈 short covering":"📉 profit booking"):key.startsWith("IDX")?"🐋 futures big "+(k.side==="CE"?"buyers":"sellers"):(k.side==="PE"?"🔻 stock crash":"🚀 stock surge"),extra:"small size"}); });
+  Object.entries(TKP||{}).forEach(([key,k])=>{ if(k.take) C.push({rank:key==="turn"?92:key.startsWith("IDX")?88:84,k,label:key==="turn"?(k.side==="CE"?"📈 short covering":"📉 profit booking"):key.startsWith("IDX")?"🐋 futures big "+(k.side==="CE"?"buyers":"sellers"):key.startsWith("MCX")?(k.side==="PE"?"🛢 commodity crash":"🛢 commodity surge"):(k.side==="PE"?"🔻 stock crash":"🚀 stock surge"),extra:"small size",t:(key.match(/\|(\d{1,2}:\d{2})/)||[])[1]}); });
   /* v154: more engines feed the one AI pick — Mannan AI best (score ≥ 60) · 🌍 World Top qualified · 🧠 Market Brain TAKE */
   ((MNDATA||{}).best||[]).filter(b=>b.score>=60&&b.verdict==="TAKE").forEach(b=>C.push({rank:70+b.score/3,k:{symbol:b.symbol,side:b.side,strike:b.strike,expiry:b.expiry,token:b.token,exch:b.exch,contract:b.contract,lot:b.lot,ltp:b.ltp,plan:{entry:b.entry,sl:b.sl,targets:b.targets}},label:`🏆 AI best ${b.score}/100 · ${b.src||""}`,extra:b.score>=70?"":"small size",t:b.came}));
   const WTd=(((LAST_S||{}).experts||{}).world)||{};
@@ -4773,18 +4773,19 @@ function moveCard(b,k){ const ce=k?k.side==="CE":(b.side==="SURGE"||b.side==="BU
       ${p.entry?`<span>Entry ₹${n2(p.entry)}</span><span class="dn">SL ₹${n2(p.sl)}</span><span class="up">T1 ₹${n2((p.targets||[])[0])} · T2 ₹${n2((p.targets||[])[1])}</span>`:`<span>₹${n2(k.ltp)}</span>`}</div>
       <div class="hint" style="font-size:11.5px;margin-top:2px">🤖 ${esc(k.why||"")}${p.risk_lot?` · 1 lot risk ₹${p.risk_lot.toLocaleString("en-IN")}`:""} · exp ${esc(String(k.expiry||"").slice(0,10))}</div>
       ${k.state==="TAKE NOW"&&k.token?paperOpt({symbol:k.symbol,side:k.side,strike:k.strike,expiry:k.expiry,contract:k.contract,token:k.token,exch:k.exch,lot:k.lot,ltp:p.entry||k.ltp,sl:p.sl,from_src:"🚀 Big moves",src_modules:["Big moves"]}):""}`:'<div class="hint">option loading…</div>'}</div>`; }
-function scrShow(B){ const el=$("scrBox"); if(!el) return; const C=B.filter(b=>b.crash), I=B.filter(b=>b.index);
-  if(!C.length&&!I.length){ el.innerHTML=""; return; }
+function scrShow(B){ const el=$("scrBox"); if(!el) return; const C=B.filter(b=>b.crash&&!b.mcx), I=B.filter(b=>b.index), M=B.filter(b=>b.mcx);
+  if(!C.length&&!I.length&&!M.length){ el.innerHTML=""; return; }
   const ceS=C.filter(b=>b.side==="SURGE"), peS=C.filter(b=>b.side==="CRASH");
   const col=(t,c,arr,empty)=>`<div style="flex:1 1 340px;min-width:0"><b style="color:${c}">${t}</b>${arr.length?arr.map(b=>moveCard(b,TKP[`SCR|${b.symbol}|${b.time}|${b.side}`])).join(""):`<div class="hint" style="margin-top:4px">${empty}</div>`}</div>`;
   el.innerHTML=`<div style="margin-top:8px;padding:8px 12px;border-radius:12px;border:2px solid #f43f5e;background:rgba(244,63,94,.06)">
     <b style="color:#fb7185">🚀 Big moves right now</b> <small class="hint">✅ TAKE NOW = fresh, risk fits ₹2,500 · ⏳ WAIT = condition first · ⌛ MISSED = old, don't chase · ⛔ SKIP = too risky</small>
     ${C.length?`<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">${col("🟢 CE side — stocks surging","#4ade80",ceS,"no surge now")}${col("🔴 PE side — stocks crashing","#f87171",peS,"no crash now")}</div>`:""}
-    ${I.length?`<div style="margin-top:10px;border-top:1px solid #334155;padding-top:6px"><b style="color:#38bdf8">📊 Index — NIFTY / BANKNIFTY / SENSEX futures big flow</b>${I.map(b=>moveCard(b,TKP[b.k])).join("")}</div>`:""}</div>`; }
+    ${I.length?`<div style="margin-top:10px;border-top:1px solid #334155;padding-top:6px"><b style="color:#38bdf8">📊 Index — NIFTY / BANKNIFTY / SENSEX futures big flow</b>${I.map(b=>moveCard(b,TKP[b.k])).join("")}</div>`:""}
+    ${M.length?`<div style="margin-top:10px;border-top:1px solid #334155;padding-top:6px"><b style="color:#fbbf24">🛢 Commodity — MCX big moves (till 11:30 PM)</b>${M.map(b=>moveCard(b,TKP[b.k])).join("")}</div>`:""}</div>`; }
 function bigVoice(B){ try{ scrShow(B); }catch(e){} const ks=B.map(b=>b.k); if(BIGV===null){ BIGV=new Set(ks); return; }
   const nw=B.filter(b=>!BIGV.has(b.k)); ks.forEach(k=>BIGV.add(k)); let n=0;
   nw.forEach(b=>{ if(n>=2) return;
-    if(b.crash){ n++; const cr=b.side==="CRASH"; speak(`${cr?"Stock crash":"Stock surge"}. ${b.symbol} ${cr?"down":"up"} ${Math.abs(b.m10).toFixed(1)} percent in 10 minutes. ${cr?"Put":"Call"} side. ${b.strike?`${b.strike} ${cr?"put":"call"}.`:""}`,true);
+    if(b.crash){ n++; const cr=b.side==="CRASH"; speak(`${b.mcx?(cr?"Commodity crash":"Commodity surge"):(cr?"Stock crash":"Stock surge")}. ${b.symbol} ${cr?"down":"up"} ${Math.abs(b.m10).toFixed(1)} percent in 10 minutes. ${cr?"Put":"Call"} side. ${b.strike?`${b.strike} ${cr?"put":"call"}.`:""}`,true);
       try{ toast(`<b>${cr?"🔻 STOCK CRASH":"🚀 STOCK SURGE"} · ${esc(b.time)}</b><br>${esc(b.symbol)} ${b.m10}% in 10 min · ${b.vol}× volume<br>👉 ${cr?"PE":"CE"} fast: ${esc(b.symbol)} ${esc(b.strike??"ATM")} ${esc(b.opt||"")} · stop if ${cr?"above":"below"} ${n2(b.sl)}`); }catch(e){} return; }
     if(b.index){ n++; speak(`Big ${b.side==="BUY"?"buyers":"sellers"} in ${b.symbol} futures. ${Math.abs(b.delta)} percent net ${b.side==="BUY"?"buying":"selling"}.`,true);
       try{ toast(`<b>🐋 ${esc(b.symbol)} futures · big ${b.side==="BUY"?"BUYERS":"SELLERS"}</b> · ${esc(b.time)}<br>${b.stack} candles in a row · ${b.delta}% net`); }catch(e){} return; }

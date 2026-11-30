@@ -13,7 +13,15 @@ TARGETS = {
                "steps": ["normal rules (10:00–11:00 · 13:30–14:30, sweep + MSS + displacement + FVG retest)",
                          "windows widened 09:45–11:30 · 13:00–15:00", "+ displacement candle not required", "+ FVG retest not required (sweep + MSS + FVG)"]},
     "INDEXJP": {"name": "🔮 Index Jackpot", "match": lambda s: "Index Jackpot" in s,
-                "steps": ["prediction ≥ 75 %", "prediction ≥ 71 %", "prediction ≥ 67 %", "prediction ≥ 63 % (floor)"]},
+                "steps": ["prediction ≥ 70 %", "prediction ≥ 67 %", "prediction ≥ 64 %", "prediction ≥ 63 % (floor)"]},
+    # v163: the 3 others the user wants alive every day
+    "MGU": {"name": "👑 Mannan Gamma Unwind", "match": lambda s: "Mannan Gamma Unwind" in s,
+            "steps": ["wall OI −8 % · premium +15 % · spot +0.12 %", "wall OI −6.5 % · premium +12 % · spot +0.10 %",
+                      "wall OI −5 % · premium +10 % · spot +0.08 %", "wall OI −4 % · premium +8 % · spot +0.06 % (floor)"]},
+    "CMD": {"name": "👑 Mannan Commodity", "match": lambda s: "Mannan Commodity" in s,
+            "steps": ["score ≥ 75 · 2 strategies agree", "score ≥ 72", "score ≥ 69", "score ≥ 66 (floor, still 2 agree)"]},
+    "STRONG": {"name": "🟠 Strong Break", "match": lambda s: "Strong Break" in s,
+               "steps": ["all 7 checks", "strong-candle check not required", "+ volume ≥ 1.5× (was 2×)", "+ fresh-break/retest not required (floor)"]},
 }
 AP = {"lvl": {k: 0 for k in TARGETS}, "why": {}, "time": None, "hist": {}, "on": True}
 
@@ -29,7 +37,10 @@ def _tdays(a, b):
     return max(0, len(pd.bdate_range(pd.Timestamp(a) + pd.Timedelta(days=1), pd.Timestamp(b) - pd.Timedelta(days=1))))
 
 
-def update(calls, today, store_hist=None):
+MISS_AFTER = {"CMD": "21:00"}          # v163: no call by this time today → today counts as a missed day too (default 12:00)
+
+
+def update(calls, today, store_hist=None, now_hm=None):
     """calls: iterable of call dicts. Re-computes every level; returns the state for the UI."""
     if store_hist is not None:
         AP["hist"] = store_hist
@@ -39,6 +50,8 @@ def update(calls, today, store_hist=None):
         dates = sorted({c["date"] for c in rows})
         last = dates[-1] if dates else None
         gap = _tdays(last, today) if last != today else 0
+        if last != today and now_hm and now_hm >= MISS_AFTER.get(k, "12:00"):
+            gap += 1                                     # v163: Fri call → Mon afternoon with nothing = 1 missed day (was 0 → "NORMAL")
         lvl = min(3, gap)
         if last == today:
             lvl = int((H.get(today) or {}).get(k, AP["lvl"].get(k, 0)))       # a call came today → hold today's level

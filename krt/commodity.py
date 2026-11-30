@@ -23,7 +23,7 @@ COMM = {
 }
 CFG = {"watch": ["CRUDEOIL", "NATURALGAS", "GOLD", "SILVER", "COPPER", "ZINC"],
        "trade_mini": {"CRUDEOIL": "CRUDEOILM", "NATURALGAS": "NATGASMINI", "GOLD": "GOLDM", "SILVER": "SILVERM"},
-       "open": "09:00", "last_entry": "23:00", "eod": "23:20", "close": "23:55",
+       "open": "09:00", "last_entry": "23:30", "eod": "23:45", "close": "23:55",   # v163: calls till 11:30 PM (MCX closes 23:55 Nov–Mar)
        "silver_windows": [["10:00", "11:00"], ["14:30", "15:30"], ["19:00", "21:00"]],
        "min_score": 70, "lite_score": 60, "max_day": 10 ** 6, "risk_cap": 6000, "max_spread": 10.0}
 STATE = {"time": None, "rows": [], "err": None, "beat": None, "jackpot": None, "ai": None}
@@ -277,10 +277,24 @@ def ai_choice(rows):
     return ch, jp
 
 
+def mcx_hours(now):
+    """v163: MCX closes 23:55 when the US is on standard time (Nov–Mar), 23:30 in US summer time. New calls till 25 min before close,
+    open calls exit 10 min before close."""
+    try:
+        from zoneinfo import ZoneInfo
+        import datetime as _dt
+        dst = bool(_dt.datetime(now.year, now.month, now.day, 12, tzinfo=ZoneInfo("America/New_York")).dst())
+    except Exception:
+        dst = 4 <= now.month <= 10
+    CFG.update(close="23:30" if dst else "23:55", last_entry="23:05" if dst else "23:30", eod="23:20" if dst else "23:45")
+    return CFG["close"]
+
+
 def to_calls(rows, now):
     """CONFIRMED + ok → paper call (kind MCX). commodity-க்கு 2 மணி நேரத்துக்கு ஒன்று · நாளைக்கு max 8."""
     from .calls import CALLS_LOCK, STORE, _new, tg
     hm = now.strftime("%H:%M")
+    mcx_hours(now)
     if hm > CFG["last_entry"] or hm < "09:15":
         return 0
     n = 0

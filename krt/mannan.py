@@ -27,7 +27,7 @@ SEG = {
 }
 KINDS = tuple(v["kind"] for v in SEG.values())
 CFG = {"meta_min_p": 0.50, "meta_min_n": 10, "bt_days": 3, "tp_r": 1.5, "bar_limit": 12, "nse_start": "09:45", "nse_end": "14:30",
-       "mcx_start": "09:30", "mcx_end": "23:00", "max_stock_check": 12, "iv_expensive": 1.5, "iv_skip": 2.2}
+       "mcx_start": "09:30", "mcx_end": "23:30", "max_stock_check": 12, "iv_expensive": 1.5, "iv_skip": 2.2}
 
 # (key, name, best market, type) — type: signal = CE/PE வாக்கு · filter = call-ஐ வடிகட்டும் · structure = trade வடிவம்
 STRATS = {
@@ -710,12 +710,19 @@ def confluence(seg, sigs, X, stats, mdir=None):
     if abs(X["px"] - sl) < 0.4 * X["atr"]:                 # மிக நெருக்கம் → noise
         sl = X["px"] - 0.6 * X["atr"] if ce else X["px"] + 0.6 * X["atr"]
     why_not = []
+    ms_ = SEG[seg]["min_score"]
+    if seg == "CMD":                                       # v163 🤖 autopilot: Mannan Commodity no call for days → bar −3 per step
+        try:
+            from .autopilot import level as _lv
+            ms_ -= 3 * _lv("CMD")
+        except Exception:
+            pass
     if len(agree) < SEG[seg]["min_agree"]:
         why_not.append(f"{len(agree)} strategy மட்டும் ({SEG[seg]['min_agree']} வேணும்)")
     if opp:
         why_not.append(f"எதிர் பக்கம் {', '.join(opp)}")
-    if sc < SEG[seg]["min_score"]:
-        why_not.append(f"score {sc} < {SEG[seg]['min_score']}")
+    if sc < ms_:
+        why_not.append(f"score {sc} < {ms_}")
     if mp is not None and mp < CFG["meta_min_p"]:
         why_not.append(f"meta-label {round(mp * 100)}% < {round(CFG['meta_min_p'] * 100)}%")
     if mdir and seg != "CMD" and (mdir == "UP") != ce:
@@ -727,6 +734,12 @@ def confluence(seg, sigs, X, stats, mdir=None):
 
 def _hm_ok(seg, now):
     hm = now.strftime("%H:%M")
+    if seg == "CMD":
+        try:
+            from .commodity import CFG as _CC
+            CFG["mcx_end"] = _CC.get("last_entry") or CFG["mcx_end"]
+        except Exception:
+            pass
     return (CFG["mcx_start"] <= hm <= CFG["mcx_end"]) if seg == "CMD" else (CFG["nse_start"] <= hm <= CFG["nse_end"])
 
 
@@ -907,7 +920,7 @@ def track_setups(ag, now):
             q = qs.get(x["token"]) or {}
             ltp = float(q.get("ltp") or 0)
             stale_day = x["date"] < day
-            eod = stale_day or (hm >= "23:20" if x["exch"] == "MCX" else hm >= "15:20")
+            eod = stale_day or (hm >= _mcx_eod() if x["exch"] == "MCX" else hm >= "15:20")
             if not ltp and not eod:
                 continue
             if ltp:
@@ -960,6 +973,14 @@ def _daily(ag, exch, tok, key, now, days=200):
         except Exception:
             D1[k] = None
     return D1[k]
+
+
+def _mcx_eod():
+    try:
+        from .commodity import CFG as _CC
+        return _CC.get("eod") or "23:20"
+    except Exception:
+        return "23:20"
 
 
 def run_commodity(ag, inst, now):

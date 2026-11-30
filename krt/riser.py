@@ -65,6 +65,9 @@ def ai_rank(rows, ctx=None):
         elif "World Top" in src:
             sc += 12
             why.append("🌍 World Top setup")
+        elif "Big move" in src or "Index ATM" in src:
+            sc += 8
+            why.append(src)
         elif "buyer" in src:
             sc += 5
         fe = r.get("from_entry") or 0

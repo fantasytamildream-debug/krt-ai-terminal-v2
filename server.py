@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v162"
+APP_VERSION = "v163"
 EVC = {"t": 0, "d": None}
 
 
@@ -1684,6 +1684,7 @@ def _wt_terminal(sym, day, t, ccache):
     return {k: list(dict.fromkeys(v)) for k, v in side_src.items()}
 
 
+RISK_LOCK = False    # v163 (user): no daily lock — calls keep coming; the loss is shown as a warning only
 WT_PRE = 70          # v161: best-case score needed before an option is fitted
 WT_FETCH = 12        # v161: max fresh candle fetches per pass (ALL kinds counted — stocks, SMC-cache refresh, MCX)
 
@@ -1780,7 +1781,7 @@ def worldtop_scan(t=None):
     day = str(t0.date())
     syms = list(WT_IDX)
     nse_open = market_open(t)
-    if t0.strftime("%H:%M") <= "23:25":
+    if t0.strftime("%H:%M") <= "23:50":
         syms += list(WT_MCX)
     if nse_open:
         syms += [s_ for s_ in SMCC if s_ not in WT_IDX]
@@ -1838,7 +1839,7 @@ def worldtop_scan(t=None):
     gate = None if (nse_open or any(r["market"] == "COMMODITY" for r in rows)) else "market closed"
     if stale and nse_open:
         gate = "live data stale"
-    if risk.get("status") == "LOCKED":
+    if RISK_LOCK and risk.get("status") == "LOCKED":
         gate = "daily risk lock is ON"
     qual = [r for r in rows if r["reject"] is None and r["score"] >= W.CFG["a"]]
     # register (max 3 a day, one per instrument, never forced)
@@ -1902,7 +1903,7 @@ def autopilot_tick():
     with _CL:
         d = _S.load()
         H = d.setdefault("autopilot", {})
-        APm.update(list((d.get("calls") or {}).values()), str(now_ist().date()), H)
+        APm.update(list((d.get("calls") or {}).values()), str(now_ist().date()), H, now_ist().strftime("%H:%M"))
         _S.dirty = True
 
 
@@ -1925,7 +1926,7 @@ def worldtop_loop():
                     and (_W.STATE.get("bt") is None or hm_ >= "15:40" or hm_ < "09:00")):   # heavy re-test only outside market hours
                 threading.Thread(target=worldtop_bt_run, daemon=True, name="wt-bt").start()
             t = now_ist()
-            if angel_configured() and not mem_high() and (market_open(t) or t.strftime("%H:%M") <= "23:25" and t.strftime("%H:%M") >= "09:00"):
+            if angel_configured() and not mem_high() and (market_open(t) or t.strftime("%H:%M") <= "23:50" and t.strftime("%H:%M") >= "09:00"):
                 worldtop_scan(t)
         except Exception as e:
             traceback.print_exc()
@@ -2325,7 +2326,7 @@ def trident_loop():
                                 elif k == 1:
                                     c["sl"] = T_[0]
                         mcx = c["exch"] == "MCX"
-                        late = (t.hour * 60 + t.minute) >= ((23 * 60 + 15) if mcx else (15 * 60 + 20))
+                        late = (t.hour * 60 + t.minute) >= ((23 * 60 + 40) if mcx else (15 * 60 + 20))
                         if lp <= c["sl"] or "T3" in c["hit"] or late or c["date"] != day:
                             c["status"] = "T3 DONE" if "T3" in c["hit"] else ("SL HIT" if lp <= c["sl"] and not c["hit"] else ("TRAIL EXIT" if lp <= c["sl"] else "TIME EXIT"))
                             c["exit"], c["closed_at"] = lp, str(t)
@@ -2468,6 +2469,47 @@ def fit_option(sym, side, spot, inv, mcx=False, max_otm=4):
     return st, q, plan, bad, otm
 
 
+MCXBM = {}            # v163 🛢 commodity big moves: key → first-seen row (kept all day)
+MCXBM_CFG = {"m10": 0.45, "vol": 1.8}
+
+
+def mcx_big_moves():
+    """🛢 v163: commodity big move = MCX future moved ≥0.45 % in the last 10 min (two 5-min bars) on ≥1.8× volume. Uses the frames the
+    commodity scanner already fetched (no extra broker calls)."""
+    from krt import commodity as CM
+    t = now_ist()
+    td = str(t.date())
+    for name, (ft, fr) in list(CM.FR.items()):
+        try:
+            m5 = fr.get("5M")
+            if m5 is None or len(m5) < 25 or str(m5.index[-1].date()) != td:
+                continue
+            c0, c2 = float(m5["close"].iloc[-1]), float(m5["close"].iloc[-3])
+            m10 = (c0 / c2 - 1) * 100
+            v = m5["volume"]
+            base = float(v.iloc[-22:-2].mean() or 0)
+            vx = float(v.iloc[-2:].mean() / base) if base else 0
+            if abs(m10) < MCXBM_CFG["m10"] or (fr.get("has_vol") and vx < MCXBM_CFG["vol"]):
+                continue
+            side = "SURGE" if m10 > 0 else "CRASH"
+            bar = (m5.index[-1] + pd.Timedelta(minutes=5)).strftime("%H:%M")
+            k = f"MCX|{name}|{side}|{td}"
+            seg = m5.iloc[-3:]
+            inv = float(seg["low"].min()) if side == "SURGE" else float(seg["high"].max())
+            old = MCXBM.get(k)
+            if old and old.get("bar") != bar and abs(m10) <= abs(old.get("m10", 0)):
+                old.update(price=c0)
+                continue
+            MCXBM[k] = {"k": f"MCX|{name}|{old['time'] if old else bar}|{side}", "symbol": name, "side": side, "crash": True, "mcx": True,
+                        "m10": round(m10, 2), "vol": round(vx, 1), "time": old["time"] if old else bar, "bar": bar, "price": c0, "sl": round(inv, 2),
+                        "date": td, "full": f"{td} {old['time'] if old else bar}"}
+        except Exception:
+            continue
+    for k in [k for k, r in MCXBM.items() if r.get("date") != td]:
+        MCXBM.pop(k, None)
+    return sorted([r for r in MCXBM.values()], key=lambda r: r["full"], reverse=True)[:4]
+
+
 def alert_picks():
     """🎯 v145: every live alert gets an exact option to take — strike, premium, entry / SL / targets, TAKE or SKIP. Cached 10 s."""
     if time.time() - APC["t"] < 10:
@@ -2480,11 +2522,11 @@ def alert_picks():
     def _q(st):
         return opt_quotes([(st.get("exch"), st.get("token"))]).get(str(st.get("token"))) or {}
 
-    def mk(key, sym, side, spot, inv, take, why, wait=False):
+    def mk(key, sym, side, spot, inv, take, why, wait=False, mcx=False):
         """state: TAKE NOW · WAIT · MISSED (old, don't chase) · SKIP (too risky even OTM). v147: if ATM risks > ₹2,500 for 1 lot,
         step 1–4 strikes OTM (cheaper premium, lower delta) until the 1-lot risk fits — instead of just saying SKIP."""
         try:
-            fo = fit_option(sym, side, spot, inv)
+            fo = fit_option(sym, side, spot, inv, mcx=mcx, max_otm=8 if mcx else 4)
             if not fo:
                 return
             st, q, plan, bad, otm = fo
@@ -2511,6 +2553,11 @@ def alert_picks():
             fresh = (t - pd.Timestamp(r["full"])).total_seconds() <= 20 * 60 and r.get("result") is None
             mk(f"SCR|{r['symbol']}|{r['time']}|{r['side']}", r["symbol"], "PE" if r["side"] == "CRASH" else "CE", float(r["price"]),
                float(r["ul_sl"]), fresh, f"fresh {'crash' if r['side'] == 'CRASH' else 'surge'} — small size" if fresh else "older than 20 min — move already happened, don't chase")
+        for r in mcx_big_moves():                          # v163 🛢 commodity big moves
+            fresh = (t - pd.Timestamp(r["full"])).total_seconds() <= 20 * 60
+            mk(r["k"], r["symbol"], "PE" if r["side"] == "CRASH" else "CE", r["price"], r["sl"], fresh,
+               f"fresh commodity {'crash' if r['side'] == 'CRASH' else 'surge'} — small size" if fresh else "older than 20 min — move already happened, don't chase",
+               mcx=True)
         from krt import footprint as _FPm
         for x in [x for x in list(_FPm.STATE.get("signals") or [])[-30:] if x.get("date") == td and x["symbol"] in ("NIFTY", "BANKNIFTY", "SENSEX")
                   and abs(x.get("delta_pct") or 0) >= 60 and (x.get("stack") or 0) >= 3][-3:]:
@@ -2566,6 +2613,55 @@ def roadmap_state():
 
 
 EXC = {"t": 0, "d": None}
+
+
+def _expert_index_cmd(full):
+    """v163: Expert-style 📊 Index and 🛢 Commodity picks from engines that already run (no extra broker calls)."""
+    from krt import experts as EX, commodity as CM
+    IX, CX = [], []
+    P = (full or {}).get("predict") or {}
+    for x in (full or {}).get("index") or []:
+        try:
+            sd = x.get("suggest")
+            why = [f"Index OI bias: {x.get('bias') or '–'} · confidence {x.get('confidence') or '–'}", f"PCR {x.get('pcr')} · support {x.get('support')} · resistance {x.get('resistance')}"]
+            sc = int(x.get("confidence") or 0) if isinstance(x.get("confidence"), (int, float)) else 60
+            if P.get("dir") in ("UP", "DOWN"):
+                pd_ = "CE" if P["dir"] == "UP" else "PE"
+                if not sd:
+                    sd = pd_ if (P.get("prob") or 0) >= 60 else None
+                sc += 10 if sd == pd_ else -15
+                why.append(f"market prediction {P['dir']} {P.get('prob')}%" + (" ✓ agrees" if sd == pd_ else " ✗ disagrees"))
+            if sd not in ("CE", "PE"):
+                continue
+            o = ((x.get("plans") or {}).get(sd) or {}).get("option") or {}
+            pl = o.get("plan") or {}
+            pk = EX._pick(x["index"], sd, sc, why, f"option entry ₹{pl.get('entry')}" if pl.get("entry") else "at market on a 5-min close in direction",
+                          (x.get("plans") or {}).get(sd, {}).get("ul_sl"), ((x.get("plans") or {}).get(sd, {}).get("ul_targets") or [None])[0], "📊 Index options")
+            pk["ltp"] = x.get("spot")
+            if o.get("token"):
+                pk["strike"] = {"strike": o.get("strike"), "expiry": o.get("expiry"), "lot": o.get("lot"), "contract": o.get("contract"),
+                                "token": o.get("token"), "exch": o.get("exch") or "NFO", "ltp": o.get("ltp") or pl.get("entry")}
+            IX.append(pk)
+        except Exception:
+            continue
+    for r in CM.STATE.get("rows") or []:
+        try:
+            b = r.get("best") or {}
+            if not b.get("side") or b.get("stage") not in ("CONFIRMED", "READY"):
+                continue
+            o, pl = b.get("option") or {}, b.get("plan") or {}
+            why = [f"{b.get('name')} · {b.get('stage')} · score {b.get('score')}", f"regime {r.get('regime') or '–'}"] + \
+                  [f"✓ {k}" for k, v in (b.get("chk") or {}).items() if v][:4]
+            pk = EX._pick(r["name"], b["side"], b.get("score") or 0, why, "now (confirmed)" if b.get("stage") == "CONFIRMED" else "on confirmation (READY)",
+                          b.get("spot_sl"), None, "🛢 Commodity")
+            pk["ltp"] = r.get("px")
+            if o.get("token"):
+                pk["strike"] = {"strike": o.get("strike"), "expiry": o.get("expiry"), "lot": o.get("mult"), "contract": o.get("contract"),
+                                "token": o.get("token"), "exch": "MCX", "ltp": pl.get("entry")}
+            CX.append(pk)
+        except Exception:
+            continue
+    return sorted(IX, key=lambda p: -p["score"])[:4], sorted(CX, key=lambda p: -p["score"])[:4]
 
 
 def experts_state():
@@ -2629,7 +2725,12 @@ def experts_state():
         for p_ in allp:
             if p_.get("strike"):
                 p_["strike"]["ltp"] = (qq.get(str(p_["strike"].get("token"))) or {}).get("ltp")
+        IX, CX = _expert_index_cmd(full)                  # v163: 📊 index + 🛢 commodity boxes (stocks-only before)
         d = {"time": now_ist().strftime("%d %b %H:%M:%S"), "nifty": npct, "boxes": [
+            {"key": "idx", "title": "📊 Index options — NIFTY · BANKNIFTY · FINNIFTY · SENSEX", "style": "OI walls + PCR + market prediction",
+             "rule": "Index OI bias with option-chain walls · market prediction agrees · only the side the chain + trend support", "picks": IX},
+            {"key": "cmd", "title": "🛢 Commodity options — MCX (till 11:30 PM)", "style": "V4 commodity strategies",
+             "rule": "Order Flow · CQSMC · Silver Bullet · VWAP MR · MCX momentum on the future — best READY / CONFIRMED setup per commodity", "picks": CX},
             {"key": "pa", "title": "📈 Price Action + OI + Market Direction", "style": "Gaurav Reddy's approach", "rule": "trade only with NIFTY · price past PDH/PDL and holding VWAP · fresh OI build-up on the same side", "picks": A},
             {"key": "qr", "title": "🏅 Quality stock selection + setup ranking", "style": "Asit Baran Pati's approach", "rule": "strongest / weakest sectors · relative strength vs NIFTY · clean daily trend · liquid · not extended", "picks": B},
             {"key": "vcp", "title": "🌀 VCP + volume breakout + relative strength", "style": "Mark Minervini's method (long-only)", "rule": "tightening ranges + drying volume near the 20-day high · RS rating ≥70 · buy only the breakout with ≥1.5× volume", "picks": C},
@@ -2700,7 +2801,7 @@ def cc_state():
             else:
                 break
         risk = {"net": net, "open": sum(1 for c in cl if c.get("status") in _OP), "closed": len(closed), "sl_streak": streak, "whose": "your paper trades",
-                "status": "LOCKED" if net <= -7500 else "COOLDOWN" if streak >= 2 else "OK"}
+                "status": ("LOCKED" if RISK_LOCK else "OVER LIMIT") if net <= -7500 else "COOLDOWN" if streak >= 2 else "OK"}
         scan = {"last": STATE.get("full_last"), "running": STATE.get("full_running"), "age": None if age is None else int(age),
                 "fresh": "LIVE" if age is not None and age <= 180 else "STALE" if age is not None else "NO DATA", "market_open": market_open(now_ist())}
         d = {"strip": GD.strip(rg, BV.feed_report().get("summary"), risk, scan), "regime": rg,
@@ -3268,7 +3369,7 @@ def strike_analysis(token, exch, tf, sym=None, side="CE", lot=None, strike=None,
     t = now_ist()
     t0 = t.tz_localize(None)
     mcx = exch == "MCX"
-    mo = (t.weekday() < 5 and "09:00" <= t.strftime("%H:%M") <= "23:30") if mcx else market_open(t)
+    mo = (t.weekday() < 5 and "09:00" <= t.strftime("%H:%M") <= "23:55") if mcx else market_open(t)
     p5 = _opt_p5(exch, token, t0)
     if p5 is None or not len(p5):
         out = {"ok": False, "msg": "no candles for this strike yet (illiquid or not traded)"}
@@ -3295,7 +3396,7 @@ def strike_analysis(token, exch, tf, sym=None, side="CE", lot=None, strike=None,
     log = (_S.load().get("strike_log") or [])
     cal = SC.calib_table(log)
     A = SC.analyze(p5, p1, u5, side or "CE", tf if tf in ("1", "5", "15") else "5", lot=lot, call=call, quote=q, now=t0, market_open=mo,
-                   close_hm="23:25" if mcx else "15:25", strike=strike, expiry=expiry, oi_first=SCX["oi"].get(token), calib=cal)
+                   close_hm="23:50" if mcx else "15:25", strike=strike, expiry=expiry, oi_first=SCX["oi"].get(token), calib=cal)
     if tf == "1" and p1 is not None and len(p1):
         disp = p1[p1.index.date >= p1.index[-1].date()]
     elif tf == "60":
@@ -3691,6 +3792,25 @@ def _riser_watch(t):
             items[str(r["token"])] = {"symbol": r["symbol"], "strike": r.get("strike"), "side": r["side"], "token": r["token"], "exch": r.get("exch"),
                                       "expiry": r.get("expiry"), "lot": r.get("lot"), "contract": r.get("contract"), "sl": r["plan"].get("sl"),
                                       "targets": r["plan"].get("targets") or [], "source": f"🌍 World Top {r.get('score')}/100"}
+    # v163: Rising also watches 📊 index ATM strikes (CE + PE) and every 🚀 Big-move pick (stocks · index · 🛢 commodity)
+    try:
+        for x in (STATE.get("full") or {}).get("index") or []:
+            for sd_, pl_ in (x.get("plans") or {}).items():
+                o_ = (pl_ or {}).get("option") or {}
+                if o_.get("token"):
+                    items.setdefault(str(o_["token"]), {"symbol": x["index"], "strike": o_.get("strike"), "side": sd_, "token": o_["token"],
+                                                        "exch": o_.get("exch") or "NFO", "expiry": o_.get("expiry"), "lot": o_.get("lot"),
+                                                        "contract": o_.get("contract"), "sl": ((o_.get("plan") or {}).get("sl")),
+                                                        "targets": ((o_.get("plan") or {}).get("targets") or []), "source": "📊 Index ATM"})
+        for k_, v_ in (APC.get("d") or {}).items():
+            if v_.get("token") and v_.get("state") in ("TAKE NOW", "WAIT"):
+                items.setdefault(str(v_["token"]), {"symbol": v_["symbol"], "strike": v_.get("strike"), "side": v_["side"], "token": v_["token"],
+                                                    "exch": v_.get("exch") or "NFO", "expiry": v_.get("expiry"), "lot": v_.get("lot"),
+                                                    "contract": v_.get("contract"), "sl": (v_.get("plan") or {}).get("sl"),
+                                                    "targets": (v_.get("plan") or {}).get("targets") or [],
+                                                    "source": "🛢 Commodity big move" if k_.startswith("MCX") else "🚀 Big move"})
+    except Exception:
+        traceback.print_exc()
     t60 = (t - pd.Timedelta(minutes=60)).strftime("%H:%M")
     for r in list(BV.FEED.values()) + list(BV.EARLY.values()):
         o = r.get("opt") or {}
@@ -3700,7 +3820,7 @@ def _riser_watch(t):
                                                "sl": None, "targets": [], "source": f"🐋 Big {'buyer' if r.get('side') == 'BUY' else 'seller'} strike"})
     if not items:
         return []
-    q = opt_quotes([(v.get("exch"), v["token"]) for v in list(items.values())[:40]])
+    q = opt_quotes([(v.get("exch"), v["token"]) for v in list(items.values())[:60]])
     out = []
     for tk, v in items.items():
         x = q.get(tk) or {}
@@ -3746,7 +3866,7 @@ def riser_loop():
     while True:
         try:
             t = now_ist()
-            if t.weekday() < 5 and "09:15" <= t.strftime("%H:%M") <= "23:30":
+            if t.weekday() < 5 and "09:15" <= t.strftime("%H:%M") <= "23:55":
                 from krt import riser as RS
                 from krt.calls import STORE as _S, CALLS_LOCK
                 from krt.notify import both as _b
@@ -3821,7 +3941,7 @@ def light_loop():
         try:
             t = now_ist()
             hm = t.strftime("%H:%M")
-            if t.weekday() < 5 and "09:15" <= hm <= "23:30":
+            if t.weekday() < 5 and "09:15" <= hm <= "23:55":
                 _step("bestpicks", lambda: bp_run(t))
                 _step("mood", lambda: mood_run(t))
                 _step("brain", lambda: brain_run(t))
@@ -4414,6 +4534,10 @@ class H(BaseHTTPRequestHandler):
                               "mult": None, "delta": x.get("delta_pct"), "stack": x.get("stack"), "time": x["time"], "px": x.get("px")}
                              for x in list(_FPm.STATE.get("signals") or [])[-30:]
                              if x.get("date") == _td and x["symbol"] in ("NIFTY", "BANKNIFTY", "SENSEX") and abs(x.get("delta_pct") or 0) >= 60 and (x.get("stack") or 0) >= 3][-4:]
+                except Exception:
+                    pass
+                try:
+                    _big += [dict(r) for r in mcx_big_moves()]      # v163 🛢 commodity big moves
                 except Exception:
                     pass
                 from krt import riser as _RS
