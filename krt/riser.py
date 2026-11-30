@@ -16,6 +16,10 @@ LAST = {}                 # call id → premium at last alert
 STATE = {"time": None, "alerts": [], "live": [], "day": None}
 
 
+AIP = {"day": None, "seen": set()}
+AI_CFG = {"min": 55, "top": 2}
+
+
 def restore(saved, day):
     """bring back today's alerts after a restart (saved = store["riser"])."""
     if STATE.get("day") == day or not saved or saved.get("day") != day:
@@ -23,11 +27,14 @@ def restore(saved, day):
         return
     STATE["alerts"] = list(saved.get("alerts") or [])[:50]
     LAST.update({k: v for k, v in (saved.get("last") or {}).items()})
+    STATE["ai_alerts"] = list(saved.get("ai_alerts") or [])[:20]
+    AIP.update(day=day, seen=set(saved.get("ai_seen") or []))
     STATE["day"] = day
 
 
 def snapshot():
-    return {"day": STATE.get("day"), "alerts": STATE["alerts"][:50], "last": dict(LAST)}
+    return {"day": STATE.get("day"), "alerts": STATE["alerts"][:50], "last": dict(LAST),
+            "ai_alerts": (STATE.get("ai_alerts") or [])[:20], "ai_seen": sorted(AIP["seen"])}
 OPEN = ("OPEN", "T1 HIT", "T2 HIT")
 
 
@@ -35,10 +42,68 @@ def _old(L, now, sec):
     return next((v for t, v in L if (now - t).total_seconds() <= sec), None)
 
 
-def scan(calls, now, send=None, extra=None):
+def ai_rank(rows, ctx=None):
+    """🩷 v161: which rising card to TAKE. 30 Nov lesson: most losing paper trades were CE buys on rising / big-buyer strikes while the
+    market was falling. Score = move strength + real lots traded + source quality + not late + market & stock direction agree."""
+    ctx = ctx or {}
+    mkt, spct = ctx.get("mkt"), ctx.get("pct") or {}
+    for r in rows:
+        ce = r.get("side") == "CE"
+        sc, why = {"STRONG": 30, "RISING": 22, "BUILDING": 8}.get(r.get("state"), 0), []
+        if r.get("burst"):
+            sc += 8
+            why.append("⚡ burst")
+        lots = r.get("lots3m") or 0
+        if lots:
+            sc += min(20, int(lots / 50) * 4)
+            if lots >= 200:
+                why.append(f"{int(lots):,} lots in 3 min")
+        src = str(r.get("source") or "")
+        if not r.get("watch"):
+            sc += 15 if not r.get("hidden") else 4
+            why.append("module call" if not r.get("hidden") else "hidden module")
+        elif "World Top" in src:
+            sc += 12
+            why.append("🌍 World Top setup")
+        elif "buyer" in src:
+            sc += 5
+        fe = r.get("from_entry") or 0
+        if fe > 15:
+            sc -= 25
+            why.append(f"late +{fe:.0f}%")
+        elif fe > 5:
+            sc -= 8
+        else:
+            sc += 10
+            why.append("near entry")
+        if mkt:
+            agree = (mkt == "UP") == ce
+            sc += 12 if agree else -30
+            why.append(f"market {mkt} {'✓' if agree else '✗ against'}")
+        p_ = spct.get(r.get("symbol"))
+        if p_ is not None:
+            if (ce and p_ <= -0.5) or (not ce and p_ >= 0.5):
+                sc -= 15
+                why.append(f"stock {p_:+.1f}% ✗")
+            elif (ce and p_ >= 0.3) or (not ce and p_ <= -0.3):
+                sc += 8
+                why.append(f"stock {p_:+.1f}% ✓")
+        if (r.get("to_t1") or 0) >= 8:
+            sc += 5
+        if r.get("t1") and r.get("from_entry") is not None and r.get("to_t1") is not None and r["to_t1"] <= 0:
+            sc -= 10
+        r["ai"], r["ai_why"], r["ai_pick"] = int(sc), why, False
+        r["ai_against"] = bool(mkt and (mkt == "UP") != ce)
+    ok = sorted([r for r in rows if r["ai"] >= AI_CFG["min"] and not r["ai_against"] and r.get("state") != "BUILDING"], key=lambda r: -r["ai"])
+    for r in ok[:AI_CFG["top"]]:
+        r["ai_pick"] = True
+    return [r for r in rows if r["ai_pick"]]
+
+
+def scan(calls, now, send=None, extra=None, ctx=None):
     day = str(now.date())
     if STATE.get("day") != day:
-        STATE.update(day=day, alerts=[], live=[])
+        STATE.update(day=day, alerts=[], live=[], ai=[], ai_alerts=[])
         LAST.clear()
     live, new = [], []
     seen = set()
@@ -106,6 +171,27 @@ def scan(calls, now, send=None, extra=None):
                          f"rise|{cid}|{round(ltp)}", True)
                 except Exception:
                     pass
+    try:
+        picks = ai_rank(live, ctx)
+    except Exception:
+        picks = []
+    if AIP["day"] != day:
+        AIP.update(day=day, seen=set())
+    STATE["ai"] = [dict(r) for r in picks]
+    for r in picks:
+        if r["id"] in AIP["seen"]:
+            continue
+        AIP["seen"].add(r["id"])
+        a = dict(r, ai_alert=True)
+        STATE.setdefault("ai_alerts", []).insert(0, a)
+        del STATE["ai_alerts"][20:]
+        if send:
+            try:
+                send(f"🩷 AI PICK (Rising) · {r['symbol']} {r['strike']:g} {r['side']} · score {r['ai']}\n"
+                     f"Premium ₹{r['ltp']:g} · +{r['chg3m']}% in 3 min · {' · '.join(r['ai_why'][:4])}\n👉 {r['act']}",
+                     f"aipick|{r['id']}", True)
+            except Exception:
+                pass
     for k in [k for k in H if k not in seen]:
         H.pop(k, None)
     del STATE["alerts"][50:]
@@ -114,4 +200,5 @@ def scan(calls, now, send=None, extra=None):
 
 
 def report(day):
-    return {"time": STATE["time"], "live": STATE["live"], "alerts": [a for a in STATE["alerts"]][:30]}
+    return {"time": STATE["time"], "live": STATE["live"], "alerts": [a for a in STATE["alerts"]][:30],
+            "ai": STATE.get("ai") or [], "ai_alerts": (STATE.get("ai_alerts") or [])[:10]}

@@ -973,9 +973,19 @@ def fast_tick(ag, res):
             jp_ = [j for j in (P_.get("jackpot") or []) if j["index"] == "NIFTY"]
             try:
                 from .autopilot import level as _apl
-                jp_min = max(63, 75 - 4 * _apl("INDEXJP"))       # v152: 🤖 autopilot
+                jp_min = max(63, 70 - 3 * _apl("INDEXJP"))       # v152: 🤖 autopilot (v161: base 70)
             except Exception:
-                jp_min = 75
+                jp_min = 70
+            # v161: 75 % needed |score| ≥ 62 — it almost never fired, even on a real crash. Base 70 now, and when the
+            # 🚨 Crash/Surge radar is at ALERT on the SAME side, 62 % is enough (the move is already confirmed by tape + breadth).
+            try:
+                from .crash import STATE as _CRS
+                if _CRS.get("level") == "ALERT" and _CRS.get("side") == P_.get("dir"):
+                    jp_min = 62
+                    P_["jp_why"] = "crash radar ALERT agrees"
+            except Exception:
+                pass
+            P_["jp_min"] = jp_min
             if live and jp_ and P_["prob"] >= jp_min and 9 * 60 + 45 <= mins_ <= 14 * 60 + 30:
                 from .calls import add_simple
                 j = jp_[0]

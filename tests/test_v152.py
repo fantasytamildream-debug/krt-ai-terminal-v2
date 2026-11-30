@@ -33,7 +33,7 @@ def test_gu_and_silver_use_autopilot():
     v4 = open("krt/v4.py", encoding="utf-8").read()
     assert '_apl("SILVER")' in v4 and '["09:45", "11:30"]' in v4
     fs = open("krt/fullscan.py", encoding="utf-8").read()
-    assert '75 - 4 * _apl("INDEXJP")' in fs
+    assert '70 - 3 * _apl("INDEXJP")' in fs
 
 
 def test_no_duplicate_js_functions():

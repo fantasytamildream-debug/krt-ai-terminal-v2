@@ -9,7 +9,7 @@ Signals (DOWN — UP-க்கு mirror):
 """
 CFG = {"n5": 0.30, "n15": 0.60, "b5": 0.45, "breadth": 65, "breadth_jump": 15, "vix": 4.0, "cool_min": 10,
        # v131 SLOW-BLEED signals — a steady grind down (e.g. 23 Nov: −480 pts over hours, no single fast 5-min candle) was invisible before
-       "n30": 0.50, "from_hi": 0.80, "near_lo": 0.30, "breadth_strong": 75}
+       "n30": 0.50, "from_hi": 0.80, "near_lo": 0.30, "breadth_strong": 75, "day_big": 0.80}
 DAY = {"date": None, "hi": None, "lo": None}
 H = {}                     # name → [(ts, value)]
 STATE = {"level": "NONE", "side": None, "signals": [], "time": None, "history": [], "last_push": None}
@@ -70,6 +70,12 @@ def evaluate(now, risk=None, fp=None, fp2=None, day_pct=None):
                 off = (cur / DAY["lo"] - 1) * 100
                 if off >= CFG["from_hi"] and (1 - cur / DAY["hi"]) * 100 <= CFG["near_lo"]:
                     S.append(f"🐢 NIFTY day low {DAY['lo']:,.0f}-லிருந்து +{off:.2f}% — still near the day high")
+        # v161 — 30 Nov: market ALREADY down big (gap-down / early fall, then flat-to-lower) never reached 2 signals: no fast candle,
+        # and the "from high" rule needs a 0.8 % drop AFTER the high. A big red/green day that is still near its extreme is itself a signal.
+        if cur and day_pct is not None and day_pct * sg >= CFG["day_big"] and DAY["hi"] and DAY["lo"] and DAY["date"] == str(now.date()):
+            near = (cur / DAY["lo"] - 1) * 100 <= CFG["near_lo"] if side == "DOWN" else (1 - cur / DAY["hi"]) * 100 <= CFG["near_lo"]
+            if near:
+                S.append(f"{'🔻' if side == 'DOWN' else '🚀'} NIFTY day {day_pct:+.2f}% and still near the day {'low' if side == 'DOWN' else 'high'} (no {'bounce' if side == 'DOWN' else 'dip'})")
         # v139 — 25 Nov: a GREEN day sold 1.1 % from its high (profit booking) never reached 2 signals: breadth stayed positive and
         # no single 5/15-min candle was big. These three see it: the turn itself, banks falling for 15 min, BANKNIFTY futures selling.
         if cur and DAY["hi"] and DAY["lo"] and DAY["date"] == str(now.date()) and day_pct is not None and n15 is not None:

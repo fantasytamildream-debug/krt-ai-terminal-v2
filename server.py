@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v160"
+APP_VERSION = "v161"
 EVC = {"t": 0, "d": None}
 
 
@@ -1684,6 +1684,10 @@ def _wt_terminal(sym, day, t, ccache):
     return {k: list(dict.fromkeys(v)) for k, v in side_src.items()}
 
 
+WT_PRE = 70          # v161: best-case score needed before an option is fitted
+WT_FETCH = 12        # v161: max fresh candle fetches per pass (ALL kinds counted — stocks, SMC-cache refresh, MCX)
+
+
 def _wt_one(sym, d5, t, ctx, ccache, inst):
     """Evaluate one instrument both sides → best scored row (or None)."""
     from krt import worldtop as W
@@ -1707,11 +1711,23 @@ def _wt_one(sym, d5, t, ctx, ccache, inst):
         if (side == "CE" and inv >= spot) or (side == "PE" and inv <= spot):
             continue
         fo = None
+        lpct0 = (ctx["lq"].get(sym) or {}).get("pct")
+        # v161 PRE-SCORE: best case (perfect liquid option + buyers) — if even that can't reach the watch band, don't spend
+        # 1–5 Angel quote calls fitting an option (this was most of the ~15-min scan time)
         try:
-            fo = fit_option(sym, side, spot, inv, mcx=mcx, max_otm=8 if mcx else 4)
+            pre = W.score(ev, side, {"market": "COMMODITY" if mcx else "INDEX" if is_idx else "STOCK", "nifty_pct": None if mcx else ctx["npct"],
+                                     "is_index": is_idx or mcx, "oi_kind": None if mcx else ctx["fok"].get(sym), "opt_flow": "buyers",
+                                     "rs_pct": (lpct0 - (ctx["npct"] or 0)) if lpct0 is not None else None, "terminal": term[side],
+                                     "terminal_opp": term["PE" if side == "CE" else "CE"], "plan": {"spread_pct": 1.0, "rr_t2": 3, "risk_lot": 0},
+                                     "plan_bad": None, "delta": 0.5, "dte": 3, "pcr": ctx["pcr"] if sym == "NIFTY" else None}, W.STATE["enabled"])["total"]
         except Exception:
-            traceback.print_exc()
-        st, q, plan, bad, otm = fo if fo else ({}, {}, None, "no option", 0)
+            pre = 100
+        if pre >= WT_PRE:
+            try:
+                fo = fit_option(sym, side, spot, inv, mcx=mcx, max_otm=8 if mcx else 4)
+            except Exception:
+                traceback.print_exc()
+        st, q, plan, bad, otm = fo if fo else ({}, {}, None, "no option" if pre >= WT_PRE else f"pre-score {pre} — option not checked", 0)
         flow = None
         if q.get("oi") and q.get("ltp"):
             f0 = WT["oi"].setdefault(str(st.get("token")), {"oi": float(q["oi"]), "ltp": float(q["ltp"]), "t": t.strftime("%H:%M")})
@@ -1773,16 +1789,24 @@ def worldtop_scan(t=None):
             syms += [p["symbol"] for p in b.get("picks") or []]
     syms = [s_ for s_ in dict.fromkeys(syms) if s_][:45]
     rows, ccache, fetched = [], {}, 0
+    t_start = time.time()
+
+    def _fresh(s_):
+        if s_ in WT["frames"] and time.time() - WT["frames"][s_][0] < 280:
+            return True
+        c_ = SMCC.get(s_)
+        return bool(c_ and time.time() - c_[0] < 280)
+    # v161: fresh frames first (no API), then the stalest — so every pass finishes in ~1–2 min and publishes
+    syms = sorted(syms, key=lambda s_: (0 if s_ in WT_IDX else 1 if _fresh(s_) else 2))
     for sym in syms:
         if not nse_open and sym not in WT_MCX:
             continue
         try:
-            fresh = sym in WT["frames"] and time.time() - WT["frames"][sym][0] < 280
-            if not fresh and sym not in WT_IDX and sym not in SMCC:
-                if fetched >= 10:
+            if sym not in WT_IDX and not _fresh(sym):
+                if fetched >= WT_FETCH or time.time() - t_start > 150:
                     continue
                 fetched += 1
-                time.sleep(0.35)
+                time.sleep(0.25)
             d5 = _wt_frame(sym, t0, inst)
             if d5 is None or len(d5) < 40:
                 continue
@@ -1856,7 +1880,7 @@ def worldtop_scan(t=None):
     for r in rows:
         reg[r["regime"]] = reg.get(r["regime"], 0) + 1
     W.STATE.update(time=t0.strftime("%d %b %H:%M:%S"), picks=picks, watch=[r for r in rows if r not in qual][:6], qual_now=qual[:3],
-                   scanned=len(rows), gate=gate, regimes=reg, err=None)
+                   scanned=len(rows), gate=gate, regimes=reg, err=None, scan_sec=round(time.time() - t_start), fetched=fetched)
     return W.STATE
 
 
@@ -1896,7 +1920,7 @@ def worldtop_loop():
             traceback.print_exc()
             from krt import worldtop as W
             W.STATE["err"] = str(e)[:120]
-        time.sleep(60)
+        time.sleep(30)                                     # v161: 60 → 30 s (passes are short now)
 
 
 def worldtop_state():
@@ -2409,14 +2433,18 @@ def fit_option(sym, side, spot, inv, mcx=False, max_otm=4):
             ks = [float(r[3]) for r in rows]
             k0 = ks.index(float(st["strike"])) if float(st["strike"]) in ks else None
             if k0 is not None:
+                cand = []
                 for n_ in range(1, max_otm + 1):
                     k2 = k0 + n_ if side == "CE" else k0 - n_
                     if not 0 <= k2 < len(rows):
                         break
                     r = rows[k2]
-                    st2 = {"strike": float(r[3]), "side": side, "expiry": r[2], "contract": r[1], "lot": r[5] if len(r) > 5 else st.get("lot"),
-                           "token": str(r[0]), "exch": "MCX" if mcx else (r[6] if len(r) > 6 else st.get("exch"))}
-                    q2 = _q(st2)
+                    cand.append((n_, {"strike": float(r[3]), "side": side, "expiry": r[2], "contract": r[1], "lot": r[5] if len(r) > 5 else st.get("lot"),
+                                      "token": str(r[0]), "exch": "MCX" if mcx else (r[6] if len(r) > 6 else st.get("exch"))}))
+                # v161: ONE batched quote call for all OTM steps (was one call per step → World Top scans took ~15 min)
+                QB = opt_quotes([(x.get("exch"), x.get("token")) for _, x in cand]) if cand else {}
+                for n_, st2 in cand:
+                    q2 = QB.get(str(st2.get("token"))) or {}
                     if not q2.get("ltp"):
                         continue
                     p2, b2 = _TR.plan_option({"ltp": q2["ltp"], "bid": q2.get("bid"), "ask": q2.get("ask")}, spot, inv, st2.get("lot"),
@@ -3130,6 +3158,7 @@ OPCC = {}
 
 
 def optchart_api(token, exch, tf):
+    tf = "5" if tf == "60" else tf
     """📈 v156 strike chart: the OPTION's own premium candles (1 / 5 / 15 min) + live quote — for the pro position chart."""
     token, exch = str(token or "").strip(), str(exch or "NFO").upper().strip()
     tf = tf if tf in ("1", "5", "15") else "5"
@@ -3142,7 +3171,7 @@ def optchart_api(token, exch, tf):
         return {"ok": False, "msg": "broker data not configured"}
     iv = {"1": "ONE_MINUTE", "5": "FIVE_MINUTE", "15": "FIFTEEN_MINUTE"}[tf]
     t0 = now_ist().tz_localize(None)
-    df = get_angel().candles(exch, token, iv, t0 - pd.Timedelta(days=5 if tf != "1" else 3), t0)
+    df = _opt_p5(exch, token, t0) if tf == "5" else get_angel().candles(exch, token, iv, t0 - pd.Timedelta(days=5 if tf != "1" else 3), t0)
     if df is None or not len(df):
         out = {"ok": False, "msg": "no candles for this strike yet (illiquid or not traded today)"}
         OPCC[k] = (time.time(), out)
@@ -3160,7 +3189,22 @@ def optchart_api(token, exch, tf):
     return out
 
 
-SCX = {"ul": {}, "oi": {}, "oi_day": None, "watch": {}, "alerts": [], "an": {}}
+SCX = {"ul": {}, "oi": {}, "oi_day": None, "watch": {}, "alerts": [], "an": {}, "p5": {}}
+SC_DAYS = 8          # v161: 12 → 8 calendar days of 5-min history (≈5–6 sessions) — enough for levels, much faster to fetch
+
+
+def _opt_p5(exch, token, t0):
+    """v161: the strike's 5-min candles, cached 20 s — the quick chart and the analysis share ONE broker fetch."""
+    k = f"{exch}|{token}"
+    hit = SCX["p5"].get(k)
+    if hit and time.time() - hit[0] < 20:
+        return hit[1]
+    df = get_angel().candles(exch, token, "FIVE_MINUTE", t0 - pd.Timedelta(days=SC_DAYS), t0)
+    if df is not None and len(df):
+        SCX["p5"][k] = (time.time(), df)
+        if len(SCX["p5"]) > 60:
+            SCX["p5"].clear()
+    return df
 
 
 def _ul_frame(sym, t0):
@@ -3179,7 +3223,7 @@ def _ul_frame(sym, t0):
         ex, tok = "NSE", (inst.get("eq") or {}).get(sym)
     if not tok:
         return None
-    df = get_angel().candles(ex, tok, "FIVE_MINUTE", t0 - pd.Timedelta(days=12), t0)
+    df = get_angel().candles(ex, tok, "FIVE_MINUTE", t0 - pd.Timedelta(days=SC_DAYS), t0)
     if df is not None and len(df):
         SCX["ul"][sym] = (time.time(), df)
         if len(SCX["ul"]) > 40:
@@ -3204,7 +3248,7 @@ def strike_analysis(token, exch, tf, sym=None, side="CE", lot=None, strike=None,
     t0 = t.tz_localize(None)
     mcx = exch == "MCX"
     mo = (t.weekday() < 5 and "09:00" <= t.strftime("%H:%M") <= "23:30") if mcx else market_open(t)
-    p5 = get_angel().candles(exch, token, "FIVE_MINUTE", t0 - pd.Timedelta(days=12), t0)
+    p5 = _opt_p5(exch, token, t0)
     if p5 is None or not len(p5):
         out = {"ok": False, "msg": "no candles for this strike yet (illiquid or not traded)"}
         SCX["an"][key] = (time.time(), out)
@@ -3654,6 +3698,27 @@ def _riser_watch(t):
     return out
 
 
+def _riser_ctx():
+    """🩷 v161: market + stock direction for the Rising AI pick."""
+    from krt import crash as _C, fullscan as FSm
+    mkt = None
+    st = _C.STATE or {}
+    if st.get("level") in ("WATCH", "ALERT") and st.get("side"):
+        mkt = st["side"]
+    elif (_C.TURN or {}).get("side") and (_C.TURN or {}).get("date") == str(now_ist().date()):
+        mkt = _C.TURN["side"]
+    else:
+        p_ = (TICK["items"].get("NIFTY") or {}).get("pct")
+        if p_ is not None and abs(float(p_)) >= 0.4:
+            mkt = "UP" if float(p_) > 0 else "DOWN"
+    lq = FSm.C.get("live_q") or {}
+    pct = {k: float(v.get("pct")) for k, v in lq.items() if isinstance(v, dict) and v.get("pct") is not None}
+    for k, v in (TICK.get("items") or {}).items():
+        if isinstance(v, dict) and v.get("pct") is not None:
+            pct.setdefault(k, float(v["pct"]))
+    return {"mkt": mkt, "pct": pct}
+
+
 def riser_loop():
     """🚀 every 20 s: premium climbing fast on an open call → early alert (no API calls)."""
     time.sleep(30)
@@ -3674,7 +3739,11 @@ def riser_loop():
                     traceback.print_exc()
                     extra = []
                 hold_ = []
-                _step("riser", lambda: hold_.extend(RS.scan(calls, t, _b, extra) or []))
+                try:
+                    ctx_ = _riser_ctx()
+                except Exception:
+                    ctx_ = None
+                _step("riser", lambda: hold_.extend(RS.scan(calls, t, _b, extra, ctx_) or []))
                 new_ = hold_
                 if new_ or time.time() - RISEP["t"] > 300:      # v155: save today's alerts → a restart keeps them
                     RISEP["t"] = time.time()
@@ -4324,8 +4393,11 @@ class H(BaseHTTPRequestHandler):
                 _rise = [{"k": f"{a['id']}|{a['ltp']}", "symbol": a["symbol"], "strike": a.get("strike"), "side": a.get("side"), "chg3m": a.get("chg3m"),
                           "state": a.get("state"), "hidden": a.get("hidden"), "ltp": a.get("ltp"), "time": a.get("time"), "act": a.get("act")}
                          for a in list(_RS.STATE.get("alerts") or [])[:6]]
+                _aip = [{"k": f"AIP|{a['id']}", "id": a["id"], "symbol": a["symbol"], "strike": a.get("strike"), "side": a.get("side"), "ai": a.get("ai"),
+                         "ltp": a.get("ltp"), "chg3m": a.get("chg3m"), "time": a.get("time"), "act": a.get("act"), "why": (a.get("ai_why") or [])[:4]}
+                        for a in list(_RS.STATE.get("ai_alerts") or [])[:4]]
             except Exception:
-                _cr, _big, _rise = None, [], []
+                _cr, _big, _rise, _aip = None, [], [], []
             try:
                 from krt.calls import CALLS_LOCK as _CLk
                 _lk = _CLk.held()
@@ -4335,7 +4407,7 @@ class H(BaseHTTPRequestHandler):
                 _ap = alert_picks()
             except Exception:
                 _ap = {}
-            return self._send(200, _json({**TICK, "v": APP_VERSION, "crash": _cr, "big": _big, "rise": _rise, "picks": _ap,
+            return self._send(200, _json({**TICK, "v": APP_VERSION, "crash": _cr, "big": _big, "rise": _rise, "aip": _aip, "picks": _ap,
                                           "sbusy": ({"s": int(time.time() - sb), "where": STB.get("where"), "lock": _lk} if sb and time.time() - sb > 20 else None),
                                           "lock": (_lk if _lk and _lk["s"] >= 15 else None)}))
         if self.path == "/api/status":

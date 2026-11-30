@@ -479,6 +479,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
 .sym-ic{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;vertical-align:middle;margin-right:5px;font-weight:800;color:#fff;overflow:hidden;flex:none}
 .sym-ic img{width:100%;height:100%;object-fit:contain;background:#fff;border-radius:50%}
 @media (max-width:760px){.ncards3{grid-template-columns:1fr 1fr 1fr;gap:6px}.nbig b{font-size:19px}}
+.aipick{box-shadow:0 0 0 2px #ec4899 inset,0 0 16px rgba(236,72,153,.6);animation:aipg 1.6s ease-in-out infinite}@keyframes aipg{50%{box-shadow:0 0 0 2px #ec4899 inset,0 0 4px rgba(236,72,153,.25)}}
 </style>
 <link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0b1220"><link rel="icon" href="/icon.svg">
 </head>
@@ -3014,7 +3015,7 @@ function wtBt(W){ const M=W.methods||[], st=x=>x==="on"?'<b class="up">✅ ON</b
 function worldHTML(W){ if(!W) return ""; if(W.err&&!(W.methods||[]).length) return `<div class="cwarn">World Top: ${esc(W.err)}</div>`;
   const P=W.picks||[], Q=(W.qual_now||[]).filter(q=>!P.some(p=>p.symbol===q.symbol)), Wt=W.watch||[];
   return `<div class="cpbox" style="margin-top:8px;padding:9px;border:2px solid #22d3ee;background:linear-gradient(135deg,rgba(34,211,238,.10),transparent)">
-   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="font-size:15px;color:#22d3ee">🌍 WORLD TOP STRATEGIES</b><span class="hint">${esc(W.time||"")} · scanned ${W.scanned??0} · ${Object.entries(W.regimes||{}).map(([k,v])=>`${k} ${v}`).join(" · ")}</span></div>
+   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="font-size:15px;color:#22d3ee">🌍 WORLD TOP STRATEGIES</b><span class="hint">${esc(W.time||"")} · scanned ${W.scanned??0}${W.scan_sec!=null?` · pass ${W.scan_sec}s · refresh every ~30 s`:""} · ${Object.entries(W.regimes||{}).map(([k,v])=>`${k} ${v}`).join(" · ")}</span></div>
    <div class="hint">12 global methods as measurable rules (Williams · Raschke · Minervini · O'Neil · Wyckoff · ICT · Crabel · Dennis · Darvas · Bollinger · Weinstein · Quant) + your terminal strategies + big moves · 1h trend → 15m setup → 5m entry · best 2–3 a day · ₹2,500 max risk · R:R ≥ 1:2 · never forced. Score = rule-based setup quality, not a win probability. Not advice from the people named.</div>
    ${W.gate?`<div style="margin-top:4px;color:#fbbf24"><b>🔒 Not actionable now: ${esc(W.gate)}</b> — setups shown for planning only.</div>`:""}
    <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">${P.map(c=>wtCard(c,c.status==="OPEN")).join("")}${Q.map(c=>wtCard(c,true)).join("")}
@@ -3148,8 +3149,13 @@ async function ocLoad(){ if(!OCS) return; const o=OCS.o, tf=OCS.tf, p=o.plan||{}
   const E=o.entry||p.entry, S=o.sl||p.sl, T=(o.targets||p.targets||[]);
   const q=new URLSearchParams({token:o.token,exch:o.exch||"NFO",tf,an:"1",sym:o.symbol||"",side:o.side||"CE",lot:o.lot||"",strike:o.strike??"",expiry:o.expiry||""});
   if(E){ q.set("entry",E); if(S) q.set("sl",S); q.set("tg",T.join(",")); if(o.time) q.set("t0",String(o.time).trim()); }
+  if(OCS.busy) return; OCS.busy=1;
+  /* ⚡ v161 progressive: plain candles first (one quick broker call, shared cache) → chart on screen in ~1 s; the AI engine fills in after */
+  if(!OCS.d){ try{ const j0=await (await fetch(`/api/optchart?token=${encodeURIComponent(o.token)}&exch=${encodeURIComponent(o.exch||"NFO")}&tf=${tf==="60"?"5":tf}`,{cache:"no-store"})).json();
+      if(OCS&&OCS.o===o&&OCS.tf===tf&&!(OCS.d&&OCS.d.an)&&j0&&j0.ok){ OCS.d=Object.assign({},j0,{an:{},quick:1,market_open:true}); ocDraw(); } }catch(e){} }
   try{ const j=await (await fetch("/api/optchart?"+q.toString(),{cache:"no-store"})).json(); if(OCS&&OCS.o===o&&OCS.tf===tf){ OCS.d=j; ocDraw(); ocAlert(j); } }
-  catch(e){ if(OCS){ OCS.d={ok:false,msg:String(e)}; ocDraw(); } } }
+  catch(e){ if(OCS&&!(OCS.d&&OCS.d.ok)){ OCS.d={ok:false,msg:String(e)}; ocDraw(); } }
+  finally{ if(OCS) OCS.busy=0; } }
 function ocAlert(j){ const A=(j||{}).an||{}; if(!A.ok||!OCS) return; const k=[A.status,(A.jackpot||{}).ladder,(A.traps||[]).join("|")].join("·");
   if(OCS.last&&OCS.last!==k&&A.signals_on){ const o=OCS.o; toast(`<b>📈 ${esc(A.status)}</b> · ${esc(o.symbol)} ${esc(o.strike??"")} ${esc(o.side)} · ₹${n2(A.px)}<div class="hint">${esc((A.reasons||[]).concat(A.traps||[]).join(" · ")||"status changed")}</div>`,"");
     if(/JACKPOT|BREAKOUT CONFIRMED|BREAKDOWN|TRAP|FALSE/.test(A.status+" "+(A.traps||[]).join(" "))) speak(`${o.symbol} ${o.strike?Math.round(o.strike):""} ${o.side==="CE"?"call":"put"}. ${A.status.replace(/—/g,"")}.`,true); }
@@ -3159,7 +3165,7 @@ setInterval(async()=>{ if(!OCS||document.hidden||!OCS.d||!OCS.d.ok||!OCS.d.marke
   try{ const q=await (await fetch(`/api/optq?token=${encodeURIComponent(o.token)}&exch=${encodeURIComponent(o.exch||"NFO")}`,{cache:"no-store"})).json(); if(!OCS||OCS.o!==o||!q.ltp) return;
     const K=OCS.d.candles, k=K[K.length-1]; if(k){ k[4]=+q.ltp; k[2]=Math.max(k[2],+q.ltp); k[3]=Math.min(k[3],+q.ltp); } OCS.d.ltp=q.ltp; OCS.d.bid=q.bid; OCS.d.ask=q.ask;
     const px=$("ocPx"); if(px) px.textContent="₹"+n2(q.ltp); if(OCS.view&&OCS.view.live) ocRedraw(); }catch(e){} },3000);
-function ocTf(tf){ if(!OCS) return; OCS.tf=tf; OCS.d=null; OCS.view=null; ocDraw(); ocLoad(); }
+function ocTf(tf){ if(!OCS) return; OCS.tf=tf; OCS.d=null; OCS.view=null; OCS.busy=0; ocDraw(); ocLoad(); }
 const OCST={"JACKPOT DETECTED":"#f59e0b","BREAKOUT CONFIRMED":"#22c55e","SUPPORT REVERSAL CONFIRMED":"#22c55e","RESISTANCE TESTING":"#38bdf8","SUPPORT TESTING":"#38bdf8",
   "CAUTION — WEAK BREAKOUT":"#f97316","BREAKDOWN CONFIRMED":"#ef4444","SKIP":"#ef4444","WATCHING":"#94a3b8","MARKET CLOSED — HISTORICAL ANALYSIS ONLY":"#64748b","STALE DATA — SIGNAL DISABLED":"#ef4444","INSUFFICIENT DATA":"#64748b"};
 /* v158: zoom + pan (mouse wheel · drag · pinch · buttons) — only the chart block redraws while you move it */
@@ -3345,7 +3351,8 @@ function ocDraw(){ const m=$("ocModal"); if(!m||!OCS) return; const o=OCS.o, D=O
    ${(()=>{ const S_=ocSummary(A,o); return S_?`<div style="margin:2px 0 6px;padding:7px 10px;border-radius:10px;border:2px solid ${S_.c};background:rgba(15,23,42,.6);display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <b style="background:${S_.c};color:#0b1220;border-radius:7px;padding:4px 12px;font-size:16px">${esc(S_.v)}</b><div><div style="font-size:14px"><b>🤖 What this chart says:</b> ${esc(S_.say)}</div><div class="hint">${S_.line2}</div></div></div>`:""; })()}
    ${D&&D.ok?`<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-bottom:4px"><button class="pickbtn" onclick="ocZoom(0.7)" title="zoom in">➕</button><button class="pickbtn" onclick="ocZoom(1.4)" title="zoom out">➖</button><button class="pickbtn" onclick="ocPan(-Math.max(5,Math.round((OCS.view.e-OCS.view.s)/3)))">◀</button><button class="pickbtn" onclick="ocPan(Math.max(5,Math.round((OCS.view.e-OCS.view.s)/3)))">▶</button><button class="pickbtn" onclick="ocReset()">⟲ latest</button><span class="hint">mouse wheel = zoom · drag = move · phone: pinch = zoom, swipe = move</span></div>`:""}
-   ${!D?'<div class="hint" style="padding:30px;text-align:center">⏳ loading strike candles + running the intelligence engine…</div>':!D.ok?`<div class="cwarn">${esc(D.msg||"no data")}</div>`:`<div id="ocChart">${ocSVG(o,K,D)}</div>`}
+   ${D&&D.quick?'<div style="margin:2px 0 5px;color:#f472b6;font-weight:700">🧠 candles loaded — AI engine (levels · targets · agents) finishing…</div>':""}
+   ${!D?'<div class="hint" style="padding:30px;text-align:center">⏳ loading strike candles…</div>':!D.ok?`<div class="cwarn">${esc(D.msg||"no data")}</div>`:`<div id="ocChart">${ocSVG(o,K,D)}</div>`}
    <div id="ocOhlc" class="hint" style="min-height:16px;margin-top:3px">hover the chart for O / H / L / C</div>
    ${D&&D.ok&&A.ok?ocPanel(o,D):D&&D.ok&&!A.ok?`<div class="cwarn">${esc(A.status||"")} — ${esc(A.msg||"")}</div>`:""}
    <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${paperOpt(Object.assign({},o,{ltp:(D||{}).ltp||o.ltp}),true)}<span class="hint">Idhu ${esc((D||{}).time||"")} data base panna analysis — probabilities = past behaviour of this strike, guarantee illa. Paper / manual only.</span></div></div>`; setTimeout(ocBind,0); }
@@ -3876,11 +3883,19 @@ function riseTag(id,s){ const r=(((s||LAST_S||{}).riser||{}).live||[]).find(x=>x
 let RISE_SEEN=null;
 function rsPaper(r){ return r.watch||String(r.id||"").startsWith("W|")?(r.token?paperOpt({symbol:r.symbol,side:r.side,strike:r.strike,expiry:r.expiry,contract:r.contract,token:r.token,exch:r.exch,lot:r.lot,ltp:r.ltp,sl:r.sl,from_src:"🚀 Rising · "+(r.source||""),src_modules:["Rising"]}):""):paperBtn(r.id); }
 function rsTags(r){ return `${r.burst?' <b style="background:#f97316;color:#fff;border-radius:5px;padding:0 6px;font-size:11px">⚡ BURST +3%/1m</b>':""}${r.watch?' <b style="background:#0ea5e9;color:#fff;border-radius:5px;padding:0 6px;font-size:11px">👀 watched strike</b>':""}${r.lots3m?` <small class="hint">${Number(r.lots3m).toLocaleString("en-IN")} lots in 3 min</small>`:""}`; }
+function riseAiTag(r){ if(r.ai==null) return ""; return r.ai_pick?`<div style="margin-bottom:3px"><b style="background:#ec4899;color:#fff;border-radius:7px;padding:1px 8px;font-size:12px">🩷 AI PICK · TAKE · ${r.ai}/100</b> <small class="hint">${esc((r.ai_why||[]).join(" · "))}</small></div>`
+  :r.ai_against?`<div style="margin-bottom:3px"><b style="background:#475569;color:#fff;border-radius:7px;padding:1px 8px;font-size:11px">⛔ AI: SKIP — against market</b> <small class="hint">${esc((r.ai_why||[]).join(" · "))}</small></div>`
+  :`<div style="margin-bottom:3px"><small class="hint">AI ${r.ai}/100 · ${r.ai<55?"WAIT — not strong enough":"OK, not top pick"}</small></div>`; }
+function aipBox(R){ const P=(R.ai||[]); if(!P.length) return `<div class="hint" style="margin:3px 0">🩷 AI pick: none right now — no rising card is strong + with the market + not late. Waiting is a position.</div>`;
+  return `<div style="margin:4px 0 8px;padding:8px 10px;border-radius:12px;border:2px solid #ec4899;background:rgba(236,72,153,.12);box-shadow:0 0 14px rgba(236,72,153,.55)">
+   <b style="color:#f472b6;font-size:15px">🩷 AI PICK — take this one</b> <small class="hint">picked from all rising cards: move strength · lots traded · source · not late · market & stock agree</small>
+   ${P.map(r=>`<div style="margin-top:4px"><b class="${r.side==="CE"?"up":"dn"}">${esc(r.symbol)} ${n2(r.strike)} ${r.side}</b> · ₹${n2(r.ltp)} · score <b>${r.ai}</b>${tBox(r.time)}<div>👉 ${esc(r.act||"")}</div><small class="hint">${esc((r.ai_why||[]).join(" · "))}</small> ${rsPaper(r)}</div>`).join("")}</div>`; }
 function riserHTML(s){ const R=s.riser||{}, L=R.live||[], A=(R.alerts||[]).filter(a=>a.time);
   const k=A.map(a=>a.id+a.ltp).join(","); RISE_SEEN=k;   /* v136: voice + popup now come from the 2-second tick feed (riseVoice) */
   if(!L.length&&!A.length) return "";
   return `<div class="labbox" style="border:2px solid #16a34a;font-size:13px"><h2>🚀 Rising now — premium climbing fast <small class="hint">🌱 building +2.5% · 🚀 rising +4% · 🔥 strong +8% in 3 min · ⚡ burst +3% in 1 min · watches every open call + 🌍 World Top setups + 🐋 big-player strikes · every 10 s · alerts kept all day · ${esc(R.time||"")}</small></h2>
-    ${L.length?L.map(r=>`<div class="rrow" style="border-color:${r.state==="BUILDING"?"#f59e0b":"#16a34a"}"><div class="ctop"><b class="${r.side==="CE"?"up":"dn"}">${r.state==="STRONG"?"🔥 STRONG":r.state==="RISING"?"🚀 RISING":"🌱 BUILDING"} · ${esc(r.symbol)} ${n2(r.strike)} ${r.side}</b>${rsTags(r)}<span>${srcTag(r.source)}${r.hidden?' · <b style="color:#f59e0b">hidden module (losing record)</b>':""}</span></div>
+    ${aipBox(R)}
+    ${L.length?L.slice().sort((a,b)=>(b.ai_pick?1:0)-(a.ai_pick?1:0)).map(r=>`<div class="rrow${r.ai_pick?" aipick":""}" style="border-color:${r.ai_pick?"#ec4899":r.state==="BUILDING"?"#f59e0b":"#16a34a"}">${riseAiTag(r)}<div class="ctop"><b class="${r.side==="CE"?"up":"dn"}">${r.state==="STRONG"?"🔥 STRONG":r.state==="RISING"?"🚀 RISING":"🌱 BUILDING"} · ${esc(r.symbol)} ${n2(r.strike)} ${r.side}</b>${rsTags(r)}<span>${srcTag(r.source)}${r.hidden?' · <b style="color:#f59e0b">hidden module (losing record)</b>':""}</span></div>
       ${r.act?`<div><b>👉 ${esc(r.act)}</b></div>`:""}
       <div>₹${n2(r.ltp)} · <b class="up">+${r.chg3m}% in 3 min</b> · ${r.from_entry>=0?"+":""}${r.from_entry}% from entry ₹${n2(r.entry)}${r.t1?` · T1 ₹${n2(r.t1)} (${r.to_t1>=0?"+":""}${r.to_t1}%)`:""}</div>
       ${r.coach?coachHTML(r.coach):'<div class="hint">👉 In the trade? move SL up. Not in? only on a small pullback — fast moves can reverse.</div>'}${r.vr?`<div class="hint">stock volume ${r.vr}× · ${esc(r.oi||"")}</div>`:""}${rsPaper(r)}</div>`).join(""):'<div class="hint">Nothing rising right now.</div>'}
@@ -4385,7 +4400,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v160";
+const APPV="v161";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -4520,7 +4535,7 @@ function aiPickRender(){ const el=$("aiPick"); if(!el) return; const C=[];
      k:{market:r.market,side:r.side,strike:(r.opt||{}).strike,expiry:(r.opt||{}).expiry,token:(r.opt||{}).token,exch:(r.opt||{}).exch,contract:(r.opt||{}).contract,lot:(r.plan||{}).lot,plan:r.plan},
      label:`🔱 Trident ${r.score}/100`,extra:r.score>=85?"full size":"half size"}));
   ((MNDATA||{}).rows||[]).filter(r=>r.verdict==="TAKE").forEach(r=>C.push({rank:80+(r.conf||0)/5,k:{symbol:r.symbol,side:r.side,strike:r.strike,expiry:r.expiry,token:r.token,exch:r.exch,contract:r.contract,lot:r.lot,ltp:r.ltp,plan:{entry:r.entry,sl:r.sl,targets:r.targets}},label:`👑 ${r.src} ${r.conf}%`,extra:"Mannan box"}));
-  Object.entries(TKP||{}).forEach(([key,k])=>{ if(k.take) C.push({rank:key==="turn"?92:key.startsWith("IDX")?88:84,k,label:key==="turn"?(k.side==="CE"?"📈 short covering":"📉 profit booking"):key.startsWith("IDX")?"🐋 futures big "+(k.side==="CE"?"buyers":"sellers"):"🔻 stock crash",extra:"small size"}); });
+  Object.entries(TKP||{}).forEach(([key,k])=>{ if(k.take) C.push({rank:key==="turn"?92:key.startsWith("IDX")?88:84,k,label:key==="turn"?(k.side==="CE"?"📈 short covering":"📉 profit booking"):key.startsWith("IDX")?"🐋 futures big "+(k.side==="CE"?"buyers":"sellers"):(k.side==="PE"?"🔻 stock crash":"🚀 stock surge"),extra:"small size"}); });
   /* v154: more engines feed the one AI pick — Mannan AI best (score ≥ 60) · 🌍 World Top qualified · 🧠 Market Brain TAKE */
   ((MNDATA||{}).best||[]).filter(b=>b.score>=60&&b.verdict==="TAKE").forEach(b=>C.push({rank:70+b.score/3,k:{symbol:b.symbol,side:b.side,strike:b.strike,expiry:b.expiry,token:b.token,exch:b.exch,contract:b.contract,lot:b.lot,ltp:b.ltp,plan:{entry:b.entry,sl:b.sl,targets:b.targets}},label:`🏆 AI best ${b.score}/100 · ${b.src||""}`,extra:b.score>=70?"":"small size",t:b.came}));
   const WTd=(((LAST_S||{}).experts||{}).world)||{};
@@ -4714,6 +4729,7 @@ async function tickPoll(){ try{ const r=await fetch("/api/ticks",{cache:"no-stor
     try{ aiPickRender(); }catch(e){}
     try{ bigVoice(T.big||[]); }catch(e){}
     try{ riseVoice(T.rise||[]); }catch(e){}
+    try{ aipVoice(T.aip||[]); }catch(e){}
     const sb=$("sbusy"); if(sb) sb.innerHTML=T.sbusy?`⚠ server busy preparing the page for ${T.sbusy.s}s — showing the last copy${T.sbusy.lock?` · calls lock held ${T.sbusy.lock.s}s by ${esc(T.sbusy.lock.by)} at ${esc(T.sbusy.lock.at)}`:T.sbusy.where?` · stuck in ${esc(T.sbusy.where)}`:""} (send a screenshot)`:T.lock?`⏳ calls lock held ${T.lock.s}s by ${esc(T.lock.by)} at ${esc(T.lock.at)}`:""; } }catch(e){} WT(tickPoll,2000); }
 let TURNK=null;
 function turnShow(U){ const el=$("turnBox"); const k=U?U.side+U.since:"";
@@ -4724,6 +4740,11 @@ function turnShow(U){ const el=$("turnBox"); const k=U?U.side+U.since:"";
     ${TKP.turn?`<div style="margin-top:5px"><b>${TKP.turn.take?"✅ எடுக்கலாம்":"⏸ வேண்டாம்"}:</b> ${pickLine(TKP.turn,TKP.turn.take?"AI: TAKE":"AI: SKIP",TKP.turn.why)}</div>`:""}</div>`:"";
   if(U&&k!==TURNK&&TURNK!==null) speak(U.side==="DOWN"?`Profit booking started. Nifty is ${Math.abs(U.off).toFixed(1)} percent below the day high. Book or trail call profits. No fresh calls.`:`Short covering started. Nifty is ${Math.abs(U.off).toFixed(1)} percent above the day low. Book or trail put profits.`,true);
   TURNK=k; }
+let RAIPV=null;
+/* 🩷 v161: AI picks the best rising card — pink alert, top-priority voice, once per card */
+function aipVoice(R){ const ks=R.map(r=>r.k); if(RAIPV===null){ RAIPV=new Set(ks); return; } const nw=R.filter(r=>!RAIPV.has(r.k)); ks.forEach(k=>RAIPV.add(k));
+  nw.slice(0,1).forEach(r=>{ const ce=r.side==="CE"; speak(`A I pick. Take ${r.symbol} ${r.strike} ${ce?"call":"put"}. Rising ${Math.round(r.chg3m||0)} percent in 3 minutes. Score ${r.ai}.`,true);
+    try{ toast(`<div style="border-left:5px solid #ec4899;padding-left:7px"><b style="color:#f472b6">🩷 AI PICK · ${esc(r.time||"")}</b><br><b>${esc(r.symbol)} ${esc(r.strike??"")} ${esc(r.side||"")}</b> ₹${n2(r.ltp)} · +${r.chg3m}% in 3 min · score ${r.ai}<br><small>${esc((r.why||[]).join(" · "))}</small><br>${esc(r.act||"")}</div>`); }catch(e){} }); }
 let RISEV=null;
 function riseVoice(R){ const ks=R.map(r=>r.k); if(RISEV===null){ RISEV=new Set(ks); return; } const nw=R.filter(r=>!RISEV.has(r.k)); ks.forEach(k=>RISEV.add(k));
   nw.slice(0,2).forEach(r=>{ const ce=r.side==="CE"; speak(`${r.state==="STRONG"?"Strong move":"Rising"}. Buyers in ${r.symbol} ${r.strike} ${ce?"call":"put"}. Up ${Math.round(r.chg3m)} percent in 3 minutes.`,true);

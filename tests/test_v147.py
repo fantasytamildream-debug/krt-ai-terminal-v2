@@ -16,7 +16,7 @@ def test_otm_fit_and_states(monkeypatch):
                                     "m10": 1.37, "vol": 5.3, "price": 1980.0, "ul_sl": 1959.5, "opt": {}, "result": None}
     rows = [[f"T{k}", f"GP{k}CE", "2026-12-29", float(k), "CE", 325, "NFO"] for k in range(1900, 2120, 20)]
     monkeypatch.setattr(S, "_cc_strike", lambda sym, sd, px: {"strike": 1980.0, "side": "CE", "token": "T1980", "exch": "NFO", "expiry": "2026-12-29", "lot": 325})
-    monkeypatch.setattr(S, "opt_quotes", lambda items: {items[0][1]: {"ltp": max(5.0, 100 - (int(items[0][1][1:]) - 1980) * 1.2)}})
+    monkeypatch.setattr(S, "opt_quotes", lambda items: {it[1]: {"ltp": max(5.0, 100 - (int(it[1][1:]) - 1980) * 1.2)} for it in items})
     import krt.instruments as INS
     monkeypatch.setattr(INS, "contracts", lambda inst, sym, n: (None, rows))
     monkeypatch.setattr(S, "load_inst", lambda p: {})
