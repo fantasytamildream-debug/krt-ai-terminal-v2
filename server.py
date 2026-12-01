@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v166"
+APP_VERSION = "v167"
 EVC = {"t": 0, "d": None}
 
 
@@ -1600,6 +1600,10 @@ def worldtop_bt_run(force=False):
         W.STATE.update(bt=bt, enabled=en, bt_time=real_hms())
         WT["bt_day"] = day
         try:
+            lib_bt_run({k: v for k, v in raw.items() if k in WT_IDX})    # 📚 v167 200-strategy library — same data, same costs
+        except Exception:
+            traceback.print_exc()
+        try:
             p.write_text(json.dumps({"day": day, "time": real_hms(), "bt": bt, "enabled": en}, default=str))
         except Exception:
             pass
@@ -1872,6 +1876,195 @@ def top10_state():
     return {"live": T10["live"], "log": log[:20], "today": rec, "methods": meth, "time": W.STATE.get("time"), "good_min": T10_CFG["good"]}
 
 
+LIB = {"day": None, "shadow": [], "calls": [], "seen": set(), "fit": {}, "bt_day": None, "loaded": False}
+
+
+def _lib_restore():
+    """bt verdicts + learned mistakes from disk, live forward-test results from the store (survive restarts)."""
+    from krt import lib200 as L
+    if LIB["loaded"]:
+        return
+    LIB["loaded"] = True
+    try:
+        j = json.loads((ROOT / "data" / "cache" / "lib200_bt.json").read_text())
+        L.STATE.update(bt=j.get("bt"), bt_time=j.get("time"), learn=j.get("learn") or {})
+        LIB["bt_day"] = j.get("day")
+    except Exception:
+        pass
+    try:
+        from krt.calls import STORE as _S
+        L.STATE["live"] = (_S.load().get("lib200_live") or {})
+    except Exception:
+        pass
+    L.STATE["status"] = L.update_status(L.STATE.get("bt"), L.STATE.get("live") or {})
+
+
+def lib_bt_run(raw):
+    from krt import lib200 as L
+    day = str(now_ist().date())
+    if LIB["bt_day"] == day:
+        return
+    bt = L.backtest(raw, step_min=15, pause=0.002)
+    cl = L.classify(bt)
+    learn = L.learn_from(bt)
+    L.STATE.update(bt=cl, bt_time=real_hms(), learn=learn)
+    L.STATE["status"] = L.update_status(cl, L.STATE.get("live") or {})
+    LIB["bt_day"] = day
+    try:
+        (ROOT / "data" / "cache" / "lib200_bt.json").write_text(json.dumps({"day": day, "time": real_hms(), "bt": cl, "learn": learn}, default=str))
+    except Exception:
+        pass
+
+
+def lib_scan(t0, lq):
+    """📚 every library rule on every cached frame (no extra broker calls).
+    • EVERY signal → forward test (tracked on the underlying: SL = rule's invalidation · target 2R · 15:15 close) → self-correction.
+    • Only LIVE rules (passed the walk-forward test, not demoted by live losses) whose signal is with today's direction and not in a
+      learned-mistake condition become calls — option fitted, logged with time, phone + voice once."""
+    from krt import lib200 as L, worldtop as W
+    _lib_restore()
+    day = str(t0.date())
+    if LIB["day"] != day:
+        LIB.update(day=day, shadow=[], calls=[], seen=set(), fit={})
+        try:
+            from krt.calls import STORE as _S
+            d_ = _S.load()
+            LIB["calls"] = [x for x in (d_.get("lib200_calls") or []) if x.get("date") == day]
+            LIB["shadow"] = [x for x in (d_.get("lib200_shadow") or []) if x.get("date") == day]
+            LIB["seen"] = {x["key"] for x in LIB["shadow"]}
+        except Exception:
+            pass
+    md = master_dir()
+    hm = t0.strftime("%H:%M")
+    cands = []
+    for sym, (ft, d5) in list(WT["frames"].items()):
+        if time.time() - ft > 600 or d5 is None or len(d5) < 60:
+            continue
+        mcx = sym in WT_MCX
+        if not mcx and not ("09:30" <= hm <= "14:45"):
+            continue
+        try:
+            X = W.context(d5)
+            sigs = L.evaluate(X)
+        except Exception:
+            continue
+        for k, sg in sigs.items():
+            n, name, fam, _ = L.BYKEY[k]
+            key = f"{day}|{k}|{sym}|{sg['side']}"
+            tags = L._tags(X, sg["side"], fam)
+            if key not in LIB["seen"]:
+                LIB["seen"].add(key)
+                e = X["px"]
+                R = abs(e - sg["inv"])
+                LIB["shadow"].append({"key": key, "date": day, "k": k, "sym": sym, "side": sg["side"], "entry": e, "inv": sg["inv"],
+                                      "tgt": e + 2 * R if sg["side"] == "CE" else e - 2 * R, "time": hm, "tags": tags, "r": None,
+                                      "mcx": mcx})
+            st = (L.STATE.get("status") or {}).get(k) or {}
+            if st.get("status") != "LIVE":
+                continue
+            veto = L.vetoed(k, tags)
+            against = (not mcx) and md.get("side") and sg["side"] != md["side"]
+            cands.append({"key": key, "k": k, "num": n, "name": name, "fam": fam, "sym": sym, "side": sg["side"], "why": sg["why"],
+                          "spot": X["px"], "inv": sg["inv"], "tags": tags, "veto": veto, "against": bool(against), "mcx": mcx,
+                          "exp": ((st.get("bt") or {}).get("exp_r") or 0), "bt": st.get("bt"), "live": st.get("live"), "time": hm})
+    # forward-test bookkeeping (self-correction)
+    changed = False
+    for x in LIB["shadow"]:
+        if x["r"] is not None:
+            continue
+        fr = WT["frames"].get(x["sym"])
+        px = float(fr[1]["close"].iloc[-1]) if fr else None
+        if not px:
+            continue
+        R = abs(x["entry"] - x["inv"]) or 1
+        up = x["side"] == "CE"
+        if (up and px <= x["inv"]) or (not up and px >= x["inv"]):
+            x["r"] = -1.0
+        elif (up and px >= x["tgt"]) or (not up and px <= x["tgt"]):
+            x["r"] = 2.0
+        elif not x.get("mcx") and hm >= "15:15":
+            x["r"] = round(((px - x["entry"]) if up else (x["entry"] - px)) / R, 3)
+        if x["r"] is not None:
+            x["closed"] = hm
+            L.STATE.setdefault("live", {}).setdefault(x["k"], []).append({"d": day, "r": x["r"], "sym": x["sym"], "tags": x["tags"]})
+            L.STATE["live"][x["k"]] = L.STATE["live"][x["k"]][-80:]
+            changed = True
+    if changed:
+        L.STATE["status"] = L.update_status(L.STATE.get("bt"), L.STATE["live"])
+        live_learn = L.learn_from({k: v for k, v in L.STATE["live"].items()})
+        for k, v in live_learn.items():                  # live mistakes add to the backtest-learned ones
+            L.STATE.setdefault("learn", {}).setdefault(k, {}).update(v)
+    # calls: LIVE + with the day + not a learned mistake → best 3 fitted per pass
+    good = [c for c in cands if not c["veto"] and not c["against"] and c["key"] not in {x["key"] for x in LIB["calls"]}]
+    good.sort(key=lambda c: -c["exp"])
+    for c in good[:3]:
+        try:
+            fo = LIB["fit"].get(c["key"]) or fit_option(c["sym"], c["side"], c["spot"], c["inv"], mcx=c["mcx"], max_otm=8 if c["mcx"] else 4)
+            LIB["fit"][c["key"]] = fo
+        except Exception:
+            fo = None
+        if not fo:
+            continue
+        st_, q_, plan, bad, otm = fo
+        if bad or not plan:
+            continue
+        try:
+            from krt.calls import plan_sane as _ps
+            if _ps({"entry": plan.get("entry"), "sl": plan.get("sl"), "targets": plan.get("targets")}):
+                continue
+        except Exception:
+            pass
+        x = dict(c, date=day, status="OPEN", result=None, strike=st_.get("strike"), expiry=st_.get("expiry"), token=st_.get("token"),
+                 exch=st_.get("exch"), contract=st_.get("contract"), lot=st_.get("lot"), plan=plan, ltp=q_.get("ltp"),
+                 max_risk=plan.get("risk_lot"), market="COMMODITY" if c["mcx"] else "INDEX" if c["sym"] in WT_IDX else "STOCK")
+        LIB["calls"].insert(0, x)
+        try:
+            from krt.notify import both as _nb
+            _nb(f"📚 #{c['num']} {c['name']} · LIVE rule\n{c['sym']} {x['strike']:g} {c['side']} · Entry ₹{plan.get('entry')} · SL ₹{plan.get('sl')}"
+                f" · T ₹{' / ₹'.join(str(v) for v in (plan.get('targets') or [])[:3])}\n🕒 {hm} · backtest {(c['bt'] or {}).get('trades')} trades "
+                f"{(c['bt'] or {}).get('win_pct')}% win", f"lib|{c['key']}", True)
+        except Exception:
+            pass
+    for c in [c for c in LIB["calls"] if c.get("status") == "OPEN"]:
+        fr = WT["frames"].get(c["sym"])
+        px = float(fr[1]["close"].iloc[-1]) if fr else None
+        if not px:
+            continue
+        up = c["side"] == "CE"
+        R = abs(c["spot"] - c["inv"]) or 1
+        if (up and px <= c["inv"]) or (not up and px >= c["inv"]):
+            c.update(status="SL HIT", result=-1.0)
+        elif (up and px >= c["spot"] + 2 * R) or (not up and px <= c["spot"] - 2 * R):
+            c.update(status="TARGET 2R", result=2.0)
+        elif not c["mcx"] and hm >= "15:15":
+            c.update(status="CLOSED 15:15", result=round(((px - c["spot"]) if up else (c["spot"] - px)) / R, 2))
+    LIB["cands"] = cands[:30]
+    try:
+        from krt.calls import STORE as _S, CALLS_LOCK as _CL
+        with _CL:
+            d_ = _S.load()
+            d_["lib200_live"] = L.STATE.get("live") or {}
+            d_["lib200_calls"] = [x for x in (d_.get("lib200_calls") or []) if x.get("date") != day][-200:] + LIB["calls"]
+            d_["lib200_shadow"] = LIB["shadow"][-400:]
+            _S.dirty = True
+    except Exception:
+        pass
+
+
+def lib_state():
+    from krt import lib200 as L
+    _lib_restore()
+    S = L.STATE.get("status") or {}
+    rules = [{"num": n, "key": f"s{n}", "name": name, "fam": fam, **(S.get(f"s{n}") or {"status": "TESTING", "why": "not backtested yet"}),
+              "learn": (L.STATE.get("learn") or {}).get(f"s{n}")} for n, name, fam, _ in L.RULES]
+    closed = [x for x in LIB["shadow"] if x.get("r") is not None]
+    return {"time": L.STATE.get("bt_time"), "rules": rules, "calls": LIB["calls"][:20], "cands": LIB.get("cands") or [],
+            "n_rules": len(L.RULES), "n_live": sum(1 for r in rules if r["status"] == "LIVE"), "elsewhere": L.ELSEWHERE,
+            "not_possible": L.NOT_POSSIBLE, "forward": {"signals": len(LIB["shadow"]), "closed": len(closed),
+                                                         "net_r": round(sum(x["r"] for x in closed), 1)},
+            "tag_txt": L.TAG_TXT}
+
+
 def worldtop_scan(t=None):
     """One live pass over indices + commodities + the stocks that matter now → state (picks / watch)."""
     from krt import worldtop as W, fullscan as FSm, experts as EX, bigvol as BV
@@ -2001,6 +2194,10 @@ def worldtop_scan(t=None):
         reg[r["regime"]] = reg.get(r["regime"], 0) + 1
     try:
         top10_update(rows, t0, lq)                     # v164 🏆 KRT Top-10 strategy calls
+    except Exception:
+        traceback.print_exc()
+    try:
+        lib_scan(t0, lq)                               # v167 📚 200-strategy library (forward test + LIVE calls)
     except Exception:
         traceback.print_exc()
     W.STATE.update(time=t0.strftime("%d %b %H:%M:%S"), picks=picks, watch=[r for r in rows if r not in qual][:6], qual_now=qual[:3],
@@ -2858,7 +3055,7 @@ def experts_state():
             {"key": "pa", "title": "📈 Price Action + OI + Market Direction", "style": "Gaurav Reddy's approach", "rule": "trade only with NIFTY · price past PDH/PDL and holding VWAP · fresh OI build-up on the same side", "picks": A},
             {"key": "qr", "title": "🏅 Quality stock selection + setup ranking", "style": "Asit Baran Pati's approach", "rule": "strongest / weakest sectors · relative strength vs NIFTY · clean daily trend · liquid · not extended", "picks": B},
             {"key": "vcp", "title": "🌀 VCP + volume breakout + relative strength", "style": "Mark Minervini's method (long-only)", "rule": "tightening ranges + drying volume near the 20-day high · RS rating ≥70 · buy only the breakout with ≥1.5× volume", "picks": C},
-            {"key": "con", "title": "🎓 Experienced-trader consensus", "style": "all terminal engines vote", "rule": "JARVIS · AI Lab · SMC · big players · Top Movers · ⭐ star calls · the 3 screens — more independent agreement ranks higher", "picks": D}], "world": worldtop_state(), "top10": top10_state()}
+            {"key": "con", "title": "🎓 Experienced-trader consensus", "style": "all terminal engines vote", "rule": "JARVIS · AI Lab · SMC · big players · Top Movers · ⭐ star calls · the 3 screens — more independent agreement ranks higher", "picks": D}], "world": worldtop_state(), "top10": top10_state(), "lib": lib_state()}
     except Exception as e:
         traceback.print_exc()
         d = {"err": str(e)[:150]}
