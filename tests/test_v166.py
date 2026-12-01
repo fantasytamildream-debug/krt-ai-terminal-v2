@@ -62,4 +62,4 @@ def test_phone_only_fresh_take(monkeypatch):
 
 def test_ui_voice_desk():
     assert "function deskSpeak" in HTML and "function aiDeskHTML" in HTML and "function speakAI" in HTML and 'vMode()==="ai"&&!VALLOW' in HTML
-    assert "A I agents ${D.pass} of 5 say take" in HTML and "(age??99)<=3&&run<=5" in HTML and "🤖 Voice: AI desk only" in HTML
+    assert "A I agents ${D.pass} of 5 say take" in HTML and "(age??99)<=3&&run<=5" in HTML and "Voice: yellow + my trades only" in HTML

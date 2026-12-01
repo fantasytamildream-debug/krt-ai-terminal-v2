@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v167"
+APP_VERSION = "v168"
 EVC = {"t": 0, "d": None}
 
 
@@ -3590,6 +3590,124 @@ CANC = {}
 OPCC = {}
 
 
+# ───────────────────────── 🟡 v168 YELLOW = the ONLY "take" light ─────────────────────────
+# Evidence (krt-data, 8 Oct – 1 Dec, 1,949 closed module calls): ALL calls −₹1.03 L (49 % win) · stock-option calls −₹3.06 L (41 %)
+# · MCX +₹86.7k (59 %) · index +₹18.4k (53 %). User's paper picks (791): Rising −₹17.7k · Mannan box −₹15.5k · Brain −₹15k ·
+# Big move −₹10.9k · today 46 trades −₹35k, and the v166 agent "TAKE" was WORSE than SKIP (23 TAKE → 5 wins, −₹23.4k).
+# Walk-forward test of this rule on the same data (record known only from earlier days): 29 calls in 28 days · 68 % win ·
+# +₹18.1k (first half −₹2.5k, second half +₹20.7k) — about ONE call a day. Small sample: a guide, not a promise.
+YL_CFG = {"n": 15, "win": 55, "cap": 3, "fresh_min": 5, "run_pct": 5, "t0": "09:15", "t1": "14:30", "days": 30}
+YL = {"day": None, "list": [], "rec": None, "rec_t": 0, "seen": set()}
+_YIDX = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY")
+
+
+def _yseg(c):
+    return "MCX" if c.get("exch") == "MCX" or c.get("kind") in ("MCX", "MANNAN-CMD") else "IDX" if c.get("symbol") in _YIDX else "STK"
+
+
+def yellow_records(calls):
+    """per (strategy, market): closed module calls in the last 30 trading days (shown + hidden — the full record)."""
+    if YL["rec"] is not None and time.time() - YL["rec_t"] < 300:
+        return YL["rec"]
+    rows = [c for c in calls if not str(c.get("source") or "").startswith("My pick") and c.get("pnl_lot") is not None
+            and c.get("status") not in ("VOID", "OPEN", "T1 HIT", "T2 HIT", "TRAIL SL") and c.get("date")]
+    days = sorted({c["date"] for c in rows})
+    lo = days[-YL_CFG["days"]] if len(days) >= YL_CFG["days"] else (days[0] if days else "")
+    today = str(now_ist().date())
+    R = {}
+    for c in sorted(rows, key=lambda c: (c["date"], c.get("time") or "")):
+        if lo <= c["date"] < today:
+            R.setdefault((c.get("source"), _yseg(c)), []).append(float(c["pnl_lot"]))
+    out = {}
+    for k, v in R.items():
+        w = sum(1 for x in v if x > 0) * 100 / len(v)
+        ok = len(v) >= YL_CFG["n"] and w >= YL_CFG["win"] and sum(v) > 0 and sum(v[-10:]) > 0
+        out[k] = {"src": k[0], "seg": k[1], "n": len(v), "win": round(w), "net": round(sum(v)), "last10": round(sum(v[-10:])), "ok": ok}
+    YL.update(rec=out, rec_t=time.time())
+    return out
+
+
+def yellow_state():
+    """🟡 one light for the whole terminal: a module call is YELLOW only if (1) its strategy-in-this-market has a proven record
+    (≥ 15 calls · ≥ 55 % win · net > 0 · last 10 net > 0), (2) it is fresh (≤ 5 min, premium ≤ +5 % over entry), (3) it is not against
+    today's direction, (4) risk ≤ ₹2,500 and a sane plan, (5) NSE 9:15–2:30 (MCX any time), (6) max 3 a day, one per symbol."""
+    try:
+        from krt.calls import STORE as _S, plan_sane as _ps
+        d = _S.load()
+    except Exception:
+        return {"list": [], "proven": []}
+    t = now_ist()
+    day, hm = str(t.date()), t.strftime("%H:%M")
+    calls = list((d.get("calls") or {}).values())
+    if YL["day"] != day:
+        YL.update(day=day, list=[x for x in (d.get("yellow") or []) if x.get("date") == day], seen=set())
+    rec = yellow_records(calls)
+    md = master_dir()
+    have = {x["id"] for x in YL["list"]}
+    for c in sorted([c for c in calls if c.get("date") == day and not c.get("shadow") and c.get("status") == "OPEN"
+                     and not str(c.get("source") or "").startswith("My pick")], key=lambda c: c.get("time") or ""):
+        if len(YL["list"]) >= YL_CFG["cap"] or c["id"] in have or c["id"] in YL["seen"]:
+            continue
+        seg = _yseg(c)
+        r = rec.get((c.get("source"), seg))
+        if not r or not r["ok"]:
+            continue
+        try:
+            age = (t - pd.Timestamp(c.get("signal_time") or f"{day} {c.get('time')}")).total_seconds() / 60
+        except Exception:
+            age = 99
+        run = ((float(c.get("ltp") or c["entry"]) / float(c["entry"]) - 1) * 100) if c.get("entry") else 0
+        YL["seen"].add(c["id"])                        # judged once, when it first appears
+        if age > YL_CFG["fresh_min"] or run > YL_CFG["run_pct"]:
+            continue
+        if seg != "MCX" and not (YL_CFG["t0"] <= (c.get("time") or "")[:5] <= YL_CFG["t1"]):
+            continue
+        if seg != "MCX" and md.get("side") and c.get("side") != md["side"]:
+            continue
+        if (c.get("risk") and float(c["risk"]) > 2500) or _ps(c):
+            continue
+        if any(x["symbol"] == c["symbol"] for x in YL["list"]):
+            continue
+        YL["list"].append({"id": c["id"], "date": day, "time": hm, "call_time": c.get("time"), "symbol": c["symbol"], "strike": c.get("strike"),
+                           "side": c["side"], "entry": c["entry"], "sl": c["sl"], "targets": c.get("targets"), "expiry": c.get("expiry"),
+                           "token": c.get("token"), "exch": c.get("exch"), "lot": c.get("lot"), "contract": c.get("contract"),
+                           "source": c.get("source"), "seg": seg, "rec": r})
+        have.add(c["id"])
+        try:
+            from krt.notify import both as _nb
+            _nb(f"🟡 YELLOW · TAKE · 🕒 {hm}\nBUY {c['symbol']} {c.get('strike')} {c['side']} · Entry ₹{c['entry']} · SL ₹{c['sl']} · T1 ₹{(c.get('targets') or [None])[0]}\n"
+                f"{c.get('source')} ({seg}): {r['n']} calls · {r['win']}% win · ₹{r['net']:,} in 30 days", f"yl|{c['id']}", True)
+        except Exception:
+            pass
+        try:
+            from krt.calls import CALLS_LOCK as _CL
+            with _CL:
+                d["yellow"] = [x for x in (d.get("yellow") or []) if x.get("date", "") >= str((t - pd.Timedelta(days=30)).date()) and x.get("date") != day] + YL["list"]
+                _S.dirty = True
+        except Exception:
+            pass
+    cm = {c["id"]: c for c in calls if c.get("date") == day}
+    lst = []
+    for x in YL["list"]:
+        c = cm.get(x["id"]) or {}
+        lst.append(dict(x, status=c.get("status"), ltp=c.get("ltp"), pnl_lot=c.get("pnl_lot")))
+    proven = sorted([v for v in rec.values() if v["ok"]], key=lambda v: -v["net"])
+    return {"list": lst, "proven": proven[:10], "cap": YL_CFG["cap"], "dir": md, "time": hm,
+            "rule": "proven strategy in this market (30 days: ≥ 15 calls · ≥ 55 % win · profit · last 10 profit) · fresh ≤ 5 min · with today's direction · risk ≤ ₹2,500 · max 3 a day"}
+
+
+_YLC = {"t": 0, "v": None}
+
+
+def _yl_cached():
+    if time.time() - _YLC["t"] > 8:
+        try:
+            _YLC.update(t=time.time(), v=yellow_state())
+        except Exception:
+            traceback.print_exc()
+    return _YLC["v"]
+
+
 def master_dir():
     """🧭 v165 ONE market direction for every box (was: prediction DOWN · Market Brain 'UP more likely' · Combined MIXED · AI pick …).
     NIFTY day % ≥ 0.4 → that side; the crash-radar TURN (profit booking / short covering) overrides; otherwise MIXED = no index trade."""
@@ -4225,6 +4343,10 @@ def riser_loop():
                     ctx_ = _riser_ctx()
                 except Exception:
                     ctx_ = None
+                try:
+                    _yl_cached()                           # 🟡 v168: yellow judged every pass even with no browser open (phone alert)
+                except Exception:
+                    pass
                 _step("riser", lambda: hold_.extend(RS.scan(calls, t, _b, extra, ctx_) or []))
                 new_ = hold_
                 if new_ or time.time() - RISEP["t"] > 300:      # v155: save today's alerts → a restart keeps them
@@ -4901,7 +5023,7 @@ class H(BaseHTTPRequestHandler):
                 _ap = alert_picks()
             except Exception:
                 _ap = {}
-            return self._send(200, _json({**TICK, "v": APP_VERSION, "crash": _cr, "big": _big, "rise": _rise, "aip": _aip, "picks": _ap, "md": master_dir(),
+            return self._send(200, _json({**TICK, "v": APP_VERSION, "crash": _cr, "big": _big, "rise": _rise, "aip": _aip, "picks": _ap, "md": master_dir(), "yl": _yl_cached(),
                                           "sbusy": ({"s": int(time.time() - sb), "where": STB.get("where"), "lock": _lk} if sb and time.time() - sb > 20 else None),
                                           "lock": (_lk if _lk and _lk["s"] >= 15 else None)}))
         if self.path == "/api/status":
