@@ -152,7 +152,7 @@ def rupee_plan(entry, sl, lot, hold):
     return sl, tg_, round((entry - sl) * lot), codes
 TREND_SRC = {"Breakout/Breakdown", "5-min ORB", "Elite intraday", "Volume+OI", "All rounder"}
 PULLBACK_SRC = {"Breakout/Breakdown", "5-min ORB", "Elite intraday", "Volume+OI"}
-QCODE_TXT = {"Q_REMOVED": "Module நீக்கப்பட்டது", "Q_MODULE_PAUSED": "Module auto-pause (charges சேர்த்து நஷ்டம்)", "Q_LEARNED": "Learned filter (இந்த condition-ல் நஷ்டம்)", "Q_OPEN_NOISE": "9:45 முன் (opening noise)", "Q_LATE": "2:30 பிறகு", "Q_SL_TIGHT": "SL மிக நெருக்கம் (<15%)",
+QCODE_TXT = {"Q_IDX_COUNTER": "Index call against the day's direction", "Q_BAD_PLAN": "Broken plan (SL too far / T1 too small)", "Q_REMOVED": "Module நீக்கப்பட்டது", "Q_MODULE_PAUSED": "Module auto-pause (charges சேர்த்து நஷ்டம்)", "Q_LEARNED": "Learned filter (இந்த condition-ல் நஷ்டம்)", "Q_OPEN_NOISE": "9:45 முன் (opening noise)", "Q_LATE": "2:30 பிறகு", "Q_SL_TIGHT": "SL மிக நெருக்கம் (<15%)",
              "Q_COUNTER": "NIFTY எதிர் side", "Q_DUP": "அதே stock இன்று ஏற்கனவே call", "Q_DAY_MAX": "இன்றைய max calls",
              "Q_DAY_STOP": "இன்றைய loss limit", "Q_SL_STREAK": "தொடர் 3 SL — pause",
              "RVOL_LT_15": "Volume 1.5×-க்கு கீழ் — trend இல்லை", "SL_TIGHT": "Lot பெரிசு — ₹ SL cap-க்கு SL மிக நெருக்கம் (noise-ல் அடிக்கும்)", "DAILY_TOTAL": "இன்றைய மொத்த intraday calls limit முடிந்தது",
@@ -305,6 +305,10 @@ def _new(kind, src, r, opt, now, day, hold=0, session=None):
                                             pos=r.get("pos"), oi=r.get("oi"), nifty_pct=MARKET.get("nifty_pct"), symbol=c["symbol"])
     except Exception:
         pass
+    try:
+        c["desk"] = ai_desk(c, now)                     # 🤖 v166: 5 AI agents vote on every call (voice speaks only TAKE)
+    except Exception:
+        pass
     why = quality_v6(c, now)
     if why and why[0] in SHADOW_CODES:
         c.update(shadow=True, shadow_why=why[1], shadow_code=why[0])     # main list-ல் வராது · paper-ல் track ஆகும் → optimizer recover பார்க்கும்
@@ -349,7 +353,7 @@ def proven_sources(d, now_ts=None):
 
 
 SHADOW_CODES = ("Q_RETIRED", "Q_MODULE_PAUSED", "Q_LEARNED", "Q_WEAK_MODULE", "Q_BREADTH", "Q_COUNTER_LIVE", "Q_DUP_ANY", "Q_SIDE_BRAKE",
-                "Q_STOCK_PE", "Q_LOW_VOL", "Q_MCX_LATE", "Q_MOD_BRAKE", "Q_BAD_FLAG")
+                "Q_STOCK_PE", "Q_LOW_VOL", "Q_MCX_LATE", "Q_MOD_BRAKE", "Q_BAD_FLAG", "Q_IDX_COUNTER", "Q_BAD_PLAN")
 BEST = {"on": True, "weak_n": 15, "breadth_min": 0.9, "counter": 0.4, "brake_n": 3, "brake_min": 45, "side_stop": -7500}
 
 
@@ -422,13 +426,17 @@ def best_gate(c, d, now):
     proven_sources(d)
     src = c.get("source") or c["kind"]
     tr = (PROVEN.get("tiers") or {}).get(src) or {}
-    if tr.get("tier") == "RETIRED":            # v125: worst strategies removed (still tracked silently so they can come back)
+    if tr.get("tier") == "RETIRED" and "Q_RETIRED" in UNLOCK:     # v166: no strategy locked — warning, agents judge
+        c.setdefault("risk_warn", []).append(f"⚠ {src}: {tr['win']}% win, ₹{tr['net']:,} over {tr['n']} calls (was removed — unlocked, small size)")
+    elif tr.get("tier") == "RETIRED":            # v125: worst strategies removed (still tracked silently so they can come back)
         return ("Q_RETIRED", f"{src} removed — {tr['win']}% win, ₹{tr['net']:,} over {tr['n']} calls, still losing recently")
     star = tr.get("tier") == "STAR"
     c["star"] = star
     m = (PROVEN.get("recent") or {}).get(src)      # v124: recent form (shown + hidden), not all-time
     pf_ = (m["w"] / m["l"]) if m and m["l"] else 9
-    if m and not star and m["n"] >= BEST["weak_n"] and m["net"] < 0 and (m["win"] < 45 or pf_ < 0.85):     # v125: clear losers only
+    if m and not star and m["n"] >= BEST["weak_n"] and m["net"] < 0 and (m["win"] < 45 or pf_ < 0.85) and "Q_WEAK_MODULE" in UNLOCK:
+        c.setdefault("risk_warn", []).append(f"⚠ {src} lost in its last {m['n']} calls (net ₹{m['net']:,}, {m['win']}% win) — unlocked, small size")
+    elif m and not star and m["n"] >= BEST["weak_n"] and m["net"] < 0 and (m["win"] < 45 or pf_ < 0.85):     # v125: clear losers only
         return ("Q_WEAK_MODULE", f"{src} lost money in its last {m['n']} calls (net ₹{m['net']:,}, {m['win']}% win) — watch-only until it recovers")
     if not is_idx:
         vr = c.get("vol_ratio")
@@ -671,8 +679,118 @@ def brake_state(calls, today):
 MCX_LATE_HIDE = False     # v163: evening commodity calls show (warning only)
 
 
+UNLOCK = {"Q_RETIRED", "Q_MODULE_PAUSED", "Q_WEAK_MODULE", "Q_LEARNED"}   # v166 (user): no strategy is locked — the agents judge instead
+
+
+def ai_desk(c, now):
+    """🤖 v166 FIVE AI AGENTS (rule-based, each checks ONE thing; nothing invented):
+      🧭 Direction · ⏱ Timing · 📊 Record (this module's real recent results) · 💰 Risk · 🐋 Flow.
+    TAKE = 4+ agents pass and neither Direction nor Risk objects · WAIT = 3 · else SKIP. Voice / notification speak only TAKE."""
+    A = []
+    sym, side = c.get("symbol"), c.get("side")
+    is_idx = sym in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY")
+    mcx = c.get("exch") == "MCX" or c.get("kind") in ("MCX", "MANNAN-CMD")
+    # 🧭 direction
+    p_ = (MARKET.get("idx_pct") or {}).get(sym) if is_idx else None
+    np_ = float(MARKET.get("nifty_pct") or 0)
+    p_ = float(p_) if p_ is not None else np_
+    if mcx:
+        A.append(("🧭 Direction", True, "commodity — follows its own trend (checked by the strategy)"))
+    elif _turn_ok(side):
+        A.append(("🧭 Direction", True, f"day is turning {'down' if side == 'PE' else 'up'} — {side} fits"))
+    elif abs(p_) < 0.25:
+        A.append(("🧭 Direction", not is_idx, f"{'index' if is_idx else 'NIFTY'} {p_:+.2f}% — no clear direction" + (" (index: wait)" if is_idx else "")))
+    else:
+        ok = (side == "CE") == (p_ > 0)
+        A.append(("🧭 Direction", ok, f"{sym if is_idx else 'NIFTY'} {p_:+.2f}% — {side} {'with' if ok else 'AGAINST'} the day"))
+    # ⏱ timing
+    hm = now.strftime("%H:%M")
+    late_nse = (not mcx) and (hm < "09:25" or hm > "14:45")
+    exp_today = str(c.get("expiry") or "")[:10] == str(now.date()) and hm >= "13:00"
+    A.append(("⏱ Timing", not (late_nse or exp_today),
+              "expires today after 1 PM — premium melts" if exp_today else f"{hm} — {'outside 9:25–2:45' if late_nse else 'good time'}"))
+    # 📊 record
+    m = (PROVEN.get("recent") or {}).get(c.get("source"))
+    if not m or m.get("n", 0) < 8:
+        A.append(("📊 Record", True, "few recent calls for this module — no record yet"))
+    else:
+        pf_ = (m["w"] / m["l"]) if m.get("l") else 9
+        ok = m["net"] >= 0 and m["win"] >= 40 and pf_ >= 0.9
+        A.append(("📊 Record", ok, f"last {m['n']} calls: {m['win']}% win · net ₹{m['net']:,}"))
+    # 💰 risk
+    bad = plan_sane(c)
+    rl = c.get("risk")
+    try:
+        e, sl, t2 = float(c["entry"]), float(c["sl"]), float((c.get("targets") or [0, 0])[1] if len(c.get("targets") or []) > 1 else 0)
+        rr = (t2 - e) / (e - sl) if e > sl and t2 else None
+    except Exception:
+        rr = None
+    rok = not bad and (rl is None or float(rl) <= 2500) and (rr is None or rr >= 1.5)
+    A.append(("💰 Risk", rok, bad[1] if bad else f"1-lot risk ₹{rl if rl is not None else '?'}" + (f" · R:R T2 1:{rr:.1f}" if rr else "")))
+    # 🐋 flow
+    vr = c.get("vol_ratio")
+    if is_idx:
+        b = breadth_now()
+        if b:
+            up, dn = b
+            ok = (up > dn) == (side == "CE")
+            A.append(("🐋 Flow", ok, f"breadth {up}↑ / {dn}↓ — {'agrees' if ok else 'disagrees'}"))
+        else:
+            A.append(("🐋 Flow", True, "breadth not available"))
+    elif vr is not None:
+        A.append(("🐋 Flow", float(vr) >= 1.5, f"volume {float(vr):.1f}× normal"))
+    else:
+        A.append(("🐋 Flow", True, "no volume data"))
+    npass = sum(1 for a in A if a[1])
+    veto = not A[0][1] or not A[3][1]
+    v = "TAKE" if npass >= 4 and not veto else "WAIT" if npass >= 3 and not veto else "SKIP"
+    return {"verdict": v, "pass": npass, "agents": [{"name": a[0], "ok": a[1], "why": a[2]} for a in A], "time": hm}
+
+
+IDX_DIR = {"on": True, "pct": 0.4}
+
+
+def index_dir_gate(c):
+    """🧭 v165 ONE MARKET DIRECTION for index options. 1 Dec: NIFTY gapped down −0.7 %, bounced to 26,044, then fell to 25,907.
+    Index OI / Order Flow / 2K / Gamma gave FINNIFTY · BANKNIFTY · SENSEX CE on that bounce → 5 SL hits (−₹17.6k) while every PE
+    worked. Index calls were EXEMPT from the counter-market rule (and free-lane modules from every rule). Now: when the index is
+    ≥ 0.4 % against the call's side today, the call is hidden (tracked) — unless the crash-radar TURN says the day is reversing."""
+    if not IDX_DIR["on"] or c.get("symbol") not in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY") or c.get("kind") == "PICK":
+        return None
+    p_ = (MARKET.get("idx_pct") or {}).get(c["symbol"])
+    if p_ is None:
+        p_ = MARKET.get("nifty_pct")
+    if p_ is None:
+        return None
+    p_ = float(p_)
+    if ((c.get("side") == "CE" and p_ <= -IDX_DIR["pct"]) or (c.get("side") == "PE" and p_ >= IDX_DIR["pct"])) and not _turn_ok(c.get("side")):
+        return ("Q_IDX_COUNTER", f"{c['symbol']} {p_:+.2f}% today — {c.get('side')} is against the day's direction (index calls follow the trend)")
+    return None
+
+
+def plan_sane(c):
+    """🧪 v165: refuse broken plans — SL more than 40 % below entry, or T1 paying less than half the risk (1 Dec AI pick: NIFTY PE
+    entry 47.25 · SL 22.15 · T1 52.15 → risking ₹25 to make ₹5)."""
+    try:
+        e, sl = float(c["entry"]), float(c["sl"])
+        t1 = float((c.get("targets") or [0])[0])
+    except Exception:
+        return None
+    if e <= 0 or sl <= 0 or sl >= e:
+        return None
+    risk = e - sl
+    if risk / e > 0.40:
+        return ("Q_BAD_PLAN", f"SL ₹{sl:g} is {risk / e * 100:.0f}% below entry ₹{e:g} — not a real stop")
+    if t1 and t1 > e and (t1 - e) < 0.5 * risk:
+        return ("Q_BAD_PLAN", f"T1 ₹{t1:g} pays ₹{t1 - e:.2f} for ₹{risk:.2f} risk — reward too small")
+    return None
+
+
 def quality_v6(c, now):
     """→ None (pass) அல்லது (code, காரணம்). FREE LANE modules: only duplicates block; the rest become warnings."""
+    hard = index_dir_gate(c) or plan_sane(c)          # v165: these two apply to EVERY module, free lane included
+    if hard:
+        return hard
     why = _quality_v6(c, now)
     if why and free_lane(c) and why[0] not in ("Q_DUP", "Q_DUP_ANY", "Q_REMOVED", "Q_MCX_LATE"):
         c.setdefault("risk_warn", []).append(f"⚠ {why[1]} (free lane — call still comes)")
@@ -717,6 +835,9 @@ def _quality_v6(c, now):
         try:
             from .ai import blocked as _blk
             b_ = _blk(c)
+            if b_ and b_[0] in UNLOCK:
+                c.setdefault("risk_warn", []).append("⚠ " + b_[1] + " (unlocked — AI agents judge it)")
+                b_ = None
             if b_:
                 if not QV6.get("no_limits"):
                     return b_

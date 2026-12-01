@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v164"
+APP_VERSION = "v166"
 EVC = {"t": 0, "d": None}
 
 
@@ -1765,7 +1765,7 @@ def _wt_one(sym, d5, t, ctx, ccache, inst):
     return best
 
 
-T10_CFG = {"good": 75, "pre": 60, "risk": 2500}
+T10_CFG = {"good": 65, "pre": 55, "risk": 2500}     # v165: 75 gave 0 calls · now 65 + MUST follow today's direction + sane plan
 T10 = {"day": None, "live": [], "log": [], "seen": {}}
 
 
@@ -1793,19 +1793,33 @@ def top10_update(rows, t0, lq):
         except Exception:
             pass
     live = []
+    md = master_dir()
     for r in rows:
         ks = [k for k in (r.get("methods") or []) if k in W.TOP10]
         if not ks:
             continue
         bt = {k: _t10_bt(k) for k in ks}
         bad_bt = [k for k in ks if bt[k]["label"] in ("off", "weak")]
+        pl_ = r.get("plan") or {}
+        against = r["market"] != "COMMODITY" and md.get("side") and r["side"] != md["side"]
+        sane = None
+        try:
+            e_, sl_, t1_ = float(pl_.get("entry")), float(pl_.get("sl")), float((pl_.get("targets") or [0])[0])
+            if (e_ - sl_) / e_ > 0.4 or (t1_ > e_ and (t1_ - e_) < 0.5 * (e_ - sl_)):
+                sane = "plan too wide (SL far / T1 small)"
+        except Exception:
+            pass
         good = (r.get("reject") is None and r.get("plan") and not r.get("plan_bad") and (r.get("max_risk") or 9e9) <= T10_CFG["risk"]
-                and r["score"] >= T10_CFG["good"] and len(bad_bt) < len(ks))
+                and r["score"] >= T10_CFG["good"] and len(bad_bt) < len(ks) and not against and not sane)
         key = f"{r['symbol']}|{r['side']}|{ks[0]}"
         first = T10["seen"].get(key) or (t0.strftime("%H:%M") if good else None)
         x = {"key": key, "symbol": r["symbol"], "side": r["side"], "market": r["market"], "methods": ks,
              "names": [W.MKEY[k][1] for k in ks], "why": [r["msig"][k]["why"] for k in ks if k in (r.get("msig") or {})],
-             "bt": bt, "score": r["score"], "good": bool(good), "reject": r.get("reject") or (r.get("plan_bad") if r.get("plan_bad") else None),
+             "bt": bt, "score": r["score"], "good": bool(good),
+             "reject": r.get("reject") or (r.get("plan_bad") if r.get("plan_bad") else None) or
+                       (f"against today's direction ({md.get('why')})" if against else None) or sane or
+                       (f"score {r['score']} < {T10_CFG['good']}" if r["score"] < T10_CFG["good"] else None) or
+                       (f"1-lot risk ₹{r.get('max_risk')} > ₹2,500" if (r.get("max_risk") or 0) > T10_CFG["risk"] else None),
              "warn": (r.get("warn") or [])[:3], "spot": r["spot"], "ul_sl": r["ul_sl"], "ul_target": r["ul_target"], "strike": r.get("strike"),
              "expiry": r.get("expiry"), "token": r.get("token"), "exch": r.get("exch"), "contract": r.get("contract"), "lot": r.get("lot"),
              "ltp": r.get("ltp"), "plan": r.get("plan"), "max_risk": r.get("max_risk"), "regime": r["regime"], "time": first or r.get("time"),
@@ -3379,6 +3393,26 @@ CANC = {}
 OPCC = {}
 
 
+def master_dir():
+    """🧭 v165 ONE market direction for every box (was: prediction DOWN · Market Brain 'UP more likely' · Combined MIXED · AI pick …).
+    NIFTY day % ≥ 0.4 → that side; the crash-radar TURN (profit booking / short covering) overrides; otherwise MIXED = no index trade."""
+    try:
+        from krt import crash as _C
+        p_ = (TICK["items"].get("NIFTY") or {}).get("pct")
+        tu = _C.TURN if (_C.TURN or {}).get("date") == str(now_ist().date()) else {}
+        if tu.get("side"):
+            d_ = tu["side"]
+            why = f"day turned {'down (profit booking)' if d_ == 'DOWN' else 'up (short covering)'}"
+        elif p_ is not None and abs(float(p_)) >= 0.4:
+            d_ = "UP" if float(p_) > 0 else "DOWN"
+            why = f"NIFTY {float(p_):+.2f}% today"
+        else:
+            d_, why = "MIXED", f"NIFTY {float(p_ or 0):+.2f}% — no clear side"
+        return {"dir": d_, "why": why, "side": {"UP": "CE", "DOWN": "PE"}.get(d_)}
+    except Exception:
+        return {"dir": "MIXED", "why": "no data", "side": None}
+
+
 def _interactive():
     """v162: Angel calls in this block skip background priority / queue waits (chart clicks, search)."""
     import contextlib
@@ -4209,7 +4243,9 @@ def tick_loop():
             try:                                     # v110: market filters use LIVE NIFTY % (was Friday's % until the deep scan finished)
                 from krt.calls import MARKET as _MKT
                 if (TICK["items"].get("NIFTY") or {}).get("ltp") and nse:
-                    _MKT.update(nifty_pct=TICK["items"]["NIFTY"]["pct"], nifty_live_t=time.time())
+                    _MKT.update(nifty_pct=TICK["items"]["NIFTY"]["pct"], nifty_live_t=time.time(),
+                                idx_pct={k_: float(v_["pct"]) for k_, v_ in TICK["items"].items()
+                                         if k_ in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX") and isinstance(v_, dict) and v_.get("pct") is not None})
             except Exception:
                 pass
         except Exception as e:
@@ -4668,7 +4704,7 @@ class H(BaseHTTPRequestHandler):
                 _ap = alert_picks()
             except Exception:
                 _ap = {}
-            return self._send(200, _json({**TICK, "v": APP_VERSION, "crash": _cr, "big": _big, "rise": _rise, "aip": _aip, "picks": _ap,
+            return self._send(200, _json({**TICK, "v": APP_VERSION, "crash": _cr, "big": _big, "rise": _rise, "aip": _aip, "picks": _ap, "md": master_dir(),
                                           "sbusy": ({"s": int(time.time() - sb), "where": STB.get("where"), "lock": _lk} if sb and time.time() - sb > 20 else None),
                                           "lock": (_lk if _lk and _lk["s"] >= 15 else None)}))
         if self.path == "/api/status":

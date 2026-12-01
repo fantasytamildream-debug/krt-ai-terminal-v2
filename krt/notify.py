@@ -116,6 +116,9 @@ def _name(c):
     return f"{c['symbol']} {c.get('strike')} {c.get('side')}"
 
 
+NOTIFY_CFG = {"ai_only": True}
+
+
 def notify_tick(now):
     """இன்றைய ஒவ்வொரு புது call (எல்லா modules · stock / index / MCX) + Mannan setup → ஒருமுறை push.
     முதல் தடவை பார்க்கும்போது 5 நிமிடத்துக்கு மேல் பழைய call-க்கு push இல்லை (deploy spam தவிர்க்க)."""
@@ -133,8 +136,10 @@ def notify_tick(now):
                 age = (now - __import__("pandas").Timestamp(c.get("signal_time") or f"{day} {c.get('time')}")).total_seconds()
             except Exception:
                 age = 0
-            if age > 300 or c.get("status") not in ("OPEN", "T1 HIT"):
+            if age > 180 or c.get("status") not in ("OPEN", "T1 HIT"):      # v166: ≤ 3 min old — never a late alert
                 continue
+            if NOTIFY_CFG["ai_only"] and (c.get("desk") or {}).get("verdict") != "TAKE" and (c.get("pink") or {}).get("tier") != "dark":
+                continue                                                  # v166: phone gets only what the 5 AI agents say TAKE
             out.append(("call", c))
         for x in (d.get("mannan_setups") or {}).values():
             if x.get("date") != day or x.get("_np"):
@@ -146,12 +151,15 @@ def notify_tick(now):
     for kind, c in out[:8]:
         pk = c.get("pink") if kind == "call" else None
         if kind == "call":
-            title = (("🩷🩷 DARK PINK" if (pk or {}).get("tier") == "dark" else "🩷 PINK") + " · " if pk else "🔔 ") + f"BUY {_name(c)}"
+            dk = c.get("desk") or {}
+            mk = "🛢 Commodity" if c.get("exch") == "MCX" else "📊 Index" if c.get("symbol") in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY") else "📈 Stock option"
+            title = (f"🤖 AI {dk.get('pass')}/5 TAKE · 🕒 {c.get('time')} · {mk} · " if dk.get("verdict") == "TAKE" else
+                     (("🩷🩷 DARK PINK" if (pk or {}).get("tier") == "dark" else "🩷 PINK") + " · " if pk else "🔔 ")) + f"BUY {_name(c)}"
             body = (f"Entry ₹{c.get('entry')} · SL ₹{c.get('sl')} · T1 ₹{(c.get('targets') or [None])[0]}\n"
                     f"{c.get('source_label') or c.get('source') or c.get('kind')} · {c.get('time')}" + (f" · win {pk['win']}%" if pk else "")
                     + (f"\n👉 {c['guide']}" if c.get("guide") else ""))
         else:
             title = f"📋 Mannan setup · {_name(c)}"
             body = f"Entry ₹{c.get('entry')} · SL ₹{c.get('sl')} · T1 ₹{(c.get('targets') or [None])[0]}\n{c.get('reason') or ''}"
-        push(title, body, tag=f"{kind}|{c.get('id')}", urgent=bool(pk))
+        push(title, body, tag=f"{kind}|{c.get('id')}", urgent=bool(pk) or (c.get("desk") or {}).get("verdict") == "TAKE")
     return len(out)

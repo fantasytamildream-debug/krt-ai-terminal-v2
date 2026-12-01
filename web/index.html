@@ -1352,7 +1352,7 @@ function bigCall(c,s){
   const slLoss=(+c.sl-e)*lot;
   const PK=pinkOf(c);
   return `<article data-cid="${esc(c.id)}" class="ccard ${side} ${J.pw.length?'power':''} ${isNew?'isnew':''} ${FLASH.has(c.id)?'flash':''} ${PK?(PK.tier==="dark"?"pink2":"pink"):""}">
-    ${PK?`<div style="margin-bottom:4px">${pinkTag(PK)}</div>`:""}${riseTag(c.id,s)?`<div style="margin-bottom:4px">${riseTag(c.id,s)}</div>`:""}${warnHTML(c.risk_warn)}
+    ${PK?`<div style="margin-bottom:4px">${pinkTag(PK)}</div>`:""}${riseTag(c.id,s)?`<div style="margin-bottom:4px">${riseTag(c.id,s)}</div>`:""}${aiDeskHTML(c)}${warnHTML(c.risk_warn)}
     ${aiDecisionHTML(aiDecision(c,s))}
     ${stagesHTML(stageOfCall(c,s))}
     <div class="ctop"><div class="cbuy">${esc(c.symbol)} ${esc(c.strike)} <span class="${side}">${esc(c.side)}</span></div>
@@ -1628,7 +1628,7 @@ function renderBell(){
   $("bellN").className = unseen ? "bn new" : "bn";
   $("bellBtn").title = `${unseen} புது calls · இன்று மொத்தம் ${it.length}`;
   const box=$("bellBox"); if(box.hidden) return;
-  box.innerHTML = `<div class="bhead"><b>🔔 இன்றைய calls (${it.length})</b>${unseen?` · <span class="dn">${unseen} புதுசு</span>`:""}<span><button onclick="voiceToggle()">${voiceOn()?"🔊 Voice ON":"🔇 Voice OFF"}</button> <button onclick="voiceTest()">🔈 Test</button> <button onclick="pushOn()">📲 Phone ON</button> <button onclick="bellAll()">எல்லாம் படிச்சாச்சு</button></span></div>
+  box.innerHTML = `<div class="bhead"><b>🔔 இன்றைய calls (${it.length})</b>${unseen?` · <span class="dn">${unseen} புதுசு</span>`:""}<span><button onclick="voiceToggle()">${voiceOn()?"🔊 Voice ON":"🔇 Voice OFF"}</button> <button onclick="vModeToggle()" title="AI only = only fresh TAKE calls the 5 agents approve, with time · All = every module">${vMode()==="ai"?"🤖 Voice: AI desk only":"📢 Voice: all modules"}</button> <button onclick="voiceTest()">🔈 Test</button> <button onclick="pushOn()">📲 Phone ON</button> <button onclick="bellAll()">எல்லாம் படிச்சாச்சு</button></span></div>
    ${it.length?[...it].reverse().map(({n,c})=>`<div class="bitem ${S.has(c.id)?'':'unseen'}" onclick="bellOpen('${c.id}')">
      <b>Msg ${n}</b> · ${esc(c.time)} ${S.has(c.id)?"":'<span class="newtag">NEW</span>'}<br>
      <b class="${c.side==='CE'?'up':'dn'}">BUY ${esc(c.symbol)} ${esc(c.strike)} ${esc(c.side)}</b> · Entry ₹${n2(c.entry)} · SL ₹${n2(c.sl0||c.sl)} · T1 ₹${n2((c.targets||[])[0])}
@@ -1636,7 +1636,7 @@ function renderBell(){
      ${pinkOf(c)?`<div>${pinkTag(pinkOf(c))}</div>`:""}
      ${(()=>{ if(!OPEN_ST.includes(c.status)) return ""; const G=aiGuide(c,null,LAST_S); return `<div class="aiguide ${G.k}" style="margin:4px 0 0;padding:4px 8px;font-size:12px">🤖 ${esc(G.t)}${c.guide?`<div class="hint" style="font-weight:400">👉 ${esc(c.guide)}</div>`:""}</div>`; })()}</div>`).join(""):`<div class="hint" style="padding:10px">இன்னும் calls இல்லை.</div>`}`;
 }
-function voiceTest(){ VUNL=true; speak("Voice alert test. Pink alerts, new calls, targets and stop loss will be spoken here.",true); }
+function voiceTest(){ VUNL=true; speakAI("Voice alert test. A I desk: fresh take calls with time, and your own targets and stop loss, will be spoken here."); }
 function bellToggle(){ const b=$("bellBox"); b.hidden=!b.hidden; renderBell(); }
 function bellAll(){ const S=seenSet(); bellItems().forEach(x=>S.add(x.c.id)); saveSeen(S); renderBell(); }
 function bellOpen(id){
@@ -1789,7 +1789,11 @@ function gokiHTML(f){
 function capGet(){ try{ return +localStorage.getItem("krt_cap")||100000; }catch(e){ return 100000; } }
 function capSet(v){ try{ localStorage.setItem("krt_cap", String(+v||100000)); }catch(e){} if(LAST_S) $("p-pt").innerHTML=hpHTML(LAST_S)+paperHTML(LAST_S.full||{}); }
 async function paperGo(o){ if(OCCAP){ OCCAP=o||{}; return; }   /* v156: 📈 Chart button reuses the Paper button's own data */
-  const lots=prompt(`📝 Paper trade: ${o.symbol} ${n2(o.strike)} ${o.side}\nஎத்தனை lot? (1 lot = ${o.lot})\nEntry = இப்போ LTP · SL ≤ ₹2,500/lot · T1 ₹2K · T2 ₹4K · T3 ₹6K`,"1");
+  /* 🧭 v165: warn before buying the other side of an open trade (1 Dec: SENSEX CE + SENSEX PE together = both lose to time decay) */
+  let opp=[]; try{ opp=[...CALLMAP.values()].filter(c=>c.symbol===o.symbol&&c.side&&c.side!==o.side&&["OPEN","T1 HIT","T2 HIT","TRAIL SL"].includes(c.status)&&String(c.source||"").startsWith("My pick")); }catch(e){}
+  const md=window.MDIR||{}, IDXS=["NIFTY","BANKNIFTY","FINNIFTY","SENSEX","MIDCPNIFTY"];
+  const warn=(opp.length?`⚠ You already hold ${o.symbol} ${opp[0].side}. Buying ${o.side} too = both sides lose to time decay.\n`:"")+(IDXS.includes(o.symbol)&&md.side&&md.side!==o.side?`⚠ Today's direction is ${md.dir} (${md.why}) — this ${o.side} is AGAINST it.\n`:"");
+  const lots=prompt(`${warn}📝 Paper trade: ${o.symbol} ${n2(o.strike)} ${o.side}\nஎத்தனை lot? (1 lot = ${o.lot})\nEntry = இப்போ LTP · SL ≤ ₹2,500/lot · T1 ₹2K · T2 ₹4K · T3 ₹6K`,"1");
   if(lots===null) return;
   toast(`⏳ Paper: ${esc(o.symbol)} ${n2(o.strike)} ${o.side} …`);
   const j=await post("/api/pick",Object.assign({},o,{lots:Math.max(1,parseInt(lots)||1)}));
@@ -1922,10 +1926,17 @@ function allCallsPL(f){
 }
 /* 🔊 voice + toast */
 function voiceOn(){ try{ return localStorage.getItem("krt_voice")!=="0"; }catch(e){ return true; } }
-function voiceToggle(){ try{ localStorage.setItem("krt_voice",voiceOn()?"0":"1"); }catch(e){} renderBell(); if(voiceOn()) speak("Voice alerts on"); }
+function vModeToggle(){ try{ localStorage.setItem("vmode",vMode()==="ai"?"all":"ai"); }catch(e){} renderBell(); speakAI(vMode()==="ai"?"A I desk only. I will speak only fresh take calls, with time.":"All module voices on."); }
+function voiceToggle(){ try{ localStorage.setItem("krt_voice",voiceOn()?"0":"1"); }catch(e){} renderBell(); if(voiceOn()) speakAI("Voice alerts on"); }
 /* ===== 🔊 V11 VOICE ENGINE — queue: ஒரு message இன்னொன்றை வெட்டாது (பழைய speak() cancel() பண்ணி pink alert-ஐ அழிச்சது) ===== */
 const VQ=[]; let VQB=false, VUNL=false, VLOG=[];
-function speak(t,pri){ if(!t||!voiceOn()||!window.speechSynthesis) return; t=String(t).replace(/\s+/g," ").trim();
+/* 🤖 v166 VOICE MODE — "ai" (default): only the AI desk talks — fresh TAKE calls (index · commodity · stock options) with their time,
+   + your own open positions (target / SL / exit). Every other module stays on screen, silent. "all" = old behaviour. */
+let VALLOW=0; function vMode(){ try{ return localStorage.getItem("vmode")||"ai"; }catch(e){ return "ai"; } }
+function speakAI(t){ VALLOW++; try{ speak(t,true); } finally{ VALLOW--; } }
+function nowHM(){ return new Date().toLocaleTimeString("en-GB",{timeZone:"Asia/Kolkata",hour12:false}).slice(0,5); }
+function sayTime(hm){ const [h,m]=String(hm||"").split(":").map(Number); if(isNaN(h)) return ""; const h12=((h+11)%12)+1; return `${h12} ${m<10?"oh "+m:m} ${h<12?"A M":"P M"}`.replace(" oh 0 "," o clock "); }
+function speak(t,pri){ if(!t||!voiceOn()||!window.speechSynthesis) return; if(vMode()==="ai"&&!VALLOW) return; t=String(t).replace(/\s+/g," ").trim();
   if(VQ.some(x=>x.t===t)) return; const it={t,at:Date.now(),pri:!!pri};
   if(pri){ const i=VQ.findIndex(x=>!x.pri); if(i<0) VQ.push(it); else VQ.splice(i,0,it); } else { VQ.push(it); const np=VQ.filter(x=>!x.pri); if(np.length>4) VQ.splice(VQ.indexOf(np[0]),1); }
   VLOG.unshift({t:new Date().toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit"}),m:t}); VLOG.length=Math.min(VLOG.length,25); vPump(); }
@@ -1937,6 +1948,15 @@ function voiceUnlock(){ if(VUNL) return; VUNL=true; try{ const u=new SpeechSynth
 ["click","touchstart","keydown"].forEach(ev=>document.addEventListener(ev,voiceUnlock,{once:true,passive:true}));
 function vName(c){ return `${c.symbol} ${c.strike} ${c.side==="CE"?"call":"put"}`; }
 function vSrc(c){ return String(c.source_label||c.source||c.kind||"").replace(/[^A-Za-z0-9 +]/g," ").replace(/\s+/g," ").trim(); }
+/* 🤖 v166: the AI desk speaks a NEW call only if the 5 agents say TAKE, it is ≤ 3 min old and the premium has not run > 5 % past entry */
+function deskFresh(c){ const age=callAge(c,(LAST_S||{}).now); const run=c.ltp&&c.entry?(c.ltp/c.entry-1)*100:0; return {ok:(age??99)<=3&&run<=5,age,run}; }
+function deskSpeak(c){ const D=c.desk||{}; if(D.verdict!=="TAKE"||!OPEN_ST.includes(c.status)) return; const f=deskFresh(c); if(!f.ok) return;
+  const mk=c.exch==="MCX"?"Commodity":["NIFTY","BANKNIFTY","FINNIFTY","SENSEX","MIDCPNIFTY"].includes(c.symbol)?"Index":"Stock option";
+  speakAI(`${sayTime(c.time)}. A I agents ${D.pass} of 5 say take. ${mk}. Buy ${vName(c)}. Entry ${c.entry}. Stop loss ${c.sl}. Target ${(c.targets||[])[0]}.`);
+  try{ toast(`<div style="border-left:5px solid #22c55e;padding-left:7px"><b style="color:#4ade80">🤖 AI AGENTS ${D.pass}/5 · TAKE · 🕒 ${esc(c.time)}</b><br><b class="${c.side==="CE"?"up":"dn"}">${esc(mk)} · BUY ${esc(c.symbol)} ${esc(c.strike)} ${esc(c.side)}</b> · Entry ₹${n2(c.entry)} · SL ₹${n2(c.sl)} · T1 ₹${n2((c.targets||[])[0])}</div>`); }catch(e){} }
+function aiDeskHTML(c){ const D=c&&c.desk; if(!D||!D.agents) return ""; const col={TAKE:"#16a34a",WAIT:"#a16207",SKIP:"#b91c1c"}[D.verdict]||"#475569";
+  return `<div style="margin:3px 0"><b style="background:${col};color:#fff;border-radius:7px;padding:1px 8px">🤖 AI agents ${D.pass}/5 · ${D.verdict}</b> ${D.agents.map(a=>`<span title="${esc(a.why)}" style="font-size:11px;margin-left:4px;color:${a.ok?"#4ade80":"#f87171"}">${a.ok?"✓":"✗"} ${esc(a.name)}</span>`).join("")}
+   <details style="display:inline"><summary class="hint" style="display:inline">why</summary>${D.agents.map(a=>`<div class="hint">${a.ok?"✓":"✗"} ${esc(a.name)}: ${esc(a.why)}</div>`).join("")}</details></div>`; }
 function callSpeech(c){
   const pk=pinkOf(c), G=aiGuide(c,null,LAST_S);
   const head=pk?(pk.tier==="dark"?"Dark pink alert! ":"Pink alert! ")+`Proven strategy, ${pk.win} percent win${pk.small?", small sample":""}. `
@@ -1953,13 +1973,16 @@ function voiceTrack(T){
   const s=LAST_S||{}, now=String(s.now||""), hm=now.slice(11,16), day=now.slice(0,10), cur={};
   T.forEach(c=>cur[c.id]={st:c.status,h:(c.hits||[]).length,a:c.action});
   if(VPREV===null){ VPREV=cur; return; }
-  T.forEach(c=>{ const p=VPREV[c.id]; if(!p) return; const pl=Math.round(c.pnl_lot||0), rs=`${pl>=0?"profit":"loss"} ${Math.abs(pl)} rupees per lot`;
+  const mine=c=>vMode()!=="ai"||String(c.source||"").startsWith("My pick")||c.paper;
+  VALLOW++; try{
+  T.filter(mine).forEach(c=>{ const p=VPREV[c.id]; if(!p) return; const pl=Math.round(c.pnl_lot||0), rs=`${pl>=0?"profit":"loss"} ${Math.abs(pl)} rupees per lot`;
     if((c.hits||[]).length>p.h){ const k=c.hits.length; speak(`${vName(c)}. Target ${k} hit. ${rs}. ${k===1?"Move stop loss to entry. Now no loss.":"Trail stop loss to target "+(k-1)+"."}${k<3?" Hold for next target.":""}`,true); }
     if(OPEN_ST.includes(p.st)&&!OPEN_ST.includes(c.status)){
       const m={"SL HIT":"Stop loss hit. Exit now.","TRAIL SL":"Trailing stop hit. Exit with profit.","T3 DONE":"Full target done. Exit and book profit.","EOD EXIT":"Auto exit at day end."}[c.status]||`Closed, ${c.status}.`;
       speak(`${vName(c)}. ${m} ${rs}.`,true); }
     if(OPEN_ST.includes(c.status)&&c.action!==p.a&&c.action==="EXIT") speak(`${vName(c)}. Exit now. ${c.hold_until?"Holding last day.":"Intraday exit time."}`,true);
     if(OPEN_ST.includes(c.status)&&!(c.hits||[]).length&&!VWARN.has(c.id)&&c.entry>c.sl&&c.ltp!=null&&c.ltp<=c.sl+0.25*(c.entry-c.sl)){ VWARN.add(c.id); speak(`Careful. ${vName(c)} is near stop loss ${c.sl}. Be ready to exit.`); } });
+  } finally{ VALLOW--; }
   VPREV=cur;
   const openN=T.filter(c=>OPEN_ST.includes(c.status)&&c.exch!=="MCX"&&!c.hold_until), openM=T.filter(c=>OPEN_ST.includes(c.status)&&c.exch==="MCX");
   if(hm>="15:05"&&hm<="15:19"&&openN.length&&VREM.nse!==day){ VREM.nse=day; speak(`Ten minutes to three twenty auto exit. ${openN.length} open intraday calls. Exit or follow stop loss now.`,true); }
@@ -1978,7 +2001,7 @@ function announceNew(f){
     /* page மூடியிருந்தப்போ வந்த calls (45 நிமிடத்துக்குள், இன்னும் OPEN) — miss ஆகக்கூடாது */
     const S=spokenSet(), miss=T.filter(c=>OPEN_ST.includes(c.status)&&!S.has(c.id)&&(callAge(c,(LAST_S||{}).now)??99)<=45);
     if(miss.length){ miss.sort((a,b)=>(!!pinkOf(b))-(!!pinkOf(a))||(b.time).localeCompare(a.time));
-      speak(`While you were away, ${miss.length} new call${miss.length>1?"s":""} came.`); miss.slice(0,4).forEach(c=>speak(callSpeech(c))); spokenAdd(miss.map(c=>c.id)); }
+      speak(`While you were away, ${miss.length} new call${miss.length>1?"s":""} came.`); miss.slice(0,4).forEach(c=>speak(callSpeech(c))); spokenAdd(miss.map(c=>c.id)); }   /* AI mode: silent (old = late) */
     spokenAdd(T.filter(c=>!OPEN_ST.includes(c.status)).map(c=>c.id));
     return; }
   const fresh=T.filter(c=>!ANN.has(c.id)&&OPEN_ST.includes(c.status));
@@ -1987,7 +2010,7 @@ function announceNew(f){
   fresh.sort((a,b)=>((pinkOf(b)||{}).tier==="dark")-((pinkOf(a)||{}).tier==="dark")||(!!pinkOf(b))-(!!pinkOf(a))||(b.time).localeCompare(a.time));
   fresh.slice(0,5).forEach(c=>{ const pk=pinkOf(c), G=aiGuide(c,null,LAST_S);
     toast(`<b>${pk?(pk.tier==="dark"?"🩷🩷 DARK PINK ALERT":"🩷 PINK ALERT"):"🔔 New call"}</b> · 🕒 ${esc(c.date||"")} ${esc(c.time)}<br><b class="${c.side==='CE'?'up':'dn'}">BUY ${esc(c.symbol)} ${esc(c.strike)} ${esc(c.side)}</b><br>Entry ₹${n2(c.entry)} · SL ₹${n2(c.sl)} · T1 ₹${n2((c.targets||[])[0])}<div class="hint">${esc(c.source_label||c.source||c.kind)}${pk?` · win ${pk.win}% (${pk.n})`:""}</div><div class="aiguide ${G.k}" style="margin:4px 0 0;padding:4px 8px;font-size:13px">🤖 ${esc(G.t)}</div>`, pk?(pk.tier==="dark"?"pink2":"pink"):"");
-    speak(callSpeech(c), !!pk||!!srcWin(c.source)); });
+    speak(callSpeech(c), !!pk||!!srcWin(c.source)); deskSpeak(c); });
   if(fresh.length>5) speak(`And ${fresh.length-5} more calls. Check the calls tab.`);
   spokenAdd(fresh.map(c=>c.id));
   try{ beep(); }catch(e){}
@@ -2988,7 +3011,7 @@ function expHTML(s){ const E=s.experts||{}; if(E.err) return `<div class="cwarn"
    Win % shown ONLY from the walk-forward backtest — never invented. */
 let T10V=null;
 function t10Voice(L){ const G=L.filter(x=>x.good), ks=G.map(x=>x.key); if(T10V===null){ T10V=new Set(ks); return; } const nw=G.filter(x=>!T10V.has(x.key)); ks.forEach(k=>T10V.add(k));
-  nw.slice(0,1).forEach(x=>{ speak(`Top ten strategy. ${x.names[0]}. Buy ${x.symbol} ${x.strike||""} ${x.side==="CE"?"call":"put"}.`,true);
+  nw.slice(0,1).forEach(x=>{ const p=x.plan||{}; speakAI(`${sayTime(x.time)}. Top ten strategy, good setup. ${x.names[0]}. ${x.market==="INDEX"?"Index":x.market==="COMMODITY"?"Commodity":"Stock option"}. Buy ${x.symbol} ${x.strike||""} ${x.side==="CE"?"call":"put"}. Entry ${p.entry||""}. Stop loss ${p.sl||""}.`);
     try{ toast(`<div style="border-left:5px solid #facc15;padding-left:7px"><b style="color:#facc15">🏆 KRT TOP-10 · ${esc(x.time||"")}</b><br><b>${esc(x.symbol)} ${esc(x.strike??"")} ${esc(x.side)}</b> · ${esc(x.names.join(" + "))} · score ${x.score}</div>`); }catch(e){} }); }
 function t10Bt(b){ if(!b) return ""; const L={on:'<b class="up">✅ backtest passed</b>',recent:'<b class="up">🟢 recent backtest profitable</b>',weak:'<b style="color:#f87171">🔴 backtest weak</b>',off:'<b style="color:#f87171">🔴 backtest failed</b>',untested:'<b style="color:#facc15">🟡 not enough backtest trades yet</b>'}[b.label]||"";
   return `${L}${b.n?` <small class="hint">${b.n} past trades · ${b.win}% win · ${b.exp_r>0?"+":""}${b.exp_r}R/trade${b.pf?` · PF ${b.pf}`:""}</small>`:""}`; }
@@ -4440,7 +4463,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v164";
+const APPV="v166";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -4564,11 +4587,12 @@ function aiPickVoice(top){ try{ const k=top.k||{}, sym=k.symbol||k.market||"", p
     const hm=new Date().toLocaleTimeString("en-GB",{timeZone:"Asia/Kolkata",hour12:false}).slice(0,5), mcx=/GOLD|SILVER|CRUDE|NATURALGAS|COPPER|ZINC|ALUMIN|LEAD|NICKEL/.test(sym);
     if(!(hm>="09:20"&&hm<="15:15")&&!(mcx&&hm>="09:00"&&hm<="23:15")) return;
     const key=sym+"|"+k.strike+"|"+k.side, now=Date.now();
-    if(key===AIPV.k&&now-AIPV.t<15*60000) return;
-    const again=key===AIPV.k; AIPV={k:key,t:now};
+    if(key===AIPV.k&&(vMode()==="ai"||now-AIPV.t<15*60000)) return;      /* v166 AI mode: say it once, never as a late reminder */
+    const again=key===AIPV.k; AIPV={k:key,t:now}; VALLOW++; try{
     const lab=String(top.label||"").replace(/[^A-Za-z0-9 .+%\/-]/g," ").replace(/\s+/g," ").trim();
-    speak(`${again?"Reminder. A I best setup is still":"A I best setup now."} Buy ${sym} ${k.strike?Math.round(k.strike):""} ${k.side==="CE"?"call":"put"}. Entry ${Math.round(p.entry*100)/100}. Stop loss ${Math.round((p.sl||0)*100)/100}. ${lab}.${top.extra?" "+top.extra+".":""}`,true);
+    speak(`${sayTime(hm)}. ${again?"Reminder. A I best setup is still":"A I best setup now."} Buy ${sym} ${k.strike?Math.round(k.strike):""} ${k.side==="CE"?"call":"put"}. Entry ${Math.round(p.entry*100)/100}. Stop loss ${Math.round((p.sl||0)*100)/100}. ${lab}.${top.extra?" "+top.extra+".":""}`,true);
     if(!again) toast(`<b>🎙 AI BEST SETUP NOW</b><br><b class="${k.side==="CE"?"up":"dn"}">BUY ${esc(sym)} ${esc(k.strike??"")} ${esc(k.side)}</b> · entry ₹${n2(p.entry)} · SL ₹${n2(p.sl)}<div class="hint">${esc(top.label||"")}</div>`,"");
+    } finally{ VALLOW--; }
   }catch(e){} }
 function aiPickRender(){ const el=$("aiPick"); if(!el) return; const C=[];
   ((TRD||{}).index||[]).concat((TRD||{}).stock||[],(TRD||{}).comm||[]).filter(r=>r.plan&&/ELITE|HIGH|ACTIVE/.test(r.status||"")).forEach(r=>C.push({rank:r.score>=85?100+r.score:60+r.score,
@@ -4581,8 +4605,17 @@ function aiPickRender(){ const el=$("aiPick"); if(!el) return; const C=[];
   const WTd=(((LAST_S||{}).experts||{}).world)||{};
   (WTd.qual_now||[]).concat((WTd.picks||[]).filter(c=>c.status==="OPEN")).filter(c=>c.plan&&c.score>=85&&!c.reject).forEach(c=>C.push({rank:90+(c.score-85),k:{symbol:c.symbol,side:c.side,strike:c.strike,expiry:c.expiry,token:c.token,exch:c.exch,contract:c.contract,lot:c.lot,ltp:c.opt_ltp??c.ltp,plan:c.plan},label:`🌍 World Top ${c.score}/100 · ${(c.global_matches||[]).slice(0,2).join(" + ")}`,extra:"",t:c.time}));
   Object.entries((BRD||{}).picks||{}).forEach(([n,L])=>(L||[]).filter(k=>k.tag==="TAKE"&&k.plan&&k.plan.ok!==false).forEach(k=>C.push({rank:83,k:{symbol:n,side:k.side,strike:k.strike,expiry:k.expiry,token:k.token,exch:k.exch,contract:k.contract,lot:k.lot,ltp:k.ltp,plan:k.plan},label:`🧠 Market Brain · ${k.advice||""}`,extra:"",t:k.since})));
+  /* 🧭 v165: ONE direction + sane plan + no dying expiry — the AI pick never again shows NIFTY PE with SL 53 % away, or a CE on a down day */
+  const md=(window.MDIR||{}), IDXS=["NIFTY","BANKNIFTY","FINNIFTY","SENSEX","MIDCPNIFTY"], today=new Date().toISOString().slice(0,10), hm=new Date().toTimeString().slice(0,5);
+  const drop=[]; for(let i=C.length-1;i>=0;i--){ const k=C[i].k||{}, p=k.plan||{}, sym=k.symbol||k.market, e=+p.entry, sl=+p.sl, t1=+((p.targets||[])[0]);
+    let why=null;
+    if(IDXS.includes(sym)&&md.side&&k.side&&k.side!==md.side) why=`${sym} ${k.side} against today's direction (${md.why})`;
+    else if(e>0&&sl>0&&sl<e&&(e-sl)/e>0.4) why=`SL ₹${sl} is ${Math.round((e-sl)/e*100)}% below entry — not a real stop`;
+    else if(e>0&&sl>0&&t1>e&&(t1-e)<0.5*(e-sl)) why=`T1 pays ₹${(t1-e).toFixed(2)} for ₹${(e-sl).toFixed(2)} risk`;
+    else if(k.expiry===today&&hm>="13:00") why="expires today after 1 PM — premium melts";
+    if(why){ drop.push(`${sym} ${k.strike??""} ${k.side||""}: ${why}`); C.splice(i,1); } }
   C.sort((a,b)=>b.rank-a.rank);
-  if(!C.length){ el.innerHTML=`<div style="margin-top:8px;padding:7px 12px;border-radius:12px;border:2px solid #64748b;font-size:14px">🎯 <b>AI pick now:</b> nothing clean to take — <b>wait</b>. (No engine has a TAKE call right now.)</div>`; return; }
+  if(!C.length){ el.innerHTML=`<div style="margin-top:8px;padding:7px 12px;border-radius:12px;border:2px solid #64748b;font-size:14px">🎯 <b>AI pick now:</b> nothing clean to take — <b>wait</b>. (No engine has a TAKE call right now.)${drop.length?`<div class="hint">removed: ${esc(drop.slice(0,3).join(" · "))}</div>`:""}</div>`; return; }
   const top=C[0]; aiPickVoice(top); const tt=aipFirst(top);
   el.innerHTML=`<div style="margin-top:8px;padding:8px 12px;border-radius:12px;border:3px solid #22d3ee;background:rgba(34,211,238,.08);box-shadow:0 0 14px rgba(34,211,238,.35)">
     <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="color:#22d3ee;font-size:15px">🎯 AI PICK NOW — take only this one${top.extra==="small size"||top.extra==="half size"?" (small size)":""}</b><small class="hint">${C.length>1?`${C.length-1} more below in their boxes`:""}</small></div>
@@ -4778,6 +4811,7 @@ async function tickPoll(){ try{ const r=await fetch("/api/ticks",{cache:"no-stor
     try{ bigVoice(T.big||[]); }catch(e){}
     try{ riseVoice(T.rise||[]); }catch(e){}
     try{ aipVoice(T.aip||[]); }catch(e){}
+    try{ window.MDIR=T.md||null; mdShow(T.md); }catch(e){}
     const sb=$("sbusy"); if(sb) sb.innerHTML=T.sbusy?`⚠ server busy preparing the page for ${T.sbusy.s}s — showing the last copy${T.sbusy.lock?` · calls lock held ${T.sbusy.lock.s}s by ${esc(T.sbusy.lock.by)} at ${esc(T.sbusy.lock.at)}`:T.sbusy.where?` · stuck in ${esc(T.sbusy.where)}`:""} (send a screenshot)`:T.lock?`⏳ calls lock held ${T.lock.s}s by ${esc(T.lock.by)} at ${esc(T.lock.at)}`:""; } }catch(e){} WT(tickPoll,2000); }
 let TURNK=null;
 function turnShow(U){ const el=$("turnBox"); const k=U?U.side+U.since:"";
@@ -4788,10 +4822,14 @@ function turnShow(U){ const el=$("turnBox"); const k=U?U.side+U.since:"";
     ${TKP.turn?`<div style="margin-top:5px"><b>${TKP.turn.take?"✅ எடுக்கலாம்":"⏸ வேண்டாம்"}:</b> ${pickLine(TKP.turn,TKP.turn.take?"AI: TAKE":"AI: SKIP",TKP.turn.why)}</div>`:""}</div>`:"";
   if(U&&k!==TURNK&&TURNK!==null) speak(U.side==="DOWN"?`Profit booking started. Nifty is ${Math.abs(U.off).toFixed(1)} percent below the day high. Book or trail call profits. No fresh calls.`:`Short covering started. Nifty is ${Math.abs(U.off).toFixed(1)} percent above the day low. Book or trail put profits.`,true);
   TURNK=k; }
+/* 🧭 v165 ONE MARKET DIRECTION banner — every box follows it for index options */
+function mdShow(m){ let el=$("mdBar"); const host=$("aiPick"); if(!m||!host) return; if(!el){ el=document.createElement("div"); el.id="mdBar"; host.parentNode.insertBefore(el,host); }
+  const c=m.dir==="UP"?"#22c55e":m.dir==="DOWN"?"#ef4444":"#94a3b8";
+  el.innerHTML=`<div style="margin-top:8px;padding:8px 12px;border-radius:12px;border:3px solid ${c};background:${c}1f;font-size:15px">🧭 <b style="color:${c}">TODAY'S DIRECTION: ${m.dir==="UP"?"UP → index CE only":m.dir==="DOWN"?"DOWN → index PE only":"MIXED → no index trade, wait"}</b> <small class="hint">${esc(m.why||"")} · index calls against this are hidden · don't buy CE and PE together</small></div>`; }
 let RAIPV=null;
 /* 🩷 v161: AI picks the best rising card — pink alert, top-priority voice, once per card */
 function aipVoice(R){ const ks=R.map(r=>r.k); if(RAIPV===null){ RAIPV=new Set(ks); return; } const nw=R.filter(r=>!RAIPV.has(r.k)); ks.forEach(k=>RAIPV.add(k));
-  nw.slice(0,1).forEach(r=>{ const ce=r.side==="CE"; speak(`A I pick. Take ${r.symbol} ${r.strike} ${ce?"call":"put"}. Rising ${Math.round(r.chg3m||0)} percent in 3 minutes. Score ${r.ai}.`,true);
+  nw.slice(0,1).forEach(r=>{ const ce=r.side==="CE"; speakAI(`${sayTime(String(r.time||"").slice(0,5))}. A I pick, rising. Take ${r.symbol} ${r.strike} ${ce?"call":"put"}. Rising ${Math.round(r.chg3m||0)} percent in 3 minutes. Score ${r.ai}.`);
     try{ toast(`<div style="border-left:5px solid #ec4899;padding-left:7px"><b style="color:#f472b6">🩷 AI PICK · ${esc(r.time||"")}</b><br><b>${esc(r.symbol)} ${esc(r.strike??"")} ${esc(r.side||"")}</b> ₹${n2(r.ltp)} · +${r.chg3m}% in 3 min · score ${r.ai}<br><small>${esc((r.why||[]).join(" · "))}</small><br>${esc(r.act||"")}</div>`); }catch(e){} }); }
 let RISEV=null;
 function riseVoice(R){ const ks=R.map(r=>r.k); if(RISEV===null){ RISEV=new Set(ks); return; } const nw=R.filter(r=>!RISEV.has(r.k)); ks.forEach(k=>RISEV.add(k));
@@ -4820,6 +4858,9 @@ function scrShow(B){ const el=$("scrBox"); if(!el) return; const C=B.filter(b=>b
 function bigVoice(B){ try{ scrShow(B); }catch(e){} const ks=B.map(b=>b.k); if(BIGV===null){ BIGV=new Set(ks); return; }
   const nw=B.filter(b=>!BIGV.has(b.k)); ks.forEach(k=>BIGV.add(k)); let n=0;
   nw.forEach(b=>{ if(n>=2) return;
+    if(vMode()==="ai"){ const k=TKP[b.k]||{}, md=window.MDIR||{}, idx=!!b.index; const side=k.side;
+      if(k.state==="TAKE NOW"&&!(idx&&md.side&&side&&side!==md.side)&&k.plan){ n++; speakAI(`${sayTime(b.time)}. ${b.mcx?"Commodity":idx?"Index":"Stock option"} big move, take now. Buy ${k.symbol||b.symbol} ${k.strike?Math.round(k.strike):""} ${side==="CE"?"call":"put"}. Entry ${k.plan.entry}. Stop loss ${k.plan.sl}.`); }
+      return; }
     if(b.crash){ n++; const cr=b.side==="CRASH"; speak(`${b.mcx?(cr?"Commodity crash":"Commodity surge"):(cr?"Stock crash":"Stock surge")}. ${b.symbol} ${cr?"down":"up"} ${Math.abs(b.m10).toFixed(1)} percent in 10 minutes. ${cr?"Put":"Call"} side. ${b.strike?`${b.strike} ${cr?"put":"call"}.`:""}`,true);
       try{ toast(`<b>${cr?"🔻 STOCK CRASH":"🚀 STOCK SURGE"} · ${esc(b.time)}</b><br>${esc(b.symbol)} ${b.m10}% in 10 min · ${b.vol}× volume<br>👉 ${cr?"PE":"CE"} fast: ${esc(b.symbol)} ${esc(b.strike??"ATM")} ${esc(b.opt||"")} · stop if ${cr?"above":"below"} ${n2(b.sl)}`); }catch(e){} return; }
     if(b.index){ n++; speak(`Big ${b.side==="BUY"?"buyers":"sellers"} in ${b.symbol} futures. ${Math.abs(b.delta)} percent net ${b.side==="BUY"?"buying":"selling"}.`,true);

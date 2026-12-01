@@ -52,7 +52,10 @@ def test_low_volume_and_weak_module(fs):
     for c in fs.data["calls"].values():
         if c["status"] == "T1 HIT":
             c["status"] = "T3 DONE"
-    assert CL.best_gate(_c(kind="GOKI", source="Goki Mannan Jackpot"), fs.data, NOW)[0] in ("Q_WEAK_MODULE", "Q_RETIRED")   # v125: 35% win, −₹15.5k → removed
+    c_ = _c(kind="GOKI", source="Goki Mannan Jackpot", vol_ratio=2.0)
+    r_ = CL.best_gate(c_, fs.data, NOW)                       # v166 (user): no strategy locked → warning, the AI agents judge it
+    assert r_ is None or r_[0] not in ("Q_WEAK_MODULE", "Q_RETIRED")
+    assert any("unlocked" in w for w in c_.get("risk_warn") or [])
 
 
 def test_one_call_per_stock_side_across_modules_and_index_open_rule(fs):
