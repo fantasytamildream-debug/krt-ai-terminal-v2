@@ -31,17 +31,26 @@ METHODS = [
     ("weinstein", "Stage Analysis", 11, "Stan Weinstein", "TREND"),
     ("vwap_mom", "VWAP + RVOL + Momentum", 12, "Quantitative", "FLOW"),
     ("vwap_mr", "VWAP Mean Reversion", 12, "Quantitative", "FLOW"),
+    # v164 — KRT Top-10 additions (user's list)
+    ("rsi2", "Connors RSI-2 Mean Reversion", 13, "Larry Connors", "REVERSAL"),
+    ("fib_gp", "Fibonacci Golden Pocket", 14, "Fibonacci", "REVERSAL"),
+    ("silver", "ICT Silver Bullet", 15, "ICT", "REVERSAL"),
+    ("vp_poc", "Volume Profile POC Reversal", 16, "Volume Profile", "FLOW"),
+    ("cup_handle", "Cup & Handle Measured Move", 17, "William O'Neil", "BREAKOUT"),
+    ("orb_retest", "Opening Range Breakout + Retest", 18, "Toby Crabel", "BREAKOUT"),
 ]
+# 🏆 v164 KRT TOP-10 (the user's list, in order) — each is a real rule here; Expert box shows their calls
+TOP10 = ["rsi2", "vwap_mr", "ict", "fib_gp", "wyckoff", "silver", "vp_poc", "vcp", "cup_handle", "orb_retest"]
 MKEY = {m[0]: m for m in METHODS}
 GROUP = {m[0]: m[4] for m in METHODS}
 STOCK_ONLY = {"vcp", "canslim"}
 DAILY = {"vcp", "canslim", "weinstein"}
 # 4 · adaptive market intelligence — which methods are allowed in which regime
 REGIME_OK = {
-    "TRENDING": {"turtle", "vcp", "holy_grail", "darvas", "weinstein", "canslim", "vwap_mom"},
-    "SIDEWAYS": {"ict", "turtle_soup", "vwap_mr"},
-    "BREAKOUT": {"orb", "vol_breakout", "bb_squeeze", "vwap_mom"},
-    "REVERSAL": {"wyckoff", "ict", "turtle_soup"},
+    "TRENDING": {"turtle", "vcp", "holy_grail", "darvas", "weinstein", "canslim", "vwap_mom", "rsi2", "fib_gp", "cup_handle", "orb_retest"},
+    "SIDEWAYS": {"ict", "turtle_soup", "vwap_mr", "vp_poc", "silver", "rsi2"},
+    "BREAKOUT": {"orb", "vol_breakout", "bb_squeeze", "vwap_mom", "cup_handle", "orb_retest", "silver"},
+    "REVERSAL": {"wyckoff", "ict", "turtle_soup", "fib_gp", "silver", "vp_poc", "rsi2"},
 }
 # terminal sources that are the SAME idea as a global method → not counted twice (no correlated double scoring)
 CORR = {"5-min orb": "orb", "orb": "orb", "ict silver bullet": "ict", "sweep+choch": "ict", "smc": "ict", "breakout ce": "darvas",
@@ -405,9 +414,180 @@ def m_vwap_mr(X):
     return None
 
 
+# ───────────────────────── v164: KRT Top-10 additions ─────────────────────────
+def _rsi_n(c, n):
+    d = c.diff()
+    up = d.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean()
+    dn = (-d.clip(upper=0)).ewm(alpha=1 / n, adjust=False).mean()
+    return 100 - 100 / (1 + up / dn.replace(0, np.nan))
+
+
+def m_rsi2(X):
+    """Connors RSI-2 (15-min): trend filter = close vs EMA-200 (≈ 8 sessions); RSI(2) was < 10 (> 90) on the last bars and the
+    current bar confirms recovery (closes above the previous bar's high / below its low). Target = 5-SMA."""
+    d = X["d15"]
+    if d is None or len(d) < 120:
+        return None
+    c = d["close"]
+    e = _ema(c, min(200, len(d) - 5))
+    r = _rsi_n(c, 2)
+    px, ph, pl = float(c.iloc[-1]), float(d["high"].iloc[-2]), float(d["low"].iloc[-2])
+    sma5 = float(c.tail(5).mean())
+    if px > float(e.iloc[-1]) and float(r.iloc[-4:-1].min()) < 10 and px > ph:
+        return _sig("CE", float(d["low"].iloc[-4:].min()), f"uptrend (above EMA-200) · RSI-2 hit {r.iloc[-4:-1].min():.0f} (extreme oversold) → recovery close above {ph:.2f} · target 5-SMA {sma5:.2f}", ph)
+    if px < float(e.iloc[-1]) and float(r.iloc[-4:-1].max()) > 90 and px < pl:
+        return _sig("PE", float(d["high"].iloc[-4:].max()), f"downtrend (below EMA-200) · RSI-2 hit {r.iloc[-4:-1].max():.0f} (extreme overbought) → close below {pl:.2f} · target 5-SMA {sma5:.2f}", pl)
+    return None
+
+
+def m_fib_gp(X):
+    """Fibonacci golden pocket (15-min): last confirmed swing leg ≥ 2 ATR; price pulled back into 0.618–0.65 and the current bar rejects it
+    (bullish close above the pocket / bearish close below). SL beyond 0.786. Targets = swing extreme, then 1.272 / 1.618 extensions."""
+    d = X["d15"]
+    if d is None or len(d) < 40:
+        return None
+    H, L = _pivots(d.iloc[:-1], 3)
+    if not H or not L:
+        return None
+    a = X["atr15"]
+    (th, hv), (tl, lv) = H[-1], L[-1]
+    c, o = float(d["close"].iloc[-1]), float(d["open"].iloc[-1])
+    lo3, hi3 = float(d["low"].iloc[-3:].min()), float(d["high"].iloc[-3:].max())
+    rng = hv - lv
+    if rng < 2 * a:
+        return None
+    if tl < th:                                   # up-leg low → high, buy the pullback
+        z1, z2, sl = hv - 0.65 * rng, hv - 0.618 * rng, hv - 0.786 * rng
+        if lo3 <= z2 and lo3 >= sl and c > z2 and c > o:
+            return _sig("CE", sl, f"golden pocket {z1:.2f}–{z2:.2f} of swing {lv:.2f}→{hv:.2f} held · rejection candle · T {hv:.2f} / ext 1.272 {lv + 1.272 * rng:.2f}", z2)
+    else:                                         # down-leg high → low, sell the bounce
+        z1, z2, sl = lv + 0.618 * rng, lv + 0.65 * rng, lv + 0.786 * rng
+        if hi3 >= z1 and hi3 <= sl and c < z1 and c < o:
+            return _sig("PE", sl, f"golden pocket {z1:.2f}–{z2:.2f} of swing {hv:.2f}→{lv:.2f} rejected · T {lv:.2f} / ext 1.272 {hv - 1.272 * rng:.2f}", z1)
+    return None
+
+
+def m_silver(X):
+    """ICT Silver Bullet: higher-timeframe bias (1h EMA-20) + liquidity sweep → CHOCH → FVG, ONLY inside the time windows
+    (NSE 10:00–11:00 / 13:30–14:30 · MCX evening 19:30–20:30 as well — backtest decides if these windows work)."""
+    hm = X["hm"]
+    if not ("10:00" <= hm <= "11:00" or "13:30" <= hm <= "14:30" or "19:30" <= hm <= "20:30"):
+        return None
+    s = m_ict(X)
+    if not s or "FVG" not in s["why"]:
+        return None
+    d60 = X.get("d60")
+    if d60 is not None and len(d60) > 22:
+        up = float(d60["close"].iloc[-1]) > float(_ema(d60["close"], 20).iloc[-1])
+        if (s["side"] == "CE") != up:
+            return None
+    return dict(s, why="Silver Bullet window · 1h bias agrees · " + s["why"])
+
+
+def m_vp_poc(X):
+    """Volume profile (today + yesterday, 5-min): POC + 70 % value area. Price went OUTSIDE the value area and the current bar closes back
+    INSIDE → reversal toward the POC (target) / opposite edge."""
+    if not X["hv"]:
+        return None
+    d5 = X["d5"]
+    seg = d5[d5.index.date >= (X["P"].index[-1].date() if len(X["P"]) else X["day"])]
+    if len(seg) < 40:
+        return None
+    lo, hi = float(seg["low"].min()), float(seg["high"].max())
+    if hi <= lo:
+        return None
+    nb = 40
+    edges = np.linspace(lo, hi, nb + 1)
+    tp = ((seg["high"] + seg["low"] + seg["close"]) / 3).values
+    vol = seg["volume"].values.astype(float)
+    idx = np.clip(np.searchsorted(edges, tp) - 1, 0, nb - 1)
+    prof = np.bincount(idx, weights=vol, minlength=nb)
+    if prof.sum() <= 0:
+        return None
+    p = int(prof.argmax())
+    a_, b_, tot = p, p, prof[p]
+    while tot < 0.7 * prof.sum() and (a_ > 0 or b_ < nb - 1):
+        dn_ = prof[a_ - 1] if a_ > 0 else -1
+        up_ = prof[b_ + 1] if b_ < nb - 1 else -1
+        if up_ >= dn_:
+            b_ += 1
+            tot += up_
+        else:
+            a_ -= 1
+            tot += dn_
+    poc, val, vah = (edges[p] + edges[p + 1]) / 2, edges[a_], edges[b_ + 1]
+    T = X["T"]
+    c = X["px"]
+    lo6, hi6 = float(T["low"].iloc[-6:-1].min()) if len(T) > 6 else c, float(T["high"].iloc[-6:-1].max()) if len(T) > 6 else c
+    if lo6 < val and val < c < poc:
+        return _sig("CE", lo6, f"rejected below value-area low {val:.2f} → back inside · target POC {poc:.2f} / VAH {vah:.2f}", val)
+    if hi6 > vah and poc < c < vah:
+        return _sig("PE", hi6, f"rejected above value-area high {vah:.2f} → back inside · target POC {poc:.2f} / VAL {val:.2f}", vah)
+    return None
+
+
+def m_cup_handle(X):
+    """Cup & handle (15-min, last ~60 bars): two rims within 1 ATR, a rounded cup ≥ 2 ATR deep, a short handle that holds the upper half,
+    then a close through the neckline. Target = neckline + cup depth (measured move). SL under the handle. Inverted cup → PE."""
+    d = X["d15"]
+    if d is None or len(d) < 50:
+        return None
+    w = d.iloc[-60:-1]
+    n = len(w)
+    a = X["atr15"]
+    c = X["px"]
+    t1, t2 = w.iloc[: n // 3], w.iloc[n // 3: 2 * n // 3]
+    h1, lowc = float(t1["high"].max()), float(t2["low"].min())
+    rest = w.iloc[2 * n // 3:]
+    h2 = float(rest["high"].max())
+    depth = max(h1, h2) - lowc
+    if depth >= 2 * a and abs(h1 - h2) <= a:
+        neck = max(h1, h2)
+        hd = w.iloc[-6:]
+        hlow = float(hd["low"].min())
+        if hlow > lowc + depth / 2 and float(hd["high"].max()) <= neck + 0.2 * a and c > neck:
+            return _sig("CE", hlow, f"cup {depth:.2f} deep · neckline {neck:.2f} broken out of the handle · measured target {neck + depth:.2f}", neck)
+    l1, highc = float(t1["low"].min()), float(t2["high"].max())
+    l2 = float(rest["low"].min())
+    depth = highc - min(l1, l2)
+    if depth >= 2 * a and abs(l1 - l2) <= a:
+        neck = min(l1, l2)
+        hd = w.iloc[-6:]
+        hhigh = float(hd["high"].max())
+        if hhigh < highc - depth / 2 and float(hd["low"].min()) >= neck - 0.2 * a and c < neck:
+            return _sig("PE", hhigh, f"inverted cup {depth:.2f} · neckline {neck:.2f} broken down · measured target {neck - depth:.2f}", neck)
+    return None
+
+
+def m_orb_retest(X):
+    """ORB + retest: 09:15–09:45 range broke earlier, price came back to test the range edge and the current bar closes away from it
+    on the VWAP side (until 14:00). SL just beyond the retest low / high."""
+    T = X["T"]
+    if X["hm"] < "10:00" or X["hm"] > "14:00" or len(T) < 10:
+        return None
+    o = T[T.index.strftime("%H:%M") < "09:45"]
+    if len(o) < 4:
+        return None
+    hi, lo = float(o["high"].max()), float(o["low"].min())
+    a = X["atr15"] / 2
+    after = T[T.index.strftime("%H:%M") >= "09:45"]
+    if len(after) < 4:
+        return None
+    c, op = X["px"], float(T["open"].iloc[-1])
+    br_up = (after["close"].iloc[:-2] > hi).any()
+    br_dn = (after["close"].iloc[:-2] < lo).any()
+    l3, h3 = float(T["low"].iloc[-3:].min()), float(T["high"].iloc[-3:].max())
+    if br_up and l3 <= hi + 0.3 * a and l3 >= hi - a and c > hi and c > op and c > X["vwap"]:
+        return _sig("CE", l3 - 0.1 * a, f"broke opening range {hi:.2f} → retested it ({l3:.2f}) → bounced, above VWAP", hi)
+    if br_dn and h3 >= lo - 0.3 * a and h3 <= lo + a and c < lo and c < op and c < X["vwap"]:
+        return _sig("PE", h3 + 0.1 * a, f"broke opening range {lo:.2f} → retested it ({h3:.2f}) → rejected, below VWAP", lo)
+    return None
+
+
 FN = {"vol_breakout": m_vol_breakout, "holy_grail": m_holy_grail, "turtle_soup": m_turtle_soup, "vcp": m_vcp, "canslim": m_canslim,
       "wyckoff": m_wyckoff, "ict": m_ict, "orb": m_orb, "turtle": m_turtle, "darvas": m_darvas, "bb_squeeze": m_bb_squeeze,
-      "weinstein": m_weinstein, "vwap_mom": m_vwap_mom, "vwap_mr": m_vwap_mr}
+      "weinstein": m_weinstein, "vwap_mom": m_vwap_mom, "vwap_mr": m_vwap_mr,
+      "rsi2": m_rsi2, "fib_gp": m_fib_gp, "silver": m_silver, "vp_poc": m_vp_poc, "cup_handle": m_cup_handle, "orb_retest": m_orb_retest}
 
 
 def regime(X, sigs=None):

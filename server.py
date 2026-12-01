@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v163"
+APP_VERSION = "v164"
 EVC = {"t": 0, "d": None}
 
 
@@ -1574,8 +1574,8 @@ def worldtop_bt_run(force=False):
             if (pd.Timestamp(day) - pd.Timestamp(j.get("day"))).days <= 3:
                 W.STATE.update(bt=j["bt"], enabled=j["enabled"], bt_time=j.get("time"))
                 WT["bt_day"] = j.get("day")
-                if j.get("day") == day:
-                    return
+                if j.get("day") == day and set(W.FN) <= set((j.get("bt") or {}).get("methods") or {}):
+                    return                             # v164: a saved backtest without the new Top-10 rules is re-run today
         except Exception:
             pass
     if WT["busy"] or (WT["bt_day"] == day and not force):
@@ -1723,7 +1723,7 @@ def _wt_one(sym, d5, t, ctx, ccache, inst):
                                      "plan_bad": None, "delta": 0.5, "dte": 3, "pcr": ctx["pcr"] if sym == "NIFTY" else None}, W.STATE["enabled"])["total"]
         except Exception:
             pre = 100
-        if pre >= WT_PRE:
+        if pre >= WT_PRE or (set(on) & set(W.TOP10) and pre >= T10_CFG["pre"]):     # v164: Top-10 setups get an option checked earlier
             try:
                 fo = fit_option(sym, side, spot, inv, mcx=mcx, max_otm=8 if mcx else 4)
             except Exception:
@@ -1758,10 +1758,104 @@ def _wt_one(sym, d5, t, ctx, ccache, inst):
                "strike": st.get("strike"), "expiry": st.get("expiry"), "token": st.get("token"), "exch": st.get("exch"), "contract": st.get("contract"),
                "lot": lot, "ltp": q.get("ltp"), "plan": plan, "plan_bad": bad,
                "invest": round((plan or {}).get("entry", 0) * (lot or 0)) if plan else None, "max_risk": (plan or {}).get("risk_lot"),
-               "rr": f"1:{(plan or {}).get('rr_t2', 2):g}" if plan else None, "time": t.strftime("%H:%M")}
+               "rr": f"1:{(plan or {}).get('rr_t2', 2):g}" if plan else None, "time": t.strftime("%H:%M"),
+               "methods": list(on), "msig": {k: ev["signals"][k] for k in on}}
         if best is None or (row["reject"] is None, row["score"]) > (best["reject"] is None, best["score"]):
             best = row
     return best
+
+
+T10_CFG = {"good": 75, "pre": 60, "risk": 2500}
+T10 = {"day": None, "live": [], "log": [], "seen": {}}
+
+
+def _t10_bt(k):
+    """honest record of one method from the walk-forward backtest (no invented win %)."""
+    from krt import worldtop as W
+    lab = (W.STATE.get("enabled") or {}).get(k, "untested")
+    b = ((W.STATE.get("bt") or {}).get("methods") or {}).get(k) or {}
+    a = b.get("all") or {}
+    return {"label": lab, "n": a.get("trades"), "win": a.get("win_pct"), "exp_r": a.get("exp_r"), "pf": a.get("pf")}
+
+
+def top10_update(rows, t0, lq):
+    """🏆 v164 KRT TOP-10: every World-Top row where one of the user's 10 strategies fired. GOOD = no conflict, live option fitted,
+    1-lot risk ≤ ₹2,500, score ≥ 75 and the method is not failing its backtest. Logged once with time (+ voice), then tracked on the
+    underlying: SL / 2R target / 15:20 (stocks & index) or MCX close."""
+    from krt import worldtop as W
+    day = str(t0.date())
+    if T10["day"] != day:
+        T10.update(day=day, live=[], log=[], seen={})
+        try:
+            from krt.calls import STORE as _S
+            T10["log"] = [x for x in (_S.load().get("top10") or []) if x.get("date") == day]
+            T10["seen"] = {x["key"]: x["time"] for x in T10["log"]}
+        except Exception:
+            pass
+    live = []
+    for r in rows:
+        ks = [k for k in (r.get("methods") or []) if k in W.TOP10]
+        if not ks:
+            continue
+        bt = {k: _t10_bt(k) for k in ks}
+        bad_bt = [k for k in ks if bt[k]["label"] in ("off", "weak")]
+        good = (r.get("reject") is None and r.get("plan") and not r.get("plan_bad") and (r.get("max_risk") or 9e9) <= T10_CFG["risk"]
+                and r["score"] >= T10_CFG["good"] and len(bad_bt) < len(ks))
+        key = f"{r['symbol']}|{r['side']}|{ks[0]}"
+        first = T10["seen"].get(key) or (t0.strftime("%H:%M") if good else None)
+        x = {"key": key, "symbol": r["symbol"], "side": r["side"], "market": r["market"], "methods": ks,
+             "names": [W.MKEY[k][1] for k in ks], "why": [r["msig"][k]["why"] for k in ks if k in (r.get("msig") or {})],
+             "bt": bt, "score": r["score"], "good": bool(good), "reject": r.get("reject") or (r.get("plan_bad") if r.get("plan_bad") else None),
+             "warn": (r.get("warn") or [])[:3], "spot": r["spot"], "ul_sl": r["ul_sl"], "ul_target": r["ul_target"], "strike": r.get("strike"),
+             "expiry": r.get("expiry"), "token": r.get("token"), "exch": r.get("exch"), "contract": r.get("contract"), "lot": r.get("lot"),
+             "ltp": r.get("ltp"), "plan": r.get("plan"), "max_risk": r.get("max_risk"), "regime": r["regime"], "time": first or r.get("time"),
+             "seen_now": t0.strftime("%H:%M")}
+        live.append(x)
+        if good and key not in T10["seen"]:
+            T10["seen"][key] = first
+            c = dict(x, date=day, status="OPEN", result=None)
+            T10["log"].insert(0, c)
+            try:
+                from krt.notify import both as _nb
+                p = x["plan"] or {}
+                _nb(f"🏆 KRT TOP-10 · {' + '.join(x['names'])}\n{x['symbol']} {x['strike']:g} {x['side']} · Entry ₹{p.get('entry')} · SL ₹{p.get('sl')}"
+                    f" · T ₹{' / ₹'.join(str(v) for v in (p.get('targets') or [])[:3])}\nScore {x['score']}/100 · {x['time']}", f"t10|{key}|{day}", True)
+            except Exception:
+                pass
+    live.sort(key=lambda x: (not x["good"], -x["score"]))
+    T10["live"] = live[:12]
+    for c in [c for c in T10["log"] if c.get("status") == "OPEN"]:
+        px = (lq.get(c["symbol"]) or {}).get("ltp") or float((TICK["items"].get(c["symbol"]) or {}).get("ltp") or 0) or None
+        if c["symbol"] in WT["frames"] and not px:
+            px = float(WT["frames"][c["symbol"]][1]["close"].iloc[-1])
+        if not px:
+            continue
+        up = c["side"] == "CE"
+        if (up and px <= c["ul_sl"]) or (not up and px >= c["ul_sl"]):
+            c.update(status="SL HIT", result=-1.0, closed_at=t0.strftime("%H:%M"))
+        elif (up and px >= c["ul_target"]) or (not up and px <= c["ul_target"]):
+            c.update(status="TARGET 2R", result=2.0, closed_at=t0.strftime("%H:%M"))
+        elif c["market"] != "COMMODITY" and t0.strftime("%H:%M") >= "15:20":
+            R = abs(c["spot"] - c["ul_sl"]) or 1
+            c.update(status="CLOSED 15:20", result=round(((px - c["spot"]) if up else (c["spot"] - px)) / R, 2), closed_at="15:20")
+        c["last_px"] = px
+    try:
+        from krt.calls import STORE as _S, CALLS_LOCK as _CL
+        with _CL:
+            d_ = _S.load()
+            d_["top10"] = [x for x in (d_.get("top10") or []) if x.get("date", "") >= str((t0 - pd.Timedelta(days=30)).date()) and x.get("date") != day] + T10["log"]
+            _S.dirty = True
+    except Exception:
+        pass
+
+
+def top10_state():
+    from krt import worldtop as W
+    log = T10["log"]
+    done = [c for c in log if c.get("result") is not None]
+    rec = {"calls": len(log), "closed": len(done), "wins": sum(1 for c in done if c["result"] > 0), "net_r": round(sum(c["result"] for c in done), 2)}
+    meth = [{"key": k, "name": W.MKEY[k][1], "who": W.MKEY[k][3], **_t10_bt(k)} for k in W.TOP10]
+    return {"live": T10["live"], "log": log[:20], "today": rec, "methods": meth, "time": W.STATE.get("time"), "good_min": T10_CFG["good"]}
 
 
 def worldtop_scan(t=None):
@@ -1891,6 +1985,10 @@ def worldtop_scan(t=None):
     reg = {}
     for r in rows:
         reg[r["regime"]] = reg.get(r["regime"], 0) + 1
+    try:
+        top10_update(rows, t0, lq)                     # v164 🏆 KRT Top-10 strategy calls
+    except Exception:
+        traceback.print_exc()
     W.STATE.update(time=t0.strftime("%d %b %H:%M:%S"), picks=picks, watch=[r for r in rows if r not in qual][:6], qual_now=qual[:3],
                    scanned=len(rows), gate=gate, regimes=reg, err=None, scan_sec=round(time.time() - t_start), fetched=fetched, checked=WT.get("checked"), universe=len(syms))
     return W.STATE
@@ -2620,9 +2718,13 @@ def _expert_index_cmd(full):
     from krt import experts as EX, commodity as CM
     IX, CX = [], []
     P = (full or {}).get("predict") or {}
+    nf_ = next((x for x in (full or {}).get("index") or [] if x.get("index") == "NIFTY"), {}) or {}
+    npct_ = nf_.get("pct")
     for x in (full or {}).get("index") or []:
         try:
             sd = x.get("suggest")
+            if npct_ is not None and abs(float(npct_)) >= 0.5 and sd in ("CE", "PE") and (sd == "CE") != (float(npct_) > 0):
+                continue                               # v164: never an index pick against a clear NIFTY day trend (was NIFTY PE + SENSEX CE together)
             why = [f"Index OI bias: {x.get('bias') or '–'} · confidence {x.get('confidence') or '–'}", f"PCR {x.get('pcr')} · support {x.get('support')} · resistance {x.get('resistance')}"]
             sc = int(x.get("confidence") or 0) if isinstance(x.get("confidence"), (int, float)) else 60
             if P.get("dir") in ("UP", "DOWN"):
@@ -2644,7 +2746,9 @@ def _expert_index_cmd(full):
             IX.append(pk)
         except Exception:
             continue
-    for r in CM.STATE.get("rows") or []:
+    t_ = now_ist()
+    mcx_live = t_.weekday() < 5 and "09:00" <= t_.strftime("%H:%M") <= "23:55"
+    for r in (CM.STATE.get("rows") or []) if mcx_live else []:   # v164: no last-night READY cards before MCX opens
         try:
             b = r.get("best") or {}
             if not b.get("side") or b.get("stage") not in ("CONFIRMED", "READY"):
@@ -2652,8 +2756,14 @@ def _expert_index_cmd(full):
             o, pl = b.get("option") or {}, b.get("plan") or {}
             why = [f"{b.get('name')} · {b.get('stage')} · score {b.get('score')}", f"regime {r.get('regime') or '–'}"] + \
                   [f"✓ {k}" for k, v in (b.get("chk") or {}).items() if v][:4]
+            ssl = b.get("spot_sl")
+            px_ = r.get("px")
+            if ssl is not None and px_ and ((b["side"] == "CE" and ssl >= px_) or (b["side"] == "PE" and ssl <= px_)):
+                ssl = None                             # v164: an SL on the wrong side of price (GOLD PE SL below price) is not a stop — hide it
             pk = EX._pick(r["name"], b["side"], b.get("score") or 0, why, "now (confirmed)" if b.get("stage") == "CONFIRMED" else "on confirmation (READY)",
-                          b.get("spot_sl"), None, "🛢 Commodity")
+                          ssl, None, "🛢 Commodity")
+            if pl.get("sl"):
+                pk["why"].append(f"option SL ₹{pl.get('sl')} · T ₹{' / ₹'.join(str(v) for v in (pl.get('targets') or [])[:3])}")
             pk["ltp"] = r.get("px")
             if o.get("token"):
                 pk["strike"] = {"strike": o.get("strike"), "expiry": o.get("expiry"), "lot": o.get("mult"), "contract": o.get("contract"),
@@ -2734,7 +2844,7 @@ def experts_state():
             {"key": "pa", "title": "📈 Price Action + OI + Market Direction", "style": "Gaurav Reddy's approach", "rule": "trade only with NIFTY · price past PDH/PDL and holding VWAP · fresh OI build-up on the same side", "picks": A},
             {"key": "qr", "title": "🏅 Quality stock selection + setup ranking", "style": "Asit Baran Pati's approach", "rule": "strongest / weakest sectors · relative strength vs NIFTY · clean daily trend · liquid · not extended", "picks": B},
             {"key": "vcp", "title": "🌀 VCP + volume breakout + relative strength", "style": "Mark Minervini's method (long-only)", "rule": "tightening ranges + drying volume near the 20-day high · RS rating ≥70 · buy only the breakout with ≥1.5× volume", "picks": C},
-            {"key": "con", "title": "🎓 Experienced-trader consensus", "style": "all terminal engines vote", "rule": "JARVIS · AI Lab · SMC · big players · Top Movers · ⭐ star calls · the 3 screens — more independent agreement ranks higher", "picks": D}], "world": worldtop_state()}
+            {"key": "con", "title": "🎓 Experienced-trader consensus", "style": "all terminal engines vote", "rule": "JARVIS · AI Lab · SMC · big players · Top Movers · ⭐ star calls · the 3 screens — more independent agreement ranks higher", "picks": D}], "world": worldtop_state(), "top10": top10_state()}
     except Exception as e:
         traceback.print_exc()
         d = {"err": str(e)[:150]}

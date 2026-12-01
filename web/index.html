@@ -479,6 +479,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
 .sym-ic{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;vertical-align:middle;margin-right:5px;font-weight:800;color:#fff;overflow:hidden;flex:none}
 .sym-ic img{width:100%;height:100%;object-fit:contain;background:#fff;border-radius:50%}
 @media (max-width:760px){.ncards3{grid-template-columns:1fr 1fr 1fr;gap:6px}.nbig b{font-size:19px}}
+.t10best{animation:t10g 1.6s ease-in-out infinite}@keyframes t10g{0%,100%{box-shadow:0 0 18px rgba(250,204,21,.75)}50%{box-shadow:0 0 4px rgba(250,204,21,.25)}}
 .aipick{box-shadow:0 0 0 2px #ec4899 inset,0 0 16px rgba(236,72,153,.6);animation:aipg 1.6s ease-in-out infinite}@keyframes aipg{50%{box-shadow:0 0 0 2px #ec4899 inset,0 0 4px rgba(236,72,153,.25)}}
 </style>
 <link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0b1220"><link rel="icon" href="/icon.svg">
@@ -2977,10 +2978,44 @@ function expHTML(s){ const E=s.experts||{}; if(E.err) return `<div class="cwarn"
       ${p.entry?`<div>⏱ <b>Entry:</b> ${esc(p.entry)}</div>`:""}${p.sl!=null?`<div><span class="dn">SL (stock) ${n2(p.sl)}</span>${p.target!=null?` · <span class="up">target (stock) ${n2(p.target)}</span>`:""}</div>`:""}
       <details><summary class="hint">why</summary>${(p.why||[]).map(w=>`<div class="hint">• ${esc(w)}</div>`).join("")}</details>
       ${c?paperBtn(c.id):st&&st.token?paperOpt({symbol:p.symbol,side:p.side,strike:st.strike,expiry:st.expiry,contract:st.contract,token:st.token,exch:st.exch,lot:st.lot,ltp:st.ltp,from_src:"🎓 "+p.method,src_modules:[p.method]}):""}</div>`; };
-  return `<div class="labbox" style="border:3px solid #a78bfa;font-size:12.5px"><h2>🎓 Expert-style picks <small class="hint">6 screens — stocks · 📊 index · 🛢 commodity — built from well-known trading METHODS, run on your live data · ${esc(E.time||"")}</small></h2>
+  return `<div class="labbox" style="border:3px solid #a78bfa;font-size:12.5px"><h2>🎓 Expert-style picks <small class="hint">🏆 KRT Top-10 + 6 screens — stocks · 📊 index · 🛢 commodity — built from well-known trading METHODS, run on your live data · ${esc(E.time||"")}</small></h2>
+   ${top10HTML(E.top10)}
    <div class="hint" style="color:#fbbf24">These are rule-based screens inspired by each method — NOT calls or advice from the people named. Same rules every time, no guessing; a plan, not a guarantee.</div>
    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:8px;margin-top:6px">${B.map(b=>`<div class="cpbox" style="padding:8px"><b style="font-size:14px">${esc(b.title)}</b><div class="hint"><i>${esc(b.style)}</i> — ${esc(b.rule)}</div>
      <div style="display:flex;flex-direction:column;gap:5px;margin-top:5px">${(b.picks||[]).map(card).join("")||`<div class="hint">${b.key==="cmd"?"No commodity setup is READY / CONFIRMED right now (MCX 9:00 AM – 11:30 PM)":b.key==="idx"?"No index side has chain + trend agreement right now":"No stock passes this method right now"} — waiting is part of the method.</div>`}</div></div>`).join("")}</div>${worldHTML(E.world)}</div>`; }
+/* 🏆 v164 KRT TOP-10 STRATEGIES — the user's 10 rules run by the World-Top engine on index · commodity · stocks.
+   Only GOOD setups light up (no conflict · live option · 1-lot risk ≤ ₹2,500 · score ≥ 75 · method not failing its backtest).
+   Win % shown ONLY from the walk-forward backtest — never invented. */
+let T10V=null;
+function t10Voice(L){ const G=L.filter(x=>x.good), ks=G.map(x=>x.key); if(T10V===null){ T10V=new Set(ks); return; } const nw=G.filter(x=>!T10V.has(x.key)); ks.forEach(k=>T10V.add(k));
+  nw.slice(0,1).forEach(x=>{ speak(`Top ten strategy. ${x.names[0]}. Buy ${x.symbol} ${x.strike||""} ${x.side==="CE"?"call":"put"}.`,true);
+    try{ toast(`<div style="border-left:5px solid #facc15;padding-left:7px"><b style="color:#facc15">🏆 KRT TOP-10 · ${esc(x.time||"")}</b><br><b>${esc(x.symbol)} ${esc(x.strike??"")} ${esc(x.side)}</b> · ${esc(x.names.join(" + "))} · score ${x.score}</div>`); }catch(e){} }); }
+function t10Bt(b){ if(!b) return ""; const L={on:'<b class="up">✅ backtest passed</b>',recent:'<b class="up">🟢 recent backtest profitable</b>',weak:'<b style="color:#f87171">🔴 backtest weak</b>',off:'<b style="color:#f87171">🔴 backtest failed</b>',untested:'<b style="color:#facc15">🟡 not enough backtest trades yet</b>'}[b.label]||"";
+  return `${L}${b.n?` <small class="hint">${b.n} past trades · ${b.win}% win · ${b.exp_r>0?"+":""}${b.exp_r}R/trade${b.pf?` · PF ${b.pf}`:""}</small>`:""}`; }
+function t10Card(x,best){ const p=x.plan||{}, T=p.targets||[], col=best?"#facc15":x.good?"#22c55e":"#64748b", mk={INDEX:"📊",COMMODITY:"🛢",STOCK:"📈"}[x.market]||"";
+  return `<div class="rrow${best?" t10best":""}" style="padding:8px;border:2px solid ${col};${x.good?"":"opacity:.62;"}${best?"background:linear-gradient(135deg,rgba(250,204,21,.22),rgba(250,204,21,.04));":""}">
+   ${best?`<div style="margin-bottom:4px"><b style="background:#facc15;color:#111;border-radius:7px;padding:2px 10px;font-size:14px">🏆 BEST PICK NOW — take this one</b></div>`:x.good?`<div style="margin-bottom:3px"><b style="background:#16a34a;color:#fff;border-radius:7px;padding:1px 8px">✅ GOOD SETUP</b></div>`:`<div style="margin-bottom:3px"><small style="background:#475569;color:#fff;border-radius:6px;padding:1px 6px">⌛ WATCH — not good enough yet</small></div>`}
+   <div class="ctop"><b style="font-size:15px" class="${x.side==="CE"?"up":"dn"}">${tBox(x.time,best?"#facc15":null)}${mk} BUY ${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)}</b><span><b style="font-size:17px">${x.score}</b><small class="hint">/100</small></span></div>
+   <div><b style="color:#fde68a">${esc(x.names.join(" + "))}</b> <small class="hint">· ${esc(x.market)} · regime ${esc(x.regime)}</small></div>
+   ${x.plan?`<div>Entry <b>₹${n2(p.entry)}</b> · <span class="dn">SL ₹${n2(p.sl)}</span> · <span class="up">T1 ₹${n2(T[0])} · T2 ₹${n2(T[1])} · T3 ₹${n2(T[2])}</span> · 1-lot risk <b>₹${n2(x.max_risk)}</b> · exp ${esc(x.expiry||"")}</div>`:""}
+   <div class="hint">${esc(x.symbol)} trigger ${n2(x.spot)} · stop ${n2(x.ul_sl)} · 2R ${n2(x.ul_target)}</div>
+   ${(x.methods||[]).map(k=>`<div style="font-size:11.5px">${t10Bt((x.bt||{})[k])}</div>`).join("")}
+   ${x.reject&&!x.good?`<div class="hint" style="color:#fbbf24">why not: ${esc(x.reject)}</div>`:""}
+   <details><summary class="hint">why</summary>${(x.why||[]).map(w=>`<div class="hint">• ${esc(w)}</div>`).join("")}${(x.warn||[]).map(w=>`<div class="hint" style="color:#fbbf24">⚠ ${esc(w)}</div>`).join("")}</details>
+   ${x.good&&x.token?paperOpt({symbol:x.symbol,side:x.side,strike:x.strike,expiry:x.expiry,contract:x.contract,token:x.token,exch:x.exch,lot:x.lot,ltp:x.ltp??p.entry,sl:p.sl,from_src:"🏆 KRT Top-10 · "+x.names.join("+"),src_modules:["KRT Top-10"]}):""}</div>`; }
+function top10HTML(D){ if(!D) return ""; const L=D.live||[]; try{ t10Voice(L); }catch(e){}
+  const G=L.filter(x=>x.good), Wt=L.filter(x=>!x.good), best=G[0], grp=m=>G.slice(1).filter(x=>x.market===m), R=D.today||{};
+  const sec=(m,t)=>{ const a=grp(m); return a.length?`<div style="margin-top:6px"><b>${t}</b><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:6px;margin-top:3px">${a.map(x=>t10Card(x,false)).join("")}</div></div>`:""; };
+  const chip=m=>{ const c={on:"#16a34a",recent:"#22c55e",weak:"#b91c1c",off:"#b91c1c",untested:"#a16207"}[m.label]||"#475569"; return `<span title="${esc(m.who)}" style="display:inline-block;margin:2px;padding:1px 7px;border-radius:8px;background:${c};color:#fff;font-size:11px">${esc(m.name)}${m.n?` · ${m.n}t ${m.win}%`:""}</span>`; };
+  return `<div style="margin:6px 0 10px;padding:9px;border:3px solid #facc15;border-radius:14px;background:rgba(250,204,21,.05)">
+   <b style="font-size:16px;color:#facc15">🏆 KRT Top-10 strategies — AI scans 📊 index · 🛢 commodity · 📈 stock options</b> <small class="hint">${esc(D.time||"")} · only GOOD setups light up: no conflict · live option · 1-lot risk ≤ ₹2,500 · score ≥ ${D.good_min||75} · method not failing its backtest</small>
+   <div style="margin:3px 0">${(D.methods||[]).map(chip).join("")} <small class="hint">chip = method · past trades & win % from the walk-forward backtest (green passed · yellow few trades · red weak)</small></div>
+   <div class="hint">Today: <b>${R.calls||0}</b> Top-10 calls · closed ${R.closed||0} · wins ${R.wins||0} · net ${R.net_r>0?"+":""}${R.net_r||0}R</div>
+   ${best?t10Card(best,true):`<div class="hint" style="margin:6px 0">⏳ No GOOD Top-10 setup right now — nothing forced. The box lights up 🏆 + voice the moment one comes.</div>`}
+   ${sec("INDEX","📊 Index")}${sec("COMMODITY","🛢 Commodity")}${sec("STOCK","📈 Stock options")}
+   ${Wt.length?`<details style="margin-top:5px"><summary class="hint">⌛ Watching ${Wt.length} forming setup(s) — not good enough yet</summary><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:6px">${Wt.slice(0,8).map(x=>t10Card(x,false)).join("")}</div></details>`:""}
+   ${(D.log||[]).length?`<details style="margin-top:5px"><summary><b>📋 Today's Top-10 calls (${D.log.length})</b></summary>${D.log.map(c=>`<div class="hint">${tBox(c.time)} ${esc(c.symbol)} ${n2(c.strike)} ${esc(c.side)} · ${esc((c.names||[]).join("+"))} · <b style="color:${c.result>0?"#4ade80":c.result<0?"#f87171":"#e2e8f0"}">${esc(c.status||"OPEN")}${c.result!=null?` ${c.result>0?"+":""}${c.result}R`:""}</b></div>`).join("")}</details>`:""}
+  </div>`; }
 /* 🌍 v150 WORLD TOP STRATEGIES — 12 global methods + terminal strategies · 100-point consensus · best 2–3 a day, never forced */
 const WTB={"ELITE SETUP":"#22c55e","A+ SETUP":"#4ade80","A GRADE SETUP":"#a3e635","WATCHLIST / NO TRADE":"#94a3b8"};
 function wtCard(c,live){ const p=c.plan||{}, T=p.targets||[], jp=(c.score||0)>=85, big=(c.score||0)>=90, col=jp?"#f97316":c.side==="CE"?"#22c55e":"#ef4444";
@@ -3016,7 +3051,7 @@ function worldHTML(W){ if(!W) return ""; if(W.err&&!(W.methods||[]).length) retu
   const P=W.picks||[], Q=(W.qual_now||[]).filter(q=>!P.some(p=>p.symbol===q.symbol)), Wt=W.watch||[];
   return `<div class="cpbox" style="margin-top:8px;padding:9px;border:2px solid #22d3ee;background:linear-gradient(135deg,rgba(34,211,238,.10),transparent)">
    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="font-size:15px;color:#22d3ee">🌍 WORLD TOP STRATEGIES</b><span class="hint">${esc(W.time||"")} · ${W.checked!=null?`checked ${W.checked}/${W.universe??"?"} stocks+indices · `:""}with a method signal ${W.scanned??0}${W.scan_sec!=null?` · pass ${W.scan_sec}s · refresh every ~30 s`:""} · ${Object.entries(W.regimes||{}).map(([k,v])=>`${k} ${v}`).join(" · ")}</span></div>
-   <div class="hint">12 global methods as measurable rules (Williams · Raschke · Minervini · O'Neil · Wyckoff · ICT · Crabel · Dennis · Darvas · Bollinger · Weinstein · Quant) + your terminal strategies + big moves · 1h trend → 15m setup → 5m entry · best 2–3 a day · ₹2,500 max risk · R:R ≥ 1:2 · never forced. Score = rule-based setup quality, not a win probability. Not advice from the people named.</div>
+   <div class="hint">18 global methods as measurable rules (Williams · Raschke · Minervini · O'Neil · Wyckoff · ICT · Crabel · Dennis · Darvas · Bollinger · Weinstein · Connors · Fibonacci · Volume Profile · Quant) + your terminal strategies + big moves · 1h trend → 15m setup → 5m entry · best 2–3 a day · ₹2,500 max risk · R:R ≥ 1:2 · never forced. Score = rule-based setup quality, not a win probability. Not advice from the people named.</div>
    ${W.gate?`<div style="margin-top:4px;color:#fbbf24"><b>🔒 Not actionable now: ${esc(W.gate)}</b> — setups shown for planning only.</div>`:""}
    <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">${P.map(c=>wtCard(c,c.status==="OPEN")).join("")}${Q.map(c=>wtCard(c,true)).join("")}
    ${!P.length&&!Q.length?'<div style="font-size:13px">⏳ No ELITE / A+ / A setup right now — no forced trades. Closest below.</div>':""}</div>
@@ -4405,7 +4440,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v163";
+const APPV="v164";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

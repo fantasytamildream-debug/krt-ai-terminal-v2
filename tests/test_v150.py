@@ -104,7 +104,7 @@ def test_backtest_runs_on_history():
 
 def test_worldtop_state_and_lookup_unknown(monkeypatch):
     st = S.worldtop_state()
-    assert len(st["methods"]) == 14 and "regime_map" in st
+    assert len(st["methods"]) == len(W.METHODS) and "regime_map" in st
     monkeypatch.setattr(S, "load_inst", lambda p: {"eq": {"VBL": "1"}, "mcx_fut": {"GOLD": ["9"]}})
     S.LKC.clear()
     r = S.lookup_state("ZZZQ")
@@ -124,7 +124,7 @@ def test_lookup_known_symbol(monkeypatch):
     S.LKC.clear()
     S.WT["frames"].pop("VBL", None)
     r = S.lookup_state("vbl")
-    assert r["ok"] and r["symbol"] == "VBL" and len(r["candles"]) > 50 and len(r["methods"]) == 14
+    assert r["ok"] and r["symbol"] == "VBL" and len(r["candles"]) > 50 and len(r["methods"]) == 20
     assert "success" in r and r["jackpot"] in (True, False)
 
 
