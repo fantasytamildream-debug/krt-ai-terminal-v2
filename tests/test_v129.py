@@ -4,7 +4,7 @@ from krt import calls as C
 
 
 def _call(i, src, side="CE", entry=10, sl=8, ltp=10, **kw):
-    c = {"id": f"c{i}", "date": str(S.now_ist().date()), "time": f"10:{i:02d}:00", "source": src, "symbol": "NIFTY", "strike": 24500,
+    c = {"id": f"c{i}", "date": str(S.now_ist().date()), "time": (S.now_ist() - S.pd.Timedelta(minutes=10 - i)).strftime("%H:%M:00"), "source": src, "symbol": "NIFTY", "strike": 24500,
          "side": side, "entry": entry, "sl": sl, "ltp": ltp, "targets": [12, 14, 16], "status": "OPEN", "kind": "IDX", "lot": 75}
     c.update(kw)
     return c

@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v170"
+APP_VERSION = "v171"
 EVC = {"t": 0, "d": None}
 
 
@@ -1158,9 +1158,17 @@ def mannan_state():
     day = str(now_ist().date())
     npct = MARKET.get("nifty_pct")
     rows, CMAP_ = [], {}
-    for c in (d.get("calls") or {}).values():
-        if c.get("date") != day or c.get("kind") == "PICK" or not _mn_key(c.get("source")) or _is_dup_shadow(c):
-            continue
+    # v171: the box was "late" because the premium came from the call tracker (30–60 s old). Now one batched LIVE quote (≤ 5 s) for
+    # every open Mannan call, so TAKE / LATE and the ⚡ live-entry light are judged on the price right now.
+    mine = [c for c in (d.get("calls") or {}).values() if c.get("date") == day and c.get("kind") != "PICK" and _mn_key(c.get("source"))
+            and not _is_dup_shadow(c)]
+    lvq = {}
+    try:
+        if market_open(now_ist()) or any(c.get("exch") == "MCX" for c in mine):
+            lvq = opt_quotes([(c.get("exch"), c.get("token")) for c in mine if c.get("status") in _OP and c.get("token")], ttl=5)
+    except Exception:
+        lvq = {}
+    for c in mine:
         tr = T_.get(c.get("source")) or {}
         base = max(35, min(80, tr.get("win") or 50))
         conf, why = float(base), [f"{c.get('source')}: {tr.get('win', '–')}% win over {tr.get('n', '–')} calls"]
@@ -1180,7 +1188,8 @@ def mannan_state():
             why.append("pink module")
         if c.get("grade") == "A":
             conf += 3
-        e, sl, ltp = float(c.get("entry") or 0), float(c.get("sl") or 0), float(c.get("ltp") or c.get("entry") or 0)
+        lv_ = (lvq.get(str(c.get("token"))) or {}).get("ltp") if c.get("status") in _OP else None
+        e, sl, ltp = float(c.get("entry") or 0), float(c.get("sl") or 0), float(lv_ or c.get("ltp") or c.get("entry") or 0)
         T = c.get("targets") or []
         st = c.get("status")
         if st not in _OP:
@@ -1204,7 +1213,10 @@ def mannan_state():
                      "symbol": c["symbol"], "strike": c.get("strike"), "side": c.get("side"), "expiry": c.get("expiry"), "entry": e or None, "sl": sl or None,
                      "targets": T[:3], "ltp": ltp or None, "status": st, "pnl_lot": c.get("pnl_lot"), "lot": c.get("lot"), "token": c.get("token"),
                      "exch": c.get("exch"), "contract": c.get("contract"), "hidden": bool(c.get("shadow")), "verdict": v, "txt": t,
-                     "conf": int(max(5, min(95, round(conf)))), "why": why})
+                     "conf": int(max(5, min(95, round(conf)))), "why": why, "live_px": bool(lv_),
+                     "entry_state": entry_state(e or None, sl or None, ltp or None, T[0] if T else None, st, str(c.get("time") or "")[:5], fresh=30)})
+        if v == "TAKE" and rows[-1]["entry_state"]["s"] == "LATE":
+            rows[-1]["verdict"], rows[-1]["txt"] = "LATE", rows[-1]["entry_state"]["txt"]
     order = {"TAKE": 0, "WAIT": 1, "HOLD": 2, "LATE": 3, "AVOID": 4, "DON'T TAKE": 5, "DONE": 6}
     rows.sort(key=lambda r: r["time"], reverse=True)              # newest first …
     rows.sort(key=lambda r: order.get(r["verdict"], 9))           # … inside each group (TAKE on top)
@@ -1849,6 +1861,13 @@ def top10_update(rows, t0, lq):
                 pass
     live.sort(key=lambda x: (not x["good"], -x["score"]))
     T10["live"] = live[:12]
+    lk = {x["key"]: x for x in live}
+    for x in live + T10["log"]:
+        if x.get("status") == "OPEN" and x["key"] in lk and lk[x["key"]].get("ltp"):
+            x["ltp"] = lk[x["key"]]["ltp"]
+        pl_ = x.get("plan") or {}
+        x["entry_state"] = entry_state(pl_.get("entry"), pl_.get("sl"), x.get("ltp"), (pl_.get("targets") or [None])[0],
+                                       x.get("status") or "OPEN", x.get("time"), t0)
     for c in [c for c in T10["log"] if c.get("status") == "OPEN"]:
         px = (lq.get(c["symbol"]) or {}).get("ltp") or float((TICK["items"].get(c["symbol"]) or {}).get("ltp") or 0) or None
         if c["symbol"] in WT["frames"] and not px:
@@ -2343,6 +2362,27 @@ def lib_scan(t0, lq):
             c.update(status="TARGET 2R", result=2.0)
         elif not c["mcx"] and hm >= "15:15":
             c.update(status="CLOSED 15:15", result=round(((px - c["spot"]) if up else (c["spot"] - px)) / R, 2))
+    # v171: option P&L per library call (1 lot) — what the user would really see on the option, not only R on the underlying
+    try:
+        oc = [c for c in LIB["calls"] if c.get("token") and (c.get("status") == "OPEN" or c.get("opt_ltp") is None)]
+        q = opt_quotes([(c.get("exch"), c.get("token")) for c in oc]) if oc else {}
+        for c in oc:
+            lt = (q.get(c["token"]) or {}).get("ltp")
+            if not lt:
+                continue
+            pl = c.get("plan") or {}
+            e_ = float(pl.get("entry") or 0)
+            c["opt_ltp"] = round(float(lt), 2)
+            c["opt_hi"] = max(float(c.get("opt_hi") or 0), float(lt))
+            c["t_hit"] = sum(1 for v in (pl.get("targets") or []) if v and c["opt_hi"] >= float(v))
+            if e_:
+                c["opt_pnl"] = round((float(lt) - e_) * float(c.get("lot") or 1))
+    except Exception:
+        traceback.print_exc()
+    for c in LIB["calls"]:
+        pl = c.get("plan") or {}
+        c["entry_state"] = entry_state(pl.get("entry"), pl.get("sl"), c.get("opt_ltp") or c.get("ltp"), (pl.get("targets") or [None])[0],
+                                       c.get("status"), c.get("time"), t0)
     LIB["cands"] = cands[:30]
     try:
         from krt.calls import STORE as _S, CALLS_LOCK as _CL
@@ -2356,6 +2396,42 @@ def lib_scan(t0, lq):
         pass
 
 
+def entry_state(entry, sl, ltp, t1, status, call_hm, now=None, fresh=15):
+    """v171: ONE rule for every box — can this call still be taken right now?
+    LIVE  = open · ≤ 15 min old · premium between SL and entry +5 %  (⚡ orange blink)
+    WAIT  = open · premium ran > 5 % above entry but still below T1 — wait for a dip to entry
+    LATE  = older than 15 min, or premium already near / past T1 — don't chase
+    SL / DONE = closed"""
+    st = str(status or "OPEN").upper()
+    if "SL" in st and "TRAIL" not in st:
+        return {"s": "SL", "txt": "❌ SL hit — closed"}
+    if st not in ("OPEN", "T1 HIT", "T2 HIT", "TRAIL SL", "RUNNING", "LIVE"):
+        return {"s": "DONE", "txt": "✔ closed — " + st.lower()}
+    try:
+        e, l = float(entry), float(ltp)
+    except Exception:
+        return {"s": "WAIT", "txt": "⏳ waiting for price"}
+    now = now or now_ist()
+    try:
+        age = (pd.Timestamp(now).tz_localize(None) - pd.Timestamp(f"{pd.Timestamp(now).date()} {str(call_hm)[:5]}")).total_seconds() / 60
+    except Exception:
+        age = 0
+    run = (l / e - 1) * 100 if e else 0
+    try:
+        t1f = float(t1)
+    except Exception:
+        t1f = None
+    if sl is not None and l <= float(sl):
+        return {"s": "SL", "txt": "❌ below SL — skip", "run": round(run, 1)}
+    if t1f and l >= e + 0.7 * (t1f - e):
+        return {"s": "LATE", "txt": f"⛔ LATE — premium {run:+.0f}% already near T1, don't chase", "run": round(run, 1), "age": round(age)}
+    if age > fresh:
+        return {"s": "LATE", "txt": f"⛔ LATE — call came {round(age)} min ago", "run": round(run, 1), "age": round(age)}
+    if run > 5:
+        return {"s": "WAIT", "txt": f"⏳ WAIT — premium {run:+.0f}% over entry, take only near ₹{e:g}", "run": round(run, 1), "age": round(age)}
+    return {"s": "LIVE", "txt": f"⚡ LIVE ENTRY — {round(age)} min old · premium {run:+.0f}%", "run": round(run, 1), "age": round(age)}
+
+
 def lib_state():
     from krt import lib200 as L
     _lib_restore()
@@ -2363,7 +2439,13 @@ def lib_state():
     rules = [{"num": n, "key": f"s{n}", "name": name, "fam": fam, **(S.get(f"s{n}") or {"status": "TESTING", "why": "not backtested yet"}),
               "learn": (L.STATE.get("learn") or {}).get(f"s{n}")} for n, name, fam, _ in L.RULES]
     closed = [x for x in LIB["shadow"] if x.get("r") is not None]
-    return {"time": L.STATE.get("bt_time"), "rules": rules, "calls": LIB["calls"][:20], "cands": LIB.get("cands") or [],
+    cl = LIB["calls"]
+    done = [c for c in cl if c.get("status") != "OPEN"]
+    summ = {"calls": len(cl), "open": sum(1 for c in cl if c.get("status") == "OPEN"), "tgt": sum(1 for c in cl if c.get("status") == "TARGET 2R"),
+            "sl": sum(1 for c in cl if c.get("status") == "SL HIT"), "t_hit": sum(int(c.get("t_hit") or 0) for c in cl),
+            "net": round(sum(c.get("opt_pnl") or 0 for c in cl)), "net_closed": round(sum(c.get("opt_pnl") or 0 for c in done)),
+            "net_r": round(sum(c.get("result") or 0 for c in done), 2)}
+    return {"time": L.STATE.get("bt_time"), "rules": rules, "calls": LIB["calls"][:20], "summary": summ, "cands": LIB.get("cands") or [],
             "n_rules": len(L.RULES), "n_live": sum(1 for r in rules if r["status"] == "LIVE"), "n_trial": sum(1 for r in rules if r["status"] == "TRIAL"), "elsewhere": L.ELSEWHERE,
             "not_possible": L.NOT_POSSIBLE, "forward": {"signals": len(LIB["shadow"]), "closed": len(closed),
                                                          "net_r": round(sum(x["r"] for x in closed), 1)},
@@ -3228,6 +3310,31 @@ def roadmap_state():
 
 
 EXC = {"t": 0, "d": None}
+EXFS = {"day": None, "seen": {}}          # v171: box|symbol|side → first time seen + premium then
+
+
+def _ex_stamp(boxes, now=None):
+    """v171: every expert pick shows WHICH setup and WHAT TIME it first came, plus ⚡ LIVE / ⏳ WAIT / ⛔ LATE (same rule everywhere)."""
+    now = now or now_ist()
+    day = str(now.date())
+    if EXFS["day"] != day:
+        EXFS.update(day=day, seen={})
+    for bk, picks in boxes:
+        for p_ in picks or []:
+            k = f"{bk}|{p_.get('symbol')}|{p_.get('side')}"
+            o = p_.get("strike") or {}
+            cl = p_.get("call") or {}
+            prem = cl.get("ltp") if cl else o.get("ltp")
+            f = EXFS["seen"].get(k)
+            if not f:
+                f = EXFS["seen"][k] = {"t": now.strftime("%H:%M"), "prem": prem}
+            elif f.get("prem") is None and prem:
+                f["prem"] = prem
+            ref = cl.get("entry") or f.get("prem")
+            p_["first_seen"] = f["t"]
+            p_["setup"] = p_.get("method") or bk
+            p_["entry_ref"] = ref
+            p_["entry_state"] = entry_state(ref, cl.get("sl"), prem or ref, (cl.get("targets") or [None])[0], "OPEN", f["t"], now)
 
 
 def _expert_index_cmd(full):
@@ -3353,6 +3460,7 @@ def experts_state():
             if p_.get("strike"):
                 p_["strike"]["ltp"] = (qq.get(str(p_["strike"].get("token"))) or {}).get("ltp")
         IX, CX = _expert_index_cmd(full)                  # v163: 📊 index + 🛢 commodity boxes (stocks-only before)
+        _ex_stamp([("idx", IX), ("cmd", CX), ("pa", A), ("qr", B), ("vcp", C), ("con", D)])
         d = {"time": now_ist().strftime("%d %b %H:%M:%S"), "nifty": npct, "boxes": [
             {"key": "idx", "title": "📊 Index options — NIFTY · BANKNIFTY · FINNIFTY · SENSEX", "style": "OI walls + PCR + market prediction",
              "rule": "Index OI bias with option-chain walls · market prediction agrees · only the side the chain + trend support", "picks": IX},
@@ -3902,7 +4010,8 @@ OPCC = {}
 # Big move −₹10.9k · today 46 trades −₹35k, and the v166 agent "TAKE" was WORSE than SKIP (23 TAKE → 5 wins, −₹23.4k).
 # Walk-forward test of this rule on the same data (record known only from earlier days): 29 calls in 28 days · 68 % win ·
 # +₹18.1k (first half −₹2.5k, second half +₹20.7k) — about ONE call a day. Small sample: a guide, not a promise.
-YL_CFG = {"n": 15, "win": 55, "cap": 3, "fresh_min": 5, "run_pct": 5, "t0": "09:15", "t1": "14:30", "days": 30}
+YL_CFG = {"n": 15, "win": 55, "cap": 3, "fresh_min": 5, "run_pct": 5, "t0": "09:15", "t1": "14:30", "days": 30,
+          "lib_n": 12, "lib_win": 60, "lib_exp": 0.3}
 YL = {"day": None, "list": [], "rec": None, "rec_t": 0, "seen": set()}
 _YIDX = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY")
 
@@ -3992,14 +4101,80 @@ def yellow_state():
                 _S.dirty = True
         except Exception:
             pass
+    # v171: 2 Dec — in the last 30 days NO module has ≥ 55 % wins (best 41 %), so module calls gave 0 yellow for 2 days.
+    # Two more sources whose OWN tracked record is shown: 📚 library rules (live forward test) and 🏆 Top-10 (method backtest passed).
+    try:
+        from krt import lib200 as _L
+        for c in LIB.get("calls") or []:
+            if len(YL["list"]) >= YL_CFG["cap"] or c.get("status") != "OPEN" or f"lib|{c['key']}" in have:
+                continue
+            lv = ((_L.STATE.get("status") or {}).get(c["k"]) or {}).get("live") or {}
+            if not (lv.get("trades", 0) >= YL_CFG["lib_n"] and (lv.get("win_pct") or 0) >= YL_CFG["lib_win"] and (lv.get("exp_r") or 0) >= YL_CFG["lib_exp"]):
+                continue
+            try:
+                age = (t - pd.Timestamp(f"{day} {c['time']}")).total_seconds() / 60
+            except Exception:
+                age = 99
+            pl = c.get("plan") or {}
+            if age > YL_CFG["fresh_min"] or any(x["symbol"] == c["sym"] for x in YL["list"]):
+                continue
+            if c.get("market") != "COMMODITY" and md.get("side") and c["side"] != md["side"]:
+                continue
+            YL["list"].append({"id": f"lib|{c['key']}", "date": day, "time": hm, "call_time": c["time"], "symbol": c["sym"], "strike": c.get("strike"),
+                               "side": c["side"], "entry": pl.get("entry"), "sl": pl.get("sl"), "targets": pl.get("targets"), "expiry": c.get("expiry"),
+                               "token": c.get("token"), "exch": c.get("exch"), "lot": c.get("lot"), "contract": c.get("contract"),
+                               "source": f"📚 #{c['num']} {c['name']}", "seg": {"COMMODITY": "MCX", "INDEX": "IDX"}.get(c.get("market"), "STK"),
+                               "rec": {"n": lv["trades"], "win": round(lv["win_pct"]), "net": None, "net_r": round(lv["exp_r"] * lv["trades"], 1)}, "kind": "lib"})
+            have.add(f"lib|{c['key']}")
+    except Exception:
+        traceback.print_exc()
+    try:
+        from krt import worldtop as _W
+        for c in T10.get("log") or []:
+            if len(YL["list"]) >= YL_CFG["cap"] or c.get("status") != "OPEN" or f"t10|{c['key']}" in have:
+                continue
+            ok_ = [k for k in c.get("methods") or [] if ((c.get("bt") or {}).get(k) or {}).get("label") in ("on", "recent")
+                   and (((c.get("bt") or {}).get(k) or {}).get("n") or 0) >= 20]
+            if not ok_ or c.get("time", "00:00") < (t - pd.Timedelta(minutes=YL_CFG["fresh_min"])).strftime("%H:%M"):
+                continue
+            if any(x["symbol"] == c["symbol"] for x in YL["list"]):
+                continue
+            b_ = c["bt"][ok_[0]]
+            pl = c.get("plan") or {}
+            YL["list"].append({"id": f"t10|{c['key']}", "date": day, "time": hm, "call_time": c["time"], "symbol": c["symbol"], "strike": c.get("strike"),
+                               "side": c["side"], "entry": pl.get("entry"), "sl": pl.get("sl"), "targets": pl.get("targets"), "expiry": c.get("expiry"),
+                               "token": c.get("token"), "exch": c.get("exch"), "lot": c.get("lot"), "contract": c.get("contract"),
+                               "source": f"🏆 Top-10 · {c['names'][0]}", "seg": {"COMMODITY": "MCX", "INDEX": "IDX"}.get(c.get("market"), "STK"),
+                               "rec": {"n": b_.get("n"), "win": round(b_.get("win") or 0), "net": None}, "kind": "t10"})
+            have.add(f"t10|{c['key']}")
+    except Exception:
+        traceback.print_exc()
     cm = {c["id"]: c for c in calls if c.get("date") == day}
+    for c in LIB.get("calls") or []:
+        cm[f"lib|{c['key']}"] = {"status": c.get("status"), "ltp": c.get("opt_ltp"), "pnl_lot": c.get("opt_pnl")}
+    for c in T10.get("log") or []:
+        cm[f"t10|{c['key']}"] = {"status": c.get("status"), "ltp": None, "pnl_lot": None, "result": c.get("result")}
     lst = []
     for x in YL["list"]:
         c = cm.get(x["id"]) or {}
         lst.append(dict(x, status=c.get("status"), ltp=c.get("ltp"), pnl_lot=c.get("pnl_lot")))
+    # keep today's results in the store (history below the yellow bar)
+    try:
+        from krt.calls import CALLS_LOCK as _CL
+        if lst:
+          with _CL:
+            d["yellow"] = [x for x in (d.get("yellow") or []) if x.get("date", "") >= str((t - pd.Timedelta(days=30)).date()) and x.get("date") != day] + \
+                          [{k: v for k, v in x.items()} for x in lst]
+            _S.dirty = True
+    except Exception:
+        pass
+    hist = [x for x in (d.get("yellow") or []) if x.get("date") != day][-40:]
     proven = sorted([v for v in rec.values() if v["ok"]], key=lambda v: -v["net"])
-    return {"list": lst, "proven": proven[:10], "cap": YL_CFG["cap"], "dir": md, "time": hm,
-            "rule": "proven strategy in this market (30 days: ≥ 15 calls · ≥ 55 % win · profit · last 10 profit) · fresh ≤ 5 min · with today's direction · risk ≤ ₹2,500 · max 3 a day"}
+    done = [x for x in hist + lst if x.get("pnl_lot") is not None and x.get("status") not in ("OPEN", "T1 HIT", "T2 HIT", "TRAIL SL", None)]
+    return {"list": lst, "proven": proven[:10], "cap": YL_CFG["cap"], "dir": md, "time": hm, "history": list(reversed(hist))[:30],
+            "record": {"n": len(done), "wins": sum(1 for x in done if (x.get("pnl_lot") or 0) > 0), "net": round(sum(x.get("pnl_lot") or 0 for x in done))},
+            "best_rec": sorted([v for v in rec.values() if v["n"] >= 10], key=lambda v: -v["win"])[:3],
+            "rule": "proven strategy in this market (30 days: ≥ 15 calls · ≥ 55 % win · profit · last 10 profit) — OR a 📚 library rule with ≥ 12 live trades · ≥ 60 % win · ≥ +0.3R — OR a 🏆 Top-10 call whose method passed its backtest (≥ 20 trades) · fresh ≤ 5 min · with today's direction · risk ≤ ₹2,500 · max 3 a day"}
 
 
 _YLC = {"t": 0, "v": None}

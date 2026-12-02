@@ -9,7 +9,7 @@ Signals (DOWN — UP-க்கு mirror):
 """
 CFG = {"n5": 0.30, "n15": 0.60, "b5": 0.45, "breadth": 65, "breadth_jump": 15, "vix": 4.0, "cool_min": 10,
        # v131 SLOW-BLEED signals — a steady grind down (e.g. 23 Nov: −480 pts over hours, no single fast 5-min candle) was invisible before
-       "n30": 0.50, "from_hi": 0.80, "near_lo": 0.30, "breadth_strong": 75, "day_big": 0.80}
+       "n30": 0.50, "from_hi": 0.80, "near_lo": 0.30, "breadth_strong": 75, "day_big": 0.80, "rev_pct": 0.35, "rev_n15": 0.20}
 DAY = {"date": None, "hi": None, "lo": None}
 H = {}                     # name → [(ts, value)]
 STATE = {"level": "NONE", "side": None, "signals": [], "time": None, "history": [], "last_push": None}
@@ -208,13 +208,44 @@ def tick(items, now, risk=None, fp=None, send=None, fp2=None):
     if ev["level"] == "NONE" and STATE.get("level") != "NONE" and STATE.get("last_push") and (now - STATE["last_push"]).total_seconds() < 900 \
             and str(STATE["last_push"].date()) == str(now.date()):
         ev = {**ev, "level": "WATCH", "side": STATE["side"], "signals": [s for s in STATE["signals"] if "(earlier)" not in s] + ["(earlier) signals cooling — still careful"]}
+    # v171 REVERSAL: 2 Dec — "big SELL possible" stayed on screen while NIFTY was already bouncing off its low (a CE-killer for anyone
+    # who bought PE on that alert). Once price has come back ≥ 0.35 % from the day's extreme AND the last 15 min moved ≥ 0.2 % the
+    # other way, the alert flips to "🔄 REVERSAL POSSIBLE" (and the old side's warning is dropped).
+    try:
+        cur_ = (H.get("NIFTY") or [(None, None)])[-1][1]
+        if cur_ and DAY.get("lo") and DAY.get("hi") and DAY.get("date") == str(now.date()) and ev.get("n15") is not None:
+            bounce = (cur_ / DAY["lo"] - 1) * 100
+            fall = (1 - cur_ / DAY["hi"]) * 100
+            dp_ = float(_dp) if _dp is not None else 0
+            was_dn = ev["side"] == "DOWN" or STATE.get("side") == "DOWN" or dp_ <= -0.5
+            was_up = ev["side"] == "UP" or STATE.get("side") == "UP" or dp_ >= 0.5
+            # flip only when there is no fresh warning, or the screen still shows the OTHER side (the old warning was wrong-footed).
+            # A fresh same-side warning that is not a flip (e.g. green day sold off → profit booking) keeps its own signals.
+            def _ok(rs):
+                if ev["level"] == "NONE" or ev["side"] is None:
+                    return True
+                if ev["level"] == "ALERT":
+                    return False
+                if ev["side"] != rs:                   # the screen still says the old side (often the 15-min "held" warning) → flip
+                    return True
+                return STATE.get("side") not in (None, rs)
+            if was_dn and bounce >= CFG["rev_pct"] and ev["n15"] >= CFG["rev_n15"] and _ok("UP"):
+                ev = {**ev, "level": "REVERSAL", "side": "UP",
+                      "signals": [f"🔄 NIFTY bounced +{bounce:.2f}% from the day low {DAY['lo']:.0f} · last 15 min {ev['n15']:+.2f}% — sellers losing grip"]
+                      + ([x for x in ev["signals"] if "(earlier)" not in x] if ev["side"] == "UP" else [])}
+            elif was_up and fall >= CFG["rev_pct"] and ev["n15"] <= -CFG["rev_n15"] and _ok("DOWN"):
+                ev = {**ev, "level": "REVERSAL", "side": "DOWN",
+                      "signals": [f"🔄 NIFTY fell −{fall:.2f}% from the day high {DAY['hi']:.0f} · last 15 min {ev['n15']:+.2f}% — buyers losing grip"]
+                      + ([x for x in ev["signals"] if "(earlier)" not in x] if ev["side"] == "DOWN" else [])}
+    except Exception:
+        pass
     try:
         turn_check(items, now, send)
     except Exception:
         pass
     prev_lv, prev_side = STATE["level"], STATE["side"]
     STATE.update(level=ev["level"], side=ev["side"], signals=ev["signals"], time=now.strftime("%I:%M:%S %p"), n5=ev["n5"], n15=ev["n15"])
-    rank = {"NONE": 0, "WATCH": 1, "ALERT": 2}
+    rank = {"NONE": 0, "WATCH": 1, "REVERSAL": 1, "ALERT": 2}
     cool = STATE["last_push"] is None or (now - STATE["last_push"]).total_seconds() >= CFG["cool_min"] * 60
     if ev["level"] != "NONE" and (rank[ev["level"]] > rank[prev_lv] or ev["side"] != prev_side) and cool:
         STATE["last_push"] = now
@@ -222,7 +253,8 @@ def tick(items, now, risk=None, fp=None, send=None, fp2=None):
         STATE["history"].insert(0, {"date": str(now.date()), "time": now.strftime("%H:%M"), "level": ev["level"], "side": ev["side"],
                                     "signals": ev["signals"], "nifty": px, "after15": None, "_ts": now})
         del STATE["history"][40:]
-        head = ("🚨 CRASH ALERT" if ev["side"] == "DOWN" else "🚀 SURGE ALERT") if ev["level"] == "ALERT" else \
+        head = ("🔄 REVERSAL POSSIBLE — " + ("bounce from the day low" if ev["side"] == "UP" else "falling from the day high")) if ev["level"] == "REVERSAL" else \
+               ("🚨 BIG CRASH" if ev["side"] == "DOWN" else "🚀 BIG UP MOVE") if ev["level"] == "ALERT" else \
                ("⚠ பெரிய SELL வர வாய்ப்பு" if ev["side"] == "DOWN" else "⚠ பெரிய BUY வர வாய்ப்பு")
         msg = head + "\n" + " · ".join(ev["signals"]) + ("\n👉 CE positions SL tight பண்ணுங்க / புது CE வேண்டாம்" if ev["side"] == "DOWN" else
                                                          "\n👉 PE positions SL tight பண்ணுங்க / புது PE வேண்டாம்")

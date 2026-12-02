@@ -42,7 +42,7 @@ def test_crash_radar_escalation_and_outcome():
     t1 = t0 + pd.Timedelta(minutes=15)
     st = CR.tick({"NIFTY": {"ltp": 24880}, "BANKNIFTY": {"ltp": 59600}}, t1, {"dn": 70, "up": 25},
                  {"an": {"sell_stack": 3, "delta_pct": -55}}, lambda m, k, u: sent.append(m))
-    assert st["level"] == "ALERT" and st["side"] == "DOWN" and len(st["signals"]) >= 3 and sent and sent[0].startswith("🚨 CRASH ALERT")
+    assert st["level"] == "ALERT" and st["side"] == "DOWN" and len(st["signals"]) >= 3 and sent and sent[0].startswith("🚨 BIG CRASH")   # v171 headline
     CR.tick({"NIFTY": {"ltp": 24870}, "BANKNIFTY": {"ltp": 59550}}, t1 + pd.Timedelta(minutes=2), {"dn": 72}, None, lambda m, k, u: sent.append(m))
     assert len(sent) == 1                                                           # cooldown — spam இல்லை
     CR.tick({"NIFTY": {"ltp": 24800}, "BANKNIFTY": {"ltp": 59400}}, t1 + pd.Timedelta(minutes=16), {"dn": 72}, None, None)
