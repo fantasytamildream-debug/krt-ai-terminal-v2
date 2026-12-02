@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v171"
+APP_VERSION = "v172"
 EVC = {"t": 0, "d": None}
 
 
@@ -2737,6 +2737,10 @@ def lookup_state(sym):
            "pdh": (ev or {}).get("X", {}).get("pdh") if ev else None, "pdl": (ev or {}).get("X", {}).get("pdl") if ev else None,
            "vwap": round((ev or {}).get("X", {}).get("vwap"), 2) if ev else None}
     try:
+        out["pa"] = pa_for(sym, d5)                         # v172 📏 1st/2nd/3rd Rejection · Trend decide · Support + A/B/C setup
+    except Exception:
+        out["pa"] = None
+    try:
         out["analysis"] = W.analysis(d5, dd)
     except Exception as e:
         traceback.print_exc()
@@ -3167,7 +3171,37 @@ def fit_option(sym, side, spot, inv, mcx=False, max_otm=4):
 
 
 MCXBM = {}            # v163 🛢 commodity big moves: key → first-seen row (kept all day)
-MCXBM_CFG = {"m10": 0.45, "vol": 1.8}
+MCXBM_CFG = {"m10": 0.35, "vol": 1.5}           # v172: 0.45 % / 1.8× gave almost nothing on a +2 % crude day
+BM_FILE = ROOT / "data" / "cache" / "bigmoves.json"
+BMP = {"loaded": False, "sig": None}
+
+
+def _bm_persist():
+    """v172: stock crash / surge (bigvol.SCR) + MCX moves lived only in memory → a Render restart at ~2:50 PM wiped the whole day's stock and
+    commodity big moves (only the index futures footprint survived). Now saved per day and restored on start."""
+    from krt import bigvol as _BV
+    td = str(now_ist().date())
+    try:
+        if not BMP["loaded"]:
+            BMP["loaded"] = True
+            j = json.loads(BM_FILE.read_text()) if BM_FILE.exists() else {}
+            if j.get("date") == td:
+                for k, r in (j.get("scr") or {}).items():
+                    _BV.SCR.setdefault(k, r)
+                for k, r in (j.get("mcx") or {}).items():
+                    MCXBM.setdefault(k, r)
+                for k, r in (j.get("feed") or {}).items():
+                    _BV.FEED.setdefault(k, r)
+        scr = {k: r for k, r in _BV.SCR.items() if r.get("date") == td}
+        feed = {k: r for k, r in _BV.FEED.items() if r.get("date") == td and r.get("side") in ("BUY", "SELL")}
+        mcx = {k: r for k, r in MCXBM.items() if r.get("date") == td}
+        sig = (len(scr), len(feed), len(mcx), max([r.get("time", "") for r in mcx.values()] + [""]))
+        if sig != BMP["sig"]:
+            BMP["sig"] = sig
+            BM_FILE.parent.mkdir(parents=True, exist_ok=True)
+            BM_FILE.write_text(json.dumps({"date": td, "scr": scr, "mcx": mcx, "feed": dict(list(feed.items())[-60:])}, default=str))
+    except Exception:
+        traceback.print_exc()
 
 
 def mcx_big_moves():
@@ -3205,6 +3239,31 @@ def mcx_big_moves():
     for k in [k for k, r in MCXBM.items() if r.get("date") != td]:
         MCXBM.pop(k, None)
     return sorted([r for r in MCXBM.values()], key=lambda r: r["full"], reverse=True)[:4]
+
+
+def big_flows(td=None):
+    """v172: today's 🐋 big-player volume flows (15-min candle ≥ N× volume) + ⚡ early flows, stocks AND commodities, newest first."""
+    from krt import bigvol as _BV
+    td = td or str(now_ist().date())
+    out = []
+    for r in list(_BV.FEED.values()):
+        if r.get("date") != td or r.get("side") not in ("BUY", "SELL") or r.get("backfill"):
+            continue
+        if r.get("symbol") in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY"):
+            continue
+        hm = str(r["time"])[-5:]
+        out.append({**r, "k": f"FLOW|{r['symbol']}|{hm}|{r['side']}", "full": f"{td} {hm}", "hm": hm})
+    for r in list(_BV.EARLY.values()):
+        if r.get("date") == td and r.get("side") in ("BUY", "SELL"):
+            out.append({**r, "k": f"FLOW|{r['symbol']}|{r['time']}|{r['side']}", "full": r.get("full") or f"{td} {r['time']}", "hm": r["time"]})
+    out.sort(key=lambda r: str(r["full"]), reverse=True)
+    seen, res = set(), []
+    for r in out:
+        if (r["symbol"], r["side"]) in seen:
+            continue
+        seen.add((r["symbol"], r["side"]))
+        res.append(r)
+    return res[:8]
 
 
 def alert_picks():
@@ -3250,6 +3309,23 @@ def alert_picks():
             fresh = (t - pd.Timestamp(r["full"])).total_seconds() <= 20 * 60 and r.get("result") is None
             mk(f"SCR|{r['symbol']}|{r['time']}|{r['side']}", r["symbol"], "PE" if r["side"] == "CRASH" else "CE", float(r["price"]),
                float(r["ul_sl"]), fresh, f"fresh {'crash' if r['side'] == 'CRASH' else 'surge'} — small size" if fresh else "older than 20 min — move already happened, don't chase")
+        _bm_persist()
+        for r in big_flows(td):                            # v172 🐋 stock + MCX big-player flow → an option too (was index-only on screen)
+            try:
+                age = (t - pd.Timestamp(r["full"])).total_seconds()
+            except Exception:
+                age = 9e9
+            fresh = age <= 20 * 60
+            px_ = float(r.get("now") or r.get("price") or 0)
+            if not px_:
+                continue
+            buy = r["side"] == "BUY"
+            inv = float(r.get("low") or px_ * 0.994) if buy else float(r.get("high") or px_ * 1.006)
+            if (buy and inv >= px_) or (not buy and inv <= px_):
+                inv = px_ * (0.994 if buy else 1.006)
+            mk(r["k"], r["symbol"], "CE" if buy else "PE", px_, inv, fresh,
+               (f"fresh big {'BUY' if buy else 'SELL'} flow {r.get('mult') or ''}× — small size" if fresh else "older than 20 min — move already happened, don't chase"),
+               mcx=r.get("exch") == "MCX")
         for r in mcx_big_moves():                          # v163 🛢 commodity big moves
             fresh = (t - pd.Timestamp(r["full"])).total_seconds() <= 20 * 60
             mk(r["k"], r["symbol"], "PE" if r["side"] == "CRASH" else "CE", r["price"], r["sl"], fresh,
@@ -4293,6 +4369,69 @@ def _ul_frame(sym, t0):
     return df
 
 
+PAC = {"bt": {}, "store": None}
+PA_FILE = ROOT / "data" / "cache" / "pa_stats.json"
+
+
+def _pa_store():
+    if PAC["store"] is None:
+        try:
+            PAC["store"] = json.loads(PA_FILE.read_text())
+        except Exception:
+            PAC["store"] = {}
+    return PAC["store"]
+
+
+def pa_summary():
+    """every A / B setup ever replayed on any symbol the user opened (unique by symbol + time) → honest T1-before-SL rate + avg R."""
+    st = _pa_store()
+    out = {}
+    for g in ("A", "B"):
+        r = [v for v in st.values() if v.get("grade") == g]
+        done = [v for v in r if v.get("out") in ("T1", "SL")]
+        out[g] = {"n": len(r), "t1": sum(1 for v in done if v["out"] == "T1"), "sl": sum(1 for v in done if v["out"] == "SL"),
+                  "win": round(sum(1 for v in done if v["out"] == "T1") / len(done) * 100) if done else None,
+                  "exp_r": round(sum(v.get("r") or 0 for v in r) / len(r), 2) if r else None,
+                  "syms": len({k.split("|")[0] for k, v in st.items() if v.get("grade") == g})}
+    return out
+
+
+def pa_for(sym, d5):
+    """📏 v172: price-action levels + setup grade for any chart, plus the walk-forward record (this symbol + all symbols so far)."""
+    from krt import pa_levels as PA
+    if d5 is None or len(d5) < 60:
+        return None
+    try:
+        a = PA.analyze(d5)
+        if not a:
+            return None
+        k = str(sym or "?").upper()
+        hit = PAC["bt"].get(k)
+        if not hit or time.time() - hit[0] > 900:
+            bt = PA.backtest(d5)
+            st = _pa_store()
+            for x in bt.pop("rows_all", []):
+                if x["out"] != "OPEN" or x["t"][:10] < str(now_ist().date()):
+                    st[f"{k}|{x['t']}|{x['side']}"] = {kk: x[kk] for kk in ("grade", "out", "r", "side", "name")}
+            if len(st) > 6000:
+                for kk in sorted(st, key=lambda z: z.split("|")[1])[:len(st) - 6000]:
+                    st.pop(kk, None)
+            try:
+                PA_FILE.parent.mkdir(parents=True, exist_ok=True)
+                PA_FILE.write_text(json.dumps(st))
+            except Exception:
+                pass
+            hit = PAC["bt"][k] = (time.time(), bt)
+            if len(PAC["bt"]) > 200:
+                PAC["bt"].clear()
+        a["bt"] = hit[1]
+        a["bt_all"] = pa_summary()
+        return a
+    except Exception:
+        traceback.print_exc()
+        return None
+
+
 def strike_analysis(token, exch, tf, sym=None, side="CE", lot=None, strike=None, expiry=None, call=None):
     """📈 v157 Smart Strike Chart Intelligence (V3.0): display candles + quote + the full evidence-based analysis."""
     from krt import strikechart as SC
@@ -4354,6 +4493,13 @@ def strike_analysis(token, exch, tf, sym=None, side="CE", lot=None, strike=None,
                         round(float(r["close"]), 2), int(r["volume"]) if "volume" in disp.columns and pd.notna(r["volume"]) else 0] for i, r in disp.iterrows()],
            "ltp": q.get("ltp"), "bid": q.get("bid"), "ask": q.get("ask"), "oi": q.get("oi"), "vol": q.get("vol"), "an": A, "calib": cal,
            "alerts": [a for a in SCX["alerts"] if a.get("token") == token][:8]}
+    try:
+        out["pa"] = pa_for(sym, u5) if u5 is not None else None      # v172 📏 underlying levels → drawn on the premium chart via delta
+        if out["pa"]:
+            out["pa"]["ul_px"] = float(u5["close"].iloc[-1])
+            out["pa"]["delta"] = (A.get("greeks") or {}).get("delta") if isinstance(A, dict) else None
+    except Exception:
+        out["pa"] = None
     SCX["an"][key] = (time.time(), out)
     if len(SCX["an"]) > 120:
         SCX["an"].clear()
@@ -5489,6 +5635,12 @@ class H(BaseHTTPRequestHandler):
                     pass
                 try:
                     _big += [dict(r) for r in mcx_big_moves()]      # v163 🛢 commodity big moves
+                except Exception:
+                    pass
+                try:                                                 # v172 🐋 stock + MCX big-player flows as cards (with option)
+                    _big += [{"k": r["k"], "symbol": r["symbol"], "side": "SURGE" if r["side"] == "BUY" else "CRASH", "flow": True,
+                              "mcx": r.get("exch") == "MCX", "mult": r.get("mult"), "early": bool(r.get("early")), "time": r["hm"],
+                              "price": r.get("now") or r.get("price")} for r in big_flows(_td)]
                 except Exception:
                     pass
                 from krt import riser as _RS

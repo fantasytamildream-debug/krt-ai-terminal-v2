@@ -50,6 +50,15 @@ def fit(points):
     return float(m), float(b)
 
 
+def _pa(df):
+    """v172: 📏 price-action levels (1st/2nd/3rd Rejection · Trend decide · 1st/2nd/3rd Support) for the copilot charts."""
+    try:
+        from . import pa_levels as PA
+        return PA.analyze(df)
+    except Exception:
+        return None
+
+
 def analyse(df):
     o, h, l, c, v = (df[k].values.astype(float) for k in ("open", "high", "low", "close", "volume"))
     n = len(c)
@@ -603,7 +612,7 @@ def run_once(ag, inst, store, now, extra=None, indices=None):
                                                        "expiry", "lot", "pnl_lot", "token", "exch", "contract")},
                        "candles": [[str(i)[11:16], round(float(r.open), 2), round(float(r.high), 2), round(float(r.low), 2), round(float(r.close), 2), float(r.volume)]
                                    for i, r in tail.iterrows()],
-                       "offset": len(df) - len(tail), "analysis": a, "pred": P.get(key),
+                       "offset": len(df) - len(tail), "analysis": a, "pred": P.get(key), "pa": _pa(df),
                        "entry_now": entry_now(c, a["advice"]["verdict"], a) if not c.get("is_index") or c.get("token") else None})
     for k in [k for k in P if not k.startswith(day)]:
         hist.append(P.pop(k))

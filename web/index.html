@@ -3155,10 +3155,39 @@ async function lkGo(sym,quiet){ sym=(sym||($("lkq")||{}).value||"").trim().toUpp
     toast(`<b>🎰 JACKPOT SETUP — ${esc(b.symbol)} ${n2(b.strike)} ${esc(b.side)}</b><br>score ${b.score}/100 · entry ₹${n2((b.plan||{}).entry)} · SL ₹${n2((b.plan||{}).sl)}`,"");
     speak(`Jackpot setup on ${b.symbol}. Buy ${Math.round(b.strike)} ${b.side==="CE"?"call":"put"}. Score ${b.score}.`,true); } } }
 setInterval(()=>{ if(LKSYM&&!document.hidden&&$("lkres")) lkGo(LKSYM,true); },30000);
+/* 📏 v172 PRICE-ACTION LEVELS — 1st/2nd/3rd Rejection (red) · Trend decide zone (yellow) · 1st/2nd/3rd Support (green), drawn as ZONES.
+   Built by the server from the market's own swing reactions (15m + 1H + prev day). Line touch ≠ entry · line break ≠ guaranteed move. */
+const PAST={BO:"⬆ breakout",RH:"✅ retest hold",FB:"❌ failed breakout",BD:"⬇ breakdown",RF:"✅ retest fail",SWH:"⚠ false breakout / sweep",SWL:"⚠ false breakdown / sweep",REJ:"🔻 rejection",SH:"🔺 support hold"};
+function paL(P,map){ if(!P||!P.lines) return []; const f=map||(v=>v);
+  return P.lines.map(x=>({v:f(x.mid),lo:f(Math.min(x.lo,x.hi)),hi:f(Math.max(x.lo,x.hi)),ul:x.mid,c:x.kind==="R"?"#ef4444":x.kind==="S"?"#10b981":"#eab308",t:x.label,kind:x.kind,st:x.state})); }
+function paMap(P,ltp,side){ if(!P||!P.ul_px||!ltp) return null; const d=P.delta!=null&&Math.abs(P.delta)>0.03?P.delta:(side==="PE"?-0.5:0.5);
+  return v=>Math.max(0.05,ltp+d*(v-P.ul_px)); }
+function paPanel(P,o){ o=o||{}; if(!P||!P.lines) return ""; const S=P.setup, f=o.map, pm=v=>f?` <small class="hint">≈ ₹${n2(f(v))}</small>`:"";
+  const L=P.lines.slice().sort((a,b)=>b.mid-a.mid), gc={A:"#16a34a",B:"#d97706",C:"#64748b"};
+  const row=x=>`<div style="display:flex;justify-content:space-between;gap:6px;padding:2px 6px;border-left:4px solid ${x.kind==="R"?"#ef4444":x.kind==="S"?"#10b981":"#eab308"};margin:2px 0;background:rgba(0,0,0,.18)">
+     <span><b style="color:${x.kind==="R"?"#f87171":x.kind==="S"?"#34d399":"#facc15"}">${esc(x.label)}</b> <b>${n2(x.mid)}</b>${pm(x.mid)} <small class="hint">zone ${n2(Math.min(x.lo,x.hi))}–${n2(Math.max(x.lo,x.hi))}${x.n?` · ${x.n} reactions`:""}${x.htf?" · HTF":""}</small></span>
+     <small>${x.state?`${esc(PAST[x.state.code]||x.state.code)} ${esc(x.state.t)}`:'<span class="hint">untested today</span>'}</small></div>`;
+  const B=P.bt||{}, BA=(B.by||{}).A||{}, BB=(B.by||{}).B||{}, AL=(P.bt_all||{}).A||{}, ALB=(P.bt_all||{}).B||{};
+  const rec=(r,t)=>r&&r.n?`${t} <b>${r.n}</b> · T1 first ${r.win!=null?`<b>${r.win}%</b>`:"–"} (${r.t1||0}✓/${r.sl||0}✗) · avg <b class="${(r.exp_r||0)>=0?"up":"dn"}">${(r.exp_r||0)>=0?"+":""}${r.exp_r}R</b>`:`${t} 0`;
+  return `<div class="cpbox" style="margin-top:6px;border:2px solid #eab308;font-size:12.5px">
+   <div><b style="color:#facc15">📏 Price-action levels</b> <small class="hint">${o.ul?`on ${esc(o.ul)} (underlying) · `:""}support / resistance · rejection · breakout-retest · structure ${esc((P.structure||{}).txt||"")} · ${esc((P.time||"").slice(11))}</small></div>
+   ${L.some(x=>x.kind==="R")?"":`<div class="hint">🔺 no rejection level above — price is at a new high for the data we have (no past sellers there yet)</div>`}
+   ${L.map(row).join("")}
+   ${L.some(x=>x.kind==="S")?"":`<div class="hint">🔻 no support below — price is at a new low for the data we have</div>`}
+   ${S?`<div style="margin-top:5px;padding:6px 8px;border-radius:9px;border:2px solid ${gc[S.grade]};${S.grade==="A"?"animation:esring 1.1s infinite;outline:3px solid #f97316;":""}">
+     <b style="background:${gc[S.grade]};color:#fff;border-radius:6px;padding:1px 9px">${S.grade}-GRADE ${S.score}/${S.max}</b> <b class="${S.side==="CE"?"up":"dn"}">${S.side==="CE"?"🟢 BULLISH → CE":"🔴 BEARISH → PE"}</b> · ${esc(S.name)} @ ${n2(S.level)} <small class="hint">(${esc(S.event.t)})</small>
+     <div>Entry ${n2(S.entry)}${pm(S.entry)} · <span class="dn">SL ${n2(S.sl)}</span>${pm(S.sl)} · T1 ${n2(S.t1)} · T2 ${n2(S.t2)} · T3 ${n2(S.t3)} <small class="hint">(underlying · R:R ${S.rr} to T2)</small></div>
+     <div><b>${esc(S.verdict)}</b></div>
+     <details><summary class="hint" style="cursor:pointer">score checklist</summary>${S.why.map(w=>`<div class="hint">${esc(w)}</div>`).join("")}</details></div>`
+    :`<div class="hint" style="margin-top:4px">No fresh setup on a level right now (needs a 15-min close: breakout + retest, rejection or sweep in the last hour).</div>`}
+   <div style="margin-top:4px">🟢 <b>Bullish:</b> ${esc((P.scenario||{}).bull||"")}<br>🔴 <b>Bearish:</b> ${esc((P.scenario||{}).bear||"")}${(P.scenario||{}).decide?`<br>🟡 <b>Decide:</b> ${esc(P.scenario.decide)}`:""}</div>
+   <div class="hint" style="margin-top:3px">📊 Same rules replayed walk-forward (levels from past candles only): this symbol ${B.days||0} days — ${rec(BA,"A")} · ${rec(BB,"B")}<br>All symbols opened so far — ${rec(AL,"A")} · ${rec(ALB,"B")} · a base rate, not a promise.</div>
+   <div class="hint">${esc(P.rule||"")}</div></div>`; }
 function lkSVG(K,L){ if(!K||K.length<3) return ""; const W=780,H=260,pad=6,RM=88; const hi=Math.max(...K.map(k=>k[2]),...L.filter(x=>x.v).map(x=>x.v)), lo=Math.min(...K.map(k=>k[3]),...L.filter(x=>x.v).map(x=>x.v));
   const y=v=>pad+(hi-v)/((hi-lo)||1)*(H-2*pad), bw=(W-RM)/K.length;
   const c=K.map((k,i)=>{ const x=i*bw+bw/2, up=k[4]>=k[1], col=up?"#22c55e":"#ef4444"; return `<line x1="${x}" x2="${x}" y1="${y(k[2])}" y2="${y(k[3])}" stroke="${col}"/><rect x="${x-bw*0.35}" y="${y(Math.max(k[1],k[4]))}" width="${bw*0.7}" height="${Math.max(1,Math.abs(y(k[1])-y(k[4])))}" fill="${col}"/>`; }).join("");
-  const ls=L.filter(x=>x.v).map(x=>`<line x1="0" x2="${W-RM}" y1="${y(x.v)}" y2="${y(x.v)}" stroke="${x.c}" stroke-dasharray="4 3"/><text x="${W-RM+3}" y="${y(x.v)+4}" fill="${x.c}" font-size="10">${esc(x.t)} ${n2(x.v)}</text>`).join("");
+  const ls=L.filter(x=>x.v).map(x=>x.pa?`<rect x="0" width="${W-RM}" y="${y(x.hi)}" height="${Math.max(2,y(x.lo)-y(x.hi))}" fill="${x.c}" opacity=".13"/><line x1="0" x2="${W-RM}" y1="${y(x.v)}" y2="${y(x.v)}" stroke="${x.c}" stroke-width="2"/><text x="${(W-RM)*0.35}" y="${y(x.v)-3}" fill="${x.c}" font-size="11" font-weight="700">${esc(x.t)}</text><rect x="${W-RM+1}" y="${y(x.v)-8}" width="${RM-2}" height="15" rx="3" fill="${x.c}"/><text x="${W-RM+4}" y="${y(x.v)+4}" fill="#fff" font-size="10" font-weight="700">${n2(x.v)}</text>`
+     :`<line x1="0" x2="${W-RM}" y1="${y(x.v)}" y2="${y(x.v)}" stroke="${x.c}" stroke-dasharray="4 3"/><text x="${W-RM+3}" y="${y(x.v)+4}" fill="${x.c}" font-size="10">${esc(x.t)} ${n2(x.v)}</text>`).join("");
   const days=[]; K.forEach((k,i)=>{ if(i&&k[6]!==K[i-1][6]) days.push(`<line x1="${i*bw}" x2="${i*bw}" y1="0" y2="${H}" stroke="#334155"/><text x="${i*bw+3}" y="${H-3}" fill="#64748b" font-size="9">${esc(k[6].slice(5))}</text>`); });
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;background:rgba(0,0,0,.25);border-radius:8px">${days.join("")}${c}${ls}</svg>`; }
 function lkHTML(R){ if(LKLOAD&&(!R||R.symbol!==LKLOAD.sym)) return `<div class="cpbox" style="margin-top:6px;border:2px solid #38bdf8"><b>⏳ Loading ${esc(LKLOAD.sym)}…</b> <span class="hint">fetching 5 days of 5-min candles, running all 12 methods + chart analysis (${Math.round((Date.now()-LKLOAD.t)/1000)} s)</span></div>`;
@@ -3166,7 +3195,9 @@ function lkHTML(R){ if(LKLOAD&&(!R||R.symbol!==LKLOAD.sym)) return `<div class="
   const K=R.candles||[], last=K.length?K[K.length-1][4]:null, b=R.best, p=(b||{}).plan||{}, S=R.success||{}, sc=S.symbol_calls||{};
   const A=R.analysis||{}, inR=v=>v&&K.length&&v<=Math.max(...K.map(k=>k[2]))*1.01&&v>=Math.min(...K.map(k=>k[3]))*0.99;
   const lines=[{v:R.vwap,c:"#a78bfa",t:"VWAP"},{v:R.pdh,c:"#38bdf8",t:"PDH"},{v:R.pdl,c:"#f472b6",t:"PDL"}].concat(b?[{v:b.ul_trigger,c:"#facc15",t:"trigger"},{v:b.ul_sl,c:"#ef4444",t:"SL"},{v:b.ul_target,c:"#22c55e",t:"2R"}]:[])
-     .concat((A.resistance||[]).slice(0,2).filter(x=>inR(x.price)).map(x=>({v:x.price,c:"#fb7185",t:"R"})),(A.support||[]).slice(0,2).filter(x=>inR(x.price)).map(x=>({v:x.price,c:"#34d399",t:"S"})),inR(A.poc)?[{v:A.poc,c:"#fbbf24",t:"POC"}]:[]);
+     .concat(R.pa?[]:(A.resistance||[]).slice(0,2).filter(x=>inR(x.price)).map(x=>({v:x.price,c:"#fb7185",t:"R"})),R.pa?[]:(A.support||[]).slice(0,2).filter(x=>inR(x.price)).map(x=>({v:x.price,c:"#34d399",t:"S"})),inR(A.poc)?[{v:A.poc,c:"#fbbf24",t:"POC"}]:[],
+       (()=>{ if(!K.length) return []; const kh=Math.max(...K.map(k=>k[2])), kl=Math.min(...K.map(k=>k[3])), rg=(kh-kl)||kh*0.01;
+         return paL(R.pa).filter(x=>x.v<=kh+rg*0.6&&x.v>=kl-rg*0.6).map(x=>({...x,pa:1})); })());
   const ar=v=>v==="UP"?'<b class="up">⬆ UP</b>':v==="DOWN"?'<b class="dn">⬇ DOWN</b>':'<b style="color:#facc15">↔ FLAT</b>', bc=A.bias&&A.bias.includes("BULL")?"#22c55e":A.bias&&A.bias.includes("BEAR")?"#ef4444":"#facc15";
   const anaH=R.analysis?`<div style="margin-top:6px;padding:8px;border-radius:10px;border:1px solid ${bc};background:rgba(0,0,0,.22)">
      <b style="font-size:14px">🔬 Advanced chart analysis</b> <b style="background:${bc};color:#0b1220;border-radius:6px;padding:1px 8px;margin-left:6px">${esc(A.bias)}</b> <small class="hint">bias points ${A.bias_pts>0?"+":""}${A.bias_pts} from the checks below</small>
@@ -3187,6 +3218,7 @@ function lkHTML(R){ if(LKLOAD&&(!R||R.symbol!==LKLOAD.sym)) return `<div class="
   return `<div class="cpbox" style="margin-top:6px;padding:9px;border:2px solid ${R.jackpot?"#facc15":"#38bdf8"}">
    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="font-size:17px">${symIcon(R.symbol,22)}${esc(R.symbol)} <span>${n2(last)}</span></b><span class="hint">5-min · ${esc(R.time)} · regime <b>${esc(R.regime||"–")}</b>${R.regime_info?` · ADX ${R.regime_info.adx}`:""} · auto-refresh 30 s</span></div>
    ${lkSVG(K,lines)}
+   ${paPanel(R.pa)}
    ${anaH}
    ${R.jackpot&&b?`<div style="margin-top:6px;padding:8px;border-radius:10px;background:rgba(250,204,21,.14);border:2px solid #facc15">
       <b style="font-size:16px;color:#facc15">🎰 JACKPOT SETUP</b> <b style="color:${WTB[b.band]}">${esc(b.band)} · ${b.score}/100</b>
@@ -3240,7 +3272,7 @@ function chartFromCall(id){ const c=CALLMAP.get(id); if(!c){ alert("Call not fou
   ocOpen({symbol:c.symbol,side:c.side,strike:c.strike,expiry:c.expiry,contract:c.contract,token:c.token,exch:c.exch,lot:c.lot,ltp:c.ltp,entry:c.entry,sl:c.sl,targets:c.targets,time:c.date?(c.date+" "+String(c.time||"").slice(0,5)):"",ul_trigger:c.ul_trigger||c.trigger,ul_sl:c.ul_sl,from_src:c.source_label||c.source||c.kind}); }
 /* 📈 v157 SMART STRIKE CHART INTELLIGENCE (V3.0) — all numbers from /api/optchart?an=1 (the strike's own candles + its underlying).
    Overlays can be switched on/off; nothing is drawn that the engine did not compute; candles are never altered. */
-let OCT=(()=>{ const d0={sr:1,smc:1,prob:1,jp:1,vol:1,vwap:1,plan:1,fib:1,trend:1,path:1,light:1}; try{ return Object.assign(d0,JSON.parse(localStorage.getItem("ocT")||"{}")); }catch(e){ return d0; } })();
+let OCT=(()=>{ const d0={sr:1,smc:1,prob:1,jp:1,vol:1,vwap:1,plan:1,fib:1,trend:1,path:1,light:1,pa:1}; try{ return Object.assign(d0,JSON.parse(localStorage.getItem("ocT")||"{}")); }catch(e){ return d0; } })();
 function ocTog(k){ OCT[k]=OCT[k]?0:1; try{ localStorage.setItem("ocT",JSON.stringify(OCT)); }catch(e){} ocDraw(); }
 function ocOpen(o){ o=ocWithCall(o); OCS={o,tf:"5",d:null,last:null}; let m=$("ocModal");
   if(!m){ m=document.createElement("div"); m.id="ocModal"; m.style.cssText="position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,.84);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:14px 6px";
@@ -3338,6 +3370,9 @@ function ocSVG(o,Kall,D){ const A=D.an||{}, W=1000,H=500,L=6,RM=150,TOP=14,VOLH=
   K.forEach((k,j)=>{ const gi=s0+j; if(j&&k[0].slice(0,10)!==K[j-1][0].slice(0,10)) g+=`<line x1="${x(gi)-bw/2}" x2="${x(gi)-bw/2}" y1="${TOP}" y2="${H-BOT}" stroke="${TH.sep}" stroke-dasharray="3 3"/><text x="${x(gi)+2}" y="${H-7}" fill="${TH.ax}" font-size="10" font-weight="700">${k[0].slice(5,10)}</text>`;
     else if(j%Math.max(1,Math.round(n/8))===0&&!(K[j+3]&&K[j+3][0].slice(0,10)!==k[0].slice(0,10))&&!(j>0&&j<3&&K[0][0].slice(0,10)!==k[0].slice(0,10))) g+=`<text x="${x(gi)-12}" y="${H-7}" fill="#64748b" font-size="10">${k[0].slice(11,16)}</text>`; });
   if(OCT.vol&&K.some(k=>k[5])){ const vm=Math.max(...K.map(k=>k[5]||0))||1; K.forEach((k,j)=>{ const h=(k[5]||0)/vm*(VOLH-6); g+=`<rect x="${x(s0+j)-bw*0.36}" y="${H-BOT-h}" width="${Math.max(1,bw*0.72)}" height="${h}" fill="${k[4]>=k[1]?TH.vu:TH.vd}" opacity=".9"/>`; }); }
+  if(OCT.pa&&D.pa){ const mp=paMap(D.pa,+(D.ltp??A.px),o.side); if(mp) paL(D.pa,mp).forEach(z=>{ if(z.v<lo||z.v>hi) return; const col=z.c;
+      ov+=`<rect x="${L}" y="${y(z.hi)}" width="${xe-L}" height="${Math.max(3,y(z.lo)-y(z.hi))}" fill="${col}" opacity=".10"/><line x1="${L}" x2="${xe}" y1="${y(z.v)}" y2="${y(z.v)}" stroke="${col}" stroke-width="2.2"/><text x="${L+(xe-L)*0.3}" y="${y(z.v)-4}" fill="${col}" font-size="11.5" font-weight="800">${esc(z.t)} · ${esc(D.pa.ul_sym||o.symbol||"")} ${n2(z.ul)}</text>`;
+      tag(z.v,`${z.kind==="D"?"DECIDE":z.t.replace(" Rejection"," REJ").replace(" Support"," SUP")} ≈${z.v.toFixed(1)}`,z.kind==="R"?"#b91c1c":z.kind==="S"?"#047857":"#a16207"); }); }
   if(A.decision&&OCT.sr&&V.live) ov+=`<rect x="${L}" y="${y(A.decision.hi)-3}" width="${xe-L}" height="${Math.max(6,y(A.decision.lo)-y(A.decision.hi)+6)}" fill="#f59e0b" opacity=".14"/><text x="${L+4}" y="${y(A.decision.hi)-5}" fill="${TH.amb}" font-size="10" font-weight="700">DECISION ZONE</text>`;
   if(OCT.smc){ const S=A.structure||{}; (S.fvg||[]).forEach(f=>{ const i=tIdx(f.t); if(i<0||f.top<lo||f.bot>hi) return; ov+=`<rect x="${cx(x(i))}" y="${y(f.top)}" width="${Math.max(0,xe-cx(x(i)))}" height="${Math.max(2,y(f.bot)-y(f.top))}" fill="${f.kind==="bull"?"#8b5cf6":"#ec4899"}" opacity=".12"/><text x="${cx(x(i))+2}" y="${y(f.top)+9}" fill="#c4b5fd" font-size="9">FVG</text>`; });
     (S.obs||[]).forEach(b=>{ const i=tIdx(b.t); if(i<0) return; ov+=`<rect x="${cx(x(i)-bw/2)}" y="${y(b.top)}" width="${Math.max(0,xe-cx(x(i)))}" height="${Math.max(2,y(b.bot)-y(b.top))}" fill="${b.dir==="bull"?"#0ea5e9":"#f43f5e"}" opacity=".11" stroke="${b.dir==="bull"?"#0ea5e9":"#f43f5e"}" stroke-opacity=".35"/><text x="${cx(x(i))}" y="${y(b.bot)-2}" fill="#7dd3fc" font-size="9">OB</text>`; });
@@ -3458,7 +3493,7 @@ function ocPanel(o,D){ const A=D.an||{}, Q=A.quality||{}, J=A.jackpot||{}, pl=A.
   </div>`; }
 function ocDraw(){ const m=$("ocModal"); if(!m||!OCS) return; const o=OCS.o, D=OCS.d, K=(D&&D.candles)||[], A=(D&&D.an)||{};
   const st=A.status||(D&&!D.ok?"INSUFFICIENT DATA":"…"), sc=OCST[st]||"#22c55e";
-  const togs=[["light","☀️ WHITE"],["sr","AUTO S/R"],["fib","FIB GOLDEN ZONE"],["trend","TRENDLINES"],["path","AI PATH ➜"],["smc","SMART MONEY"],["prob","PROBABILITY"],["jp","JACKPOT"],["vol","VOLUME"],["vwap","VWAP"],["plan","CALL PLAN"]];
+  const togs=[["light","☀️ WHITE"],["sr","AUTO S/R"],["fib","FIB GOLDEN ZONE"],["trend","TRENDLINES"],["path","AI PATH ➜"],["smc","SMART MONEY"],["prob","PROBABILITY"],["jp","JACKPOT"],["vol","VOLUME"],["vwap","VWAP"],["plan","CALL PLAN"],["pa","📏 PA LEVELS"]];
   m.innerHTML=`<div style="width:min(1120px,100%);background:#0f172a;border:2px solid ${(A.jackpot||{}).ok?"#f59e0b":"#2563eb"};border-radius:14px;padding:10px;color:#e2e8f0;box-shadow:0 10px 40px rgba(0,0,0,.6)">
    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
     <div><b style="font-size:18px" class="${o.side==="CE"?"up":"dn"}">${symIcon(o.symbol,22)}${esc(o.symbol)} ${o.strike!=null?n2(o.strike):""} ${esc(o.side||"")}</b> <b id="ocPx" style="font-size:16px">₹${n2((D||{}).ltp??A.px)}</b> <small class="hint">${D&&D.market_open?"● live 3 s":""}</small> <span class="hint">exp ${esc(o.expiry||"–")} · ${esc(o.exch||"NFO")} · ${esc(OCS.tf==="60"?"1H":OCS.tf+"m")} · ${D&&D.time?"as of "+esc(D.time)+" IST":""} · ${esc(o.from_src||"")}</span></div>
@@ -3472,7 +3507,7 @@ function ocDraw(){ const m=$("ocModal"); if(!m||!OCS) return; const o=OCS.o, D=O
       <b style="background:${S_.c};color:#0b1220;border-radius:7px;padding:4px 12px;font-size:16px">${esc(S_.v)}</b><div><div style="font-size:14px"><b>🤖 What this chart says:</b> ${esc(S_.say)}</div><div class="hint">${S_.line2}</div></div></div>`:""; })()}
    ${D&&D.ok?`<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-bottom:4px"><button class="pickbtn" onclick="ocZoom(0.7)" title="zoom in">➕</button><button class="pickbtn" onclick="ocZoom(1.4)" title="zoom out">➖</button><button class="pickbtn" onclick="ocPan(-Math.max(5,Math.round((OCS.view.e-OCS.view.s)/3)))">◀</button><button class="pickbtn" onclick="ocPan(Math.max(5,Math.round((OCS.view.e-OCS.view.s)/3)))">▶</button><button class="pickbtn" onclick="ocReset()">⟲ latest</button><span class="hint">mouse wheel = zoom · drag = move · phone: pinch = zoom, swipe = move</span></div>`:""}
    ${D&&D.quick?'<div style="margin:2px 0 5px;color:#f472b6;font-weight:700">🧠 candles loaded — AI engine (levels · targets · agents) finishing…</div>':""}
-   ${!D?`<div class="hint" style="padding:30px;text-align:center">⏳ loading strike candles…${OCS.slow?'<br><b style="color:#fbbf24">broker is slow right now — still trying (your click is first in the queue)</b> <button class="pp" onclick="OCS.busy=0;ocLoad()">↻ retry</button>':""}</div>`:!D.ok?`<div class="cwarn">${esc(D.msg||"no data")}</div>`:`<div id="ocChart">${ocSVG(o,K,D)}</div>`}
+   ${!D?`<div class="hint" style="padding:30px;text-align:center">⏳ loading strike candles…${OCS.slow?'<br><b style="color:#fbbf24">broker is slow right now — still trying (your click is first in the queue)</b> <button class="pp" onclick="OCS.busy=0;ocLoad()">↻ retry</button>':""}</div>`:!D.ok?`<div class="cwarn">${esc(D.msg||"no data")}</div>`:`<div id="ocChart">${ocSVG(o,K,D)}</div>${D.pa?paPanel(D.pa,{map:paMap(D.pa,+(D.ltp??A.px),o.side),ul:o.symbol}):""}`}
    <div id="ocOhlc" class="hint" style="min-height:16px;margin-top:3px">hover the chart for O / H / L / C</div>
    ${D&&D.ok&&A.ok?ocPanel(o,D):D&&D.ok&&!A.ok?`<div class="cwarn">${esc(A.status||"")} — ${esc(A.msg||"")}</div>`:""}
    <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${paperOpt(Object.assign({},o,{ltp:(D||{}).ltp||o.ltp}),true)}<span class="hint">Idhu ${esc((D||{}).time||"")} data base panna analysis — probabilities = past behaviour of this strike, guarantee illa. Paper / manual only.</span></div></div>`; setTimeout(ocBind,0); }
@@ -3830,7 +3865,7 @@ function proSvg(id){ const P=PRO[id]; if(!P||!P.K.length) return '<div class="hi
   const plotW=W-PR, bw=plotW/(K.length+PADB), x=i=>(i-off)*bw+bw/2;
   const pl=o.plan||null, T=(pl&&pl.targets||[]).filter(v=>v!=null);
   let lo=Math.min(...K.map(k=>k[3])), hi=Math.max(...K.map(k=>k[2])); const r0=(hi-lo)||hi*0.01;
-  const want=[...(pl?[pl.entry,pl.sl,...T]:[]),...(o.lines||[]).filter(l=>l&&l.y!=null).map(l=>l.y),...(fc?[fc.tp,fc.sl]:[])].filter(v=>v!=null&&v>lo-r0*2.2&&v<hi+r0*2.2);
+  const want=[...(pl?[pl.entry,pl.sl,...T]:[]),...(o.lines||[]).filter(l=>l&&l.y!=null).map(l=>l.y),...(o.pa||[]).map(z=>z.v),...(fc?[fc.tp,fc.sl]:[])].filter(v=>v!=null&&v>lo-r0*2.2&&v<hi+r0*2.2);
   if(want.length){ lo=Math.min(lo,...want); hi=Math.max(hi,...want); } const pd=(hi-lo)*0.06||1; lo-=pd; hi+=pd;
   const y=v=>(hi-v)/(hi-lo)*(H-VH-22)+8, inR=v=>v!=null&&v>=lo&&v<=hi, ph=H-VH-14;
   let g=`<rect width="${W}" height="${H}" fill="#ffffff"/><rect x="${plotW}" width="${PR}" height="${H}" fill="#f8fafc"/>`;
@@ -3844,6 +3879,7 @@ function proSvg(id){ const P=PRO[id]; if(!P||!P.K.length) return '<div class="hi
     T.forEach(t=>{ if(inR(t)) g+=`<line x1="${bx0.toFixed(1)}" x2="${plotW}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" stroke="#089981" stroke-dasharray="5 4"/>`; });
     if(inR(pl.sl)) g+=`<line x1="${bx0.toFixed(1)}" x2="${plotW}" y1="${y(pl.sl).toFixed(1)}" y2="${y(pl.sl).toFixed(1)}" stroke="#f23645" stroke-width="1.4"/>`;
     if(inR(pl.entry)) g+=`<line x1="0" x2="${plotW}" y1="${y(pl.entry).toFixed(1)}" y2="${y(pl.entry).toFixed(1)}" stroke="#2962ff" stroke-width="1.6"/>`; }
+  (o.pa||[]).forEach(z=>{ if(!inR(z.v)) return; g+=`<rect x="0" width="${plotW}" y="${y(Math.min(hi,z.hi)).toFixed(1)}" height="${Math.max(2,y(Math.max(lo,z.lo))-y(Math.min(hi,z.hi))).toFixed(1)}" fill="${z.c}" opacity=".10"/><line x1="0" x2="${plotW}" y1="${y(z.v).toFixed(1)}" y2="${y(z.v).toFixed(1)}" stroke="${z.c}" stroke-width="2"/><text x="${(plotW*0.3).toFixed(1)}" y="${(y(z.v)-4).toFixed(1)}" font-size="11" font-weight="800" fill="${z.c}">${esc(z.t)}</text><rect x="${plotW+2}" y="${(y(z.v)-8).toFixed(1)}" width="${PR-4}" height="16" rx="3" fill="${z.c}"/><text x="${plotW+6}" y="${(y(z.v)+4).toFixed(1)}" font-size="10.5" font-weight="700" fill="#fff">${n2(z.v)}</text>`; });
   (o.lines||[]).forEach(l=>{ if(l&&inR(l.y)) g+=`<line x1="0" x2="${plotW}" y1="${y(l.y).toFixed(1)}" y2="${y(l.y).toFixed(1)}" stroke="${l.c||"#64748b"}" stroke-dasharray="${l.d||"2 4"}" opacity=".8"/>`; });
   if(fc&&fc.pts&&fc.pts.length){ const xs=i=>ex+(i-0.5)*bw; const up=fc.pts.map(p=>`${xs(p.i).toFixed(1)},${y(p.y+(p.w||0)).toFixed(1)}`), dn=fc.pts.slice().reverse().map(p=>`${xs(p.i).toFixed(1)},${y(p.y-(p.w||0)).toFixed(1)}`);
     g+=`<polygon points="${up.concat(dn).join(" ")}" fill="rgba(255,152,0,.12)"/><polyline points="${ex},${y(last[4]).toFixed(1)} ${fc.pts.map(p=>`${xs(p.i).toFixed(1)},${y(p.y).toFixed(1)}`).join(" ")}" fill="none" stroke="#ff9800" stroke-width="2" stroke-dasharray="6 4"/>`
@@ -4382,7 +4418,7 @@ function cpChart(ch){
     const t5=proT5(ent,sl,(c0.ul_targets&&c0.ul_targets.length?c0.ul_targets:(F0?[F0.tp]:[])),side);
     const fc=F0?{tp:F0.tp,sl:F0.sl,bars:F0.bars,pts:(F0.path||[]).map(p=>({i:p.i,y:p.y,w:p.w})),label:`AI projection ${F0.tp_pct>=0?"+":""}${F0.tp_pct}% · ${F0.conf!=null?F0.conf+"% of "+F0.matches+" past setups hit":"no history"}`}:null;
     const ahead=F0?`<div style="margin:6px 0;padding:8px 10px;border-radius:10px;background:#fff7ed;color:#7c2d12;font-size:13px"><b>🔮 AI says what can come next:</b> price projected to <b>${n2(F0.tp)}</b> (${F0.tp_pct>=0?"+":""}${F0.tp_pct}%) in about ${F0.bars} candles · invalid beyond <b>${n2(F0.sl)}</b> · based on ${F0.matches||0} similar past setups (${F0.hits||0} hit target${F0.small?" — small sample, low trust":""}). A projection, not a promise.</div>`:"";
-    return proChart("cr"+(c0.symbol||""),K0,{key:(c0.symbol||"")+K0.length,vwap:true,forecast:fc,plan:sl!=null?{entry:ent,sl,targets:t5.T,tlabels:t5.lab}:null})+ahead; }
+    return proChart("cr"+(c0.symbol||""),K0,{key:(c0.symbol||"")+K0.length,vwap:true,forecast:fc,pa:paL(ch.pa),plan:sl!=null?{entry:ent,sl,targets:t5.T,tlabels:t5.lab}:null})+ahead+paPanel(ch.pa,{ul:c0.symbol}); }
   const K=(ch.candles||[]).slice(-60), a=ch.analysis||{}, F=a.forecast, c=ch.call||{};
   if(!K.length) return '<div class="hint">Candles வரல</div>';
   const W=720,H=380,VH=50,padR=70,nb=K.length+(F?F.bars:0)+2, bw=(W-padR)/nb;
@@ -4579,7 +4615,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v171";
+const APPV="v172";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -4985,7 +5021,8 @@ function moveVerdict(b,k){ const md=window.MDIR||{};
   if(k.state==="SKIP") return {c:"#ef4444",t:"❌ DON'T",w:"too risky for 1 lot"};
   return {c:"#64748b",t:"❌ DON'T",w:"old move — missed, don't chase"}; }
 function moveCard(b,k){ const ce=k?k.side==="CE":(b.side==="SURGE"||b.side==="BUY"), c=ce?"#22c55e":"#ef4444", p=(k||{}).plan||{}, V=moveVerdict(b,k);
-  const head=b.crash?`${b.side==="CRASH"?"🔻 CRASH":"🚀 SURGE"} <b>${esc(b.symbol)}</b> ${b.m10>0?"+":""}${b.m10}% in 10 min · ${b.vol}× vol`:`🐋 <b>${esc(b.symbol)} futures</b> big ${b.side==="BUY"?"BUYERS":"SELLERS"} · ${b.stack} candles · ${b.delta>0?"+":""}${b.delta}% net`;
+  const head=b.flow?`🐋 <b>${esc(b.symbol)}</b> big ${b.side==="SURGE"?"BUY":"SELL"} flow${b.mult?` · ${b.mult}× volume`:""}${b.early?" · ⚡ early":""}${b.price?` @ ${n2(b.price)}`:""}`
+    :b.crash?`${b.side==="CRASH"?"🔻 CRASH":"🚀 SURGE"} <b>${esc(b.symbol)}</b> ${b.m10>0?"+":""}${b.m10}% in 10 min · ${b.vol}× vol`:`🐋 <b>${esc(b.symbol)} futures</b> big ${b.side==="BUY"?"BUYERS":"SELLERS"} · ${b.stack} candles · ${b.delta>0?"+":""}${b.delta}% net`;
   return `<div class="nsub${V.live?" esring":""}" style="--c:${c};margin-top:6px;padding:7px 9px;display:grid;grid-template-columns:1fr minmax(120px,30%);gap:8px;${k&&k.state!=="TAKE NOW"?"opacity:.8":""}"><div>
     <div style="font-size:13px">${symIcon(b.symbol,18)}${head} <small class="hint">🕒 ${esc(b.time)}</small></div>
     ${k?`<div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:13px">${stTag(k)} <b style="color:${c}">BUY ${esc(k.symbol)} ${Number(k.strike).toLocaleString("en-IN")} ${k.side}</b>
@@ -4994,20 +5031,24 @@ function moveCard(b,k){ const ce=k?k.side==="CE":(b.side==="SURGE"||b.side==="BU
       ${k.state==="TAKE NOW"&&k.token?paperOpt({symbol:k.symbol,side:k.side,strike:k.strike,expiry:k.expiry,contract:k.contract,token:k.token,exch:k.exch,lot:k.lot,ltp:p.entry||k.ltp,sl:p.sl,from_src:"🚀 Big moves",src_modules:["Big moves"]}):""}`:'<div class="hint">option loading…</div>'}</div>
     <div style="border-left:3px solid ${V.c};padding-left:7px"><div class="hint" style="font-size:10.5px">🤖 AI says</div><b style="display:inline-block;color:#fff;background:${V.c};border-radius:6px;padding:1px 8px;${V.live?"animation:ocblink 1s infinite":""}">${V.t}</b><div style="font-size:11.5px;margin-top:2px">${esc(V.w)}</div></div></div>`; }
 function scrShow(B0){ const el=$("scrBox"); if(!el) return; window.SCRB=B0;
-  const kOf=b=>b.crash&&!b.mcx?TKP[`SCR|${b.symbol}|${b.time}|${b.side}`]:TKP[b.k], nAll=B0.length;
+  const kOf=b=>b.crash&&!b.mcx&&!b.flow?TKP[`SCR|${b.symbol}|${b.time}|${b.side}`]:TKP[b.k], nAll=B0.length;
+  const S_=LAST_S||{}, nowHm=String(S_.now||"").slice(11,16)||nowHM(), stkOpen=nowHm>="09:15"&&nowHm<="15:30", mcxOpen=nowHm>="09:00"&&nowHm<="23:30";
   const B=BMLIVE?B0.filter(b=>{ const k=kOf(b); return k&&["TAKE NOW","WAIT"].includes(k.state); }):B0;
-  const C=B.filter(b=>b.crash&&!b.mcx), I=B.filter(b=>b.index), M=B.filter(b=>b.mcx);
+  const C=B.filter(b=>(b.crash||b.flow)&&!b.mcx&&!b.index), I=B.filter(b=>b.index), M=B.filter(b=>b.mcx);
   const sw=`<button onclick="bmLiveToggle()" style="margin-left:6px;padding:2px 10px;border-radius:8px;border:2px solid #ef4444;background:${BMLIVE?"#ef4444":"transparent"};color:#fff;font-weight:700;cursor:pointer">🔴 LIVE only ${BMLIVE?"ON":"OFF"}</button>`;
-  if(!C.length&&!I.length&&!M.length){ el.innerHTML=BMLIVE&&nAll?`<div style="margin-top:8px;padding:8px 12px;border-radius:12px;border:2px solid #f43f5e"><b style="color:#fb7185">🚀 Big moves right now</b>${sw} <span class="hint">— ${nAll} move(s) today, none takeable live right now → wait.</span></div>`:""; return; }
+  if(!C.length&&!I.length&&!M.length&&!nAll&&!stkOpen&&!mcxOpen){ el.innerHTML=""; return; }
+  if(false){ el.innerHTML=BMLIVE&&nAll?`<div style="margin-top:8px;padding:8px 12px;border-radius:12px;border:2px solid #f43f5e"><b style="color:#fb7185">🚀 Big moves right now</b>${sw} <span class="hint">— ${nAll} move(s) today, none takeable live right now → wait.</span></div>`:""; return; }
   const ceS=C.filter(b=>b.side==="SURGE"), peS=C.filter(b=>b.side==="CRASH");
-  const col=(t,c,arr,empty)=>`<div style="flex:1 1 340px;min-width:0"><b style="color:${c}">${t}</b>${arr.length?arr.map(b=>moveCard(b,TKP[`SCR|${b.symbol}|${b.time}|${b.side}`])).join(""):`<div class="hint" style="margin-top:4px">${empty}</div>`}</div>`;
+  const col=(t,c,arr,empty)=>`<div style="flex:1 1 340px;min-width:0"><b style="color:${c}">${t}</b>${arr.length?arr.map(b=>moveCard(b,kOf(b))).join(""):`<div class="hint" style="margin-top:4px">${empty}</div>`}</div>`;
+  const none=(t,c,why)=>`<div style="margin-top:10px;border-top:1px solid #334155;padding-top:6px"><b style="color:${c}">${t}</b> <span class="hint">— ${why}</span></div>`;
   el.innerHTML=`<div style="margin-top:8px;padding:8px 12px;border-radius:12px;border:2px solid #f43f5e;background:rgba(244,63,94,.06)">
     <b style="color:#fb7185">🚀 Big moves right now</b>${sw} <small class="hint">${BMLIVE?`showing ${B.length} of ${nAll} — only TAKE NOW / WAIT · `:""}✅ TAKE NOW = fresh, risk fits ₹2,500 · ⏳ WAIT = condition first · ⌛ MISSED = old, don't chase · ⛔ SKIP = too risky</small>
-    ${C.length?`<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">${col("🟢 CE side — stocks surging","#4ade80",ceS,"no surge now")}${col("🔴 PE side — stocks crashing","#f87171",peS,"no crash now")}</div>`:""}
-    ${I.length?`<div style="margin-top:10px;border-top:1px solid #334155;padding-top:6px"><b style="color:#38bdf8">📊 Index — NIFTY / BANKNIFTY / SENSEX futures big flow</b>${I.map(b=>moveCard(b,TKP[b.k])).join("")}</div>`:""}
-    ${M.length?`<div style="margin-top:10px;border-top:1px solid #334155;padding-top:6px"><b style="color:#fbbf24">🛢 Commodity — MCX big moves (till 11:30 PM)</b>${M.map(b=>moveCard(b,TKP[b.k])).join("")}</div>`:""}</div>`; }
+    ${C.length?`<div style="margin-top:6px"><b style="color:#e2e8f0">📈 Stock options</b></div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:2px">${col("🟢 CE side — stocks surging / big buying","#4ade80",ceS,"no surge now")}${col("🔴 PE side — stocks crashing / big selling","#f87171",peS,"no crash now")}</div>`
+      :none("📈 Stock options","#e2e8f0",stkOpen?(BMLIVE?"nothing takeable live right now":"no stock crash / surge / big flow yet today (needs −/+1.2 % in 10 min on 3× volume, or a big-player candle)"):"stock market closed (9:15–3:30) — today's moves above if any")}
+    ${I.length?`<div style="margin-top:10px;border-top:1px solid #334155;padding-top:6px"><b style="color:#38bdf8">📊 Index — NIFTY / BANKNIFTY / SENSEX futures big flow</b>${I.map(b=>moveCard(b,TKP[b.k])).join("")}</div>`:none("📊 Index","#38bdf8",stkOpen?"no big futures flow now":"market closed")}
+    ${M.length?`<div style="margin-top:10px;border-top:1px solid #334155;padding-top:6px"><b style="color:#fbbf24">🛢 Commodity — MCX big moves (till 11:30 PM)</b>${M.map(b=>moveCard(b,TKP[b.k])).join("")}</div>`:none("🛢 Commodity","#fbbf24",mcxOpen?(BMLIVE?"nothing takeable live right now":"no MCX big move right now (needs ±0.35 % in 10 min on 1.5× volume, or a big-player candle)"):"MCX closed")}</div>`; }
 function bigVoice(B){ try{ scrShow(B); }catch(e){} const ks=B.map(b=>b.k); if(BIGV===null){ BIGV=new Set(ks); return; }
-  const nw=B.filter(b=>!BIGV.has(b.k)); ks.forEach(k=>BIGV.add(k)); let n=0;
+  const nw=B.filter(b=>!BIGV.has(b.k)&&!(b.flow&&!b.mcx)); ks.forEach(k=>BIGV.add(k)); let n=0;
   nw.forEach(b=>{ if(n>=2) return;
     if(vMode()==="ai"){ const k=TKP[b.k]||{}, md=window.MDIR||{}, idx=!!b.index; const side=k.side;
       if(k.state==="TAKE NOW"&&!(idx&&md.side&&side&&side!==md.side)&&k.plan){ n++; speak(`${sayTime(b.time)}. ${b.mcx?"Commodity":idx?"Index":"Stock option"} big move, take now. Buy ${k.symbol||b.symbol} ${k.strike?Math.round(k.strike):""} ${side==="CE"?"call":"put"}. Entry ${k.plan.entry}. Stop loss ${k.plan.sl}.`); }
