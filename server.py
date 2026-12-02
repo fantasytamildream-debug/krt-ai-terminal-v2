@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v168"
+APP_VERSION = "v169"
 EVC = {"t": 0, "d": None}
 
 
@@ -1575,6 +1575,13 @@ def worldtop_bt_run(force=False):
                 W.STATE.update(bt=j["bt"], enabled=j["enabled"], bt_time=j.get("time"))
                 WT["bt_day"] = j.get("day")
                 if j.get("day") == day and set(W.FN) <= set((j.get("bt") or {}).get("methods") or {}):
+                    _lib_restore()
+                    if LIB["bt_day"] != day:           # v169: library re-run on its own (new TRIAL tier) without redoing World Top
+                        try:
+                            raw = pickle.loads((ROOT / "data" / "cache" / "behav.pkl").read_bytes())
+                            lib_bt_run({k: v for k, v in raw.items() if k in WT_IDX})
+                        except Exception:
+                            traceback.print_exc()
                     return                             # v164: a saved backtest without the new Top-10 rules is re-run today
         except Exception:
             pass
@@ -1876,6 +1883,278 @@ def top10_state():
     return {"live": T10["live"], "log": log[:20], "today": rec, "methods": meth, "time": W.STATE.get("time"), "good_min": T10_CFG["good"]}
 
 
+# ───────────────────────── 📦 v169 HOLDING ENGINE (1–4 weeks · F&O stock options) ─────────────────────────
+HD = {"daily": {}, "nifty": None, "day": None, "fetch_day": None, "busy": False, "bt": {}, "picks": [], "watch": [], "time": None,
+      "err": None, "fetched": 0, "calls": [], "loaded": False, "opt": {}}
+
+
+def _hd_load():
+    if HD["loaded"]:
+        return
+    HD["loaded"] = True
+    try:
+        import pickle
+        j = pickle.loads((ROOT / "data" / "cache" / "holding_daily.pkl").read_bytes())
+        HD.update(daily=j.get("daily") or {}, nifty=j.get("nifty"), fetch_day=j.get("day"))
+    except Exception:
+        pass
+    try:
+        from krt.calls import STORE as _S
+        HD["calls"] = list(_S.load().get("holding") or [])
+    except Exception:
+        pass
+
+
+def _hd_session_day(t):
+    """the last COMPLETED daily candle: today after 15:35 on a weekday, else the previous weekday."""
+    d = t.normalize()
+    if t.weekday() < 5 and t.strftime("%H:%M") >= "15:35":
+        return str(d.date())
+    d -= pd.Timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= pd.Timedelta(days=1)
+    return str(d.date())
+
+
+def holding_fetch(t):
+    """daily candles (~1.5 years) for every F&O stock + NIFTY — once per completed session, cached to disk."""
+    import pickle
+    from krt.instruments import INDEX_SPOT
+    want = _hd_session_day(t)
+    if HD["fetch_day"] == want and len(HD["daily"]) > 50:
+        return False
+    inst = load_inst(ROOT / "data" / "cache")
+    names = [n for n in inst["fno"] if n in inst["eq"]]
+    ag = get_angel()
+    t0 = t
+    n_ = ag.candles("NSE", INDEX_SPOT["NIFTY"][1], "ONE_DAY", t0 - pd.Timedelta(days=560), t0)
+    if n_ is not None and len(n_):
+        n_.index = n_.index.normalize()
+        HD["nifty"] = n_
+    got = 0
+    for i, s_ in enumerate(names):
+        if mem_high():
+            break
+        try:
+            df = ag.candles("NSE", inst["eq"][s_], "ONE_DAY", t0 - pd.Timedelta(days=560), t0)
+            if df is not None and len(df) > 60:
+                df.index = df.index.normalize()
+                HD["daily"][s_] = df[["open", "high", "low", "close", "volume"]].astype("float32")
+                got += 1
+        except Exception:
+            pass
+        time.sleep(0.35)
+    HD.update(fetch_day=want, fetched=got)
+    try:
+        (ROOT / "data" / "cache" / "holding_daily.pkl").write_bytes(pickle.dumps({"day": want, "daily": HD["daily"], "nifty": HD["nifty"]}))
+    except Exception:
+        pass
+    return True
+
+
+def hold_option(sym, side, spot, ul_sl, R):
+    """V3 #12: liquid ATM / 1-ITM (1-OTM only to fit risk) · expiry ≥ 20 days · premium SL/targets from the underlying plan × delta."""
+    import krt.instruments as INS
+    inst = load_inst(ROOT / "data" / "cache")
+    exp, rows = INS.contracts(inst, sym, CFG_HD_MIN_DAYS)
+    rows = [r for r in rows if r[4] == side]
+    if not rows:
+        return None, "no option contracts"
+    rows.sort(key=lambda r: float(r[3]))
+    k0 = min(range(len(rows)), key=lambda i: abs(float(rows[i][3]) - spot))
+    order = [(k0 - 1 if side == "CE" else k0 + 1, 0.62, "1 ITM"), (k0, 0.52, "ATM"), (k0 + 1 if side == "CE" else k0 - 1, 0.40, "1 OTM")]
+    cand = [(rows[i], dlt, lab) for i, dlt, lab in order if 0 <= i < len(rows)]
+    Q = opt_quotes([(r[6] if len(r) > 6 else "NFO", str(r[0])) for r, _, _ in cand])
+    why = []
+    for r, dlt, lab in cand:
+        q = Q.get(str(r[0])) or {}
+        ltp = q.get("ltp")
+        if not ltp:
+            why.append(f"{lab}: no quote")
+            continue
+        lot = int(r[5]) if len(r) > 5 else 0
+        sl = round(max(ltp - dlt * abs(spot - ul_sl), ltp * 0.5), 2)
+        risk = round((ltp - sl) * lot)
+        spr = None
+        if q.get("bid") and q.get("ask"):
+            spr = round((q["ask"] - q["bid"]) / ((q["ask"] + q["bid"]) / 2) * 100, 2)
+        if risk > HDCFG_RISK:
+            why.append(f"{lab} {float(r[3]):g}: 1-lot risk ₹{risk:,} > ₹2,500")
+            continue
+        if spr is not None and spr > 3:
+            why.append(f"{lab} {float(r[3]):g}: spread {spr}% too wide")
+            continue
+        return {"strike": float(r[3]), "expiry": r[2], "token": str(r[0]), "exch": r[6] if len(r) > 6 else "NFO", "contract": r[1], "lot": lot,
+                "pick": lab, "delta": dlt, "entry": round(ltp, 2), "sl": sl, "t1": round(ltp + dlt * R, 2), "t2": round(ltp + 2 * dlt * R, 2),
+                "t3": round(ltp + 3 * dlt * R, 2), "risk_lot": risk, "spread": spr, "oi": q.get("oi")}, None
+    return None, " · ".join(why) or "no liquid strike"
+
+
+CFG_HD_MIN_DAYS = 20
+HDCFG_RISK = 2500
+
+
+def holding_run(t):
+    from krt import holding as H
+    _hd_load()
+    if not HD["daily"]:
+        return
+    sess = _hd_session_day(t)
+    allT, picks = {}, []
+    for s_, df in list(HD["daily"].items()):
+        d_ = df[df.index <= pd.Timestamp(sess)]
+        if len(d_) < 230:
+            continue
+        try:
+            F = H.features(d_.astype(float), HD["nifty"])
+            sig = H.signals(F)
+            for k, v in H.backtest_symbol(F, sig).items():
+                allT.setdefault(k, []).extend(v)
+            picks += H.scan_today(F, sig, s_)
+        except Exception:
+            continue
+    cl = H.classify(allT)
+    HD["bt"] = cl
+    for p_ in picks:
+        st = cl.get(f"{p_['engine']}|{p_['side']}") or {}
+        p_["engine_status"] = st.get("status", "TESTING")
+        p_["bt"] = st.get("all")
+        p_["bt_hi"] = st.get("hi_score")
+        p_["tier"] = ("ELITE" if p_["score"] >= H.CFG["elite"] else "HIGH" if p_["score"] >= H.CFG["high"] else "WATCH")
+    best = {}
+    for p_ in sorted(picks, key=lambda x: (-x["fired"], -x["score"])):
+        best.setdefault((p_["symbol"], p_["side"]), p_)      # one card per stock+side (strongest engine)
+    P = list(best.values())
+    syms = {}
+    for p_ in P:
+        syms.setdefault(p_["symbol"], set()).add(p_["side"])
+    P = [p_ for p_ in P if len(syms[p_["symbol"]]) == 1]     # stock with CE AND PE signals = conflicted → dropped
+    top = [p_ for p_ in P if p_["fired"] and p_["score"] >= H.CFG["high"]]
+    top.sort(key=lambda x: (x["engine_status"] != "LIVE", x["engine_status"] != "TRIAL", -x["score"]))
+    watch = [p_ for p_ in P if p_ not in top][:30]
+    for p_ in top[:8]:
+        k = (p_["symbol"], p_["side"], sess)
+        if k not in HD["opt"]:
+            R = abs(p_["close"] - p_["ul_sl"])
+            try:
+                HD["opt"][k] = hold_option(p_["symbol"], p_["side"], p_["close"], p_["ul_sl"], R)
+            except Exception as e:
+                HD["opt"][k] = (None, str(e)[:80])
+        p_["opt"], p_["opt_why"] = HD["opt"][k]
+    HD.update(picks=top[:12], watch=watch, time=real_hms(), day=sess)
+    # daily calls (max 3 per session): fired · score ≥ 85 · engine LIVE / TRIAL · option risk OK
+    have = {(c["symbol"], c["date"]) for c in HD["calls"]}
+    today_n = sum(1 for c in HD["calls"] if c["date"] == sess)
+    for p_ in top[:8]:
+        if today_n >= H.CFG["cap"] or (p_["symbol"], sess) in have or p_["engine_status"] not in ("LIVE", "TRIAL") or not p_.get("opt"):
+            continue
+        c = dict(p_, date=sess, called=t.strftime("%d %b %H:%M"), status="OPEN", result=None, days=0,
+                 jackpot=p_["score"] >= H.CFG["elite"] and p_["engine_status"] == "LIVE")
+        HD["calls"].insert(0, c)
+        today_n += 1
+        try:
+            from krt.notify import both as _nb
+            o_ = c["opt"]
+            _nb(f"{'💰 HOLDING JACKPOT' if c['jackpot'] else '📦 HOLDING CALL'} · {c['name']} ({c['engine_status']})\n"
+                f"BUY {c['symbol']} {o_['strike']:g} {c['side']} · exp {o_['expiry']} · Entry ₹{o_['entry']} · SL ₹{o_['sl']} · T ₹{o_['t1']} / ₹{o_['t2']} / ₹{o_['t3']}\n"
+                f"{c['symbol']} {c['close']} · stop {c['ul_sl']} · hold {c['hold']} · score {c['score']}/100", f"hold|{c['symbol']}|{sess}", True)
+        except Exception:
+            pass
+    holding_track(t)
+
+
+def holding_track(t):
+    """open holding calls: underlying vs SL / T1 (SL → cost) / T2 / T3 / 20 trading days."""
+    from krt import fullscan as FSm
+    lq = FSm.C.get("live_q") or {}
+    for c in [c for c in HD["calls"] if c.get("status") in ("OPEN", "T1 HIT", "T2 HIT")]:
+        df = HD["daily"].get(c["symbol"])
+        px = (lq.get(c["symbol"]) or {}).get("ltp")
+        hi = lo = None
+        if df is not None:
+            after = df[df.index > pd.Timestamp(c["date"])]
+            c["days"] = int(len(after))
+            if len(after):
+                hi, lo = float(after["high"].max()), float(after["low"].min())
+                px = px or float(after["close"].iloc[-1])
+        if not px:
+            continue
+        hi, lo = max(hi or px, px), min(lo or px, px)
+        up = c["side"] == "CE"
+        sl = c["close"] if c.get("status") in ("T1 HIT", "T2 HIT") else c["ul_sl"]
+        if (up and lo <= sl) or (not up and hi >= sl):
+            c.update(status="SL HIT" if c["status"] == "OPEN" else "EXIT AT COST", result=-1.0 if c["status"] == "OPEN" else 0.0)
+        elif (up and hi >= c["ul_t3"]) or (not up and lo <= c["ul_t3"]):
+            c.update(status="T3 DONE", result=3.0)
+        elif (up and hi >= c["ul_t2"]) or (not up and lo <= c["ul_t2"]):
+            c["status"] = "T2 HIT"
+        elif (up and hi >= c["ul_t1"]) or (not up and lo <= c["ul_t1"]):
+            if c["status"] == "OPEN":
+                c["status"] = "T1 HIT"
+        if c.get("result") is None and c.get("days", 0) >= 20:
+            R = abs(c["close"] - c["ul_sl"]) or 1
+            c.update(status="TIME EXIT (20 days)", result=round(((px - c["close"]) if up else (c["close"] - px)) / R, 2))
+        c["ul_now"] = round(float(px), 2)
+    try:
+        from krt.calls import STORE as _S, CALLS_LOCK as _CL
+        with _CL:
+            _S.load()["holding"] = HD["calls"][:300]
+            _S.dirty = True
+    except Exception:
+        pass
+
+
+def holding_loop():
+    time.sleep(90)
+    while True:
+        try:
+            t = now_ist()
+            _hd_load()
+            if angel_configured() and not mem_high() and not HD["busy"]:
+                HD["busy"] = True
+                try:
+                    new = holding_fetch(t)
+                    if new or HD["day"] != _hd_session_day(t) or not HD["picks"] and HD["daily"]:
+                        holding_run(t)
+                    else:
+                        holding_track(t)
+                finally:
+                    HD["busy"] = False
+        except Exception as e:
+            HD["err"] = str(e)[:120]
+            traceback.print_exc()
+        time.sleep(600)
+
+
+def holding_state():
+    from krt import holding as H
+    _hd_load()
+    q = {}
+    try:
+        toks = [((c.get("opt") or {}).get("exch") or "NFO", (c.get("opt") or {}).get("token")) for c in HD["calls"][:20]
+                if c.get("status") in ("OPEN", "T1 HIT", "T2 HIT") and (c.get("opt") or {}).get("token")]
+        q = opt_quotes(toks) if toks else {}
+    except Exception:
+        pass
+    calls = []
+    for c in HD["calls"][:40]:
+        x = dict(c)
+        o_ = x.get("opt") or {}
+        lt = (q.get(str(o_.get("token"))) or {}).get("ltp")
+        if lt:
+            x["opt_ltp"] = lt
+            x["opt_pnl"] = round((lt - o_["entry"]) * (o_.get("lot") or 0))
+        calls.append(x)
+    done = [c for c in HD["calls"] if c.get("result") is not None]
+    eng = [{"key": k, "name": H.ENGINES[k.split("|")[0]][0], "side": k.split("|")[1], **v} for k, v in (HD["bt"] or {}).items()]
+    return {"time": HD["time"], "session": HD["day"], "stocks": len(HD["daily"]), "busy": HD["busy"], "err": HD["err"],
+            "picks": HD["picks"], "watch": HD["watch"], "calls": calls, "engines": eng, "not_possible": H.NOT_POSSIBLE,
+            "record": {"closed": len(done), "wins": sum(1 for c in done if c["result"] > 0), "net_r": round(sum(c["result"] for c in done), 1)},
+            "cfg": H.CFG}
+
+
+LIB_CAP = 6
+LIB_BT_VER = 169
 LIB = {"day": None, "shadow": [], "calls": [], "seen": set(), "fit": {}, "bt_day": None, "loaded": False}
 
 
@@ -1888,7 +2167,7 @@ def _lib_restore():
     try:
         j = json.loads((ROOT / "data" / "cache" / "lib200_bt.json").read_text())
         L.STATE.update(bt=j.get("bt"), bt_time=j.get("time"), learn=j.get("learn") or {})
-        LIB["bt_day"] = j.get("day")
+        LIB["bt_day"] = j.get("day") if j.get("ver") == LIB_BT_VER else None     # v169: re-run once with the TRIAL tier
     except Exception:
         pass
     try:
@@ -1911,7 +2190,7 @@ def lib_bt_run(raw):
     L.STATE["status"] = L.update_status(cl, L.STATE.get("live") or {})
     LIB["bt_day"] = day
     try:
-        (ROOT / "data" / "cache" / "lib200_bt.json").write_text(json.dumps({"day": day, "time": real_hms(), "bt": cl, "learn": learn}, default=str))
+        (ROOT / "data" / "cache" / "lib200_bt.json").write_text(json.dumps({"day": day, "ver": LIB_BT_VER, "time": real_hms(), "bt": cl, "learn": learn}, default=str))
     except Exception:
         pass
 
@@ -1960,13 +2239,14 @@ def lib_scan(t0, lq):
                                       "tgt": e + 2 * R if sg["side"] == "CE" else e - 2 * R, "time": hm, "tags": tags, "r": None,
                                       "mcx": mcx})
             st = (L.STATE.get("status") or {}).get(k) or {}
-            if st.get("status") != "LIVE":
+            if st.get("status") not in ("LIVE", "TRIAL"):
                 continue
             veto = L.vetoed(k, tags)
             against = (not mcx) and md.get("side") and sg["side"] != md["side"]
             cands.append({"key": key, "k": k, "num": n, "name": name, "fam": fam, "sym": sym, "side": sg["side"], "why": sg["why"],
                           "spot": X["px"], "inv": sg["inv"], "tags": tags, "veto": veto, "against": bool(against), "mcx": mcx,
-                          "exp": ((st.get("bt") or {}).get("exp_r") or 0), "bt": st.get("bt"), "live": st.get("live"), "time": hm})
+                          "exp": ((st.get("bt") or {}).get("exp_r") or 0) + (1 if st.get("status") == "LIVE" else 0), "bt": st.get("bt"),
+                          "live": st.get("live"), "time": hm, "tier": st.get("status")})
     # forward-test bookkeeping (self-correction)
     changed = False
     for x in LIB["shadow"]:
@@ -1995,9 +2275,11 @@ def lib_scan(t0, lq):
         for k, v in live_learn.items():                  # live mistakes add to the backtest-learned ones
             L.STATE.setdefault("learn", {}).setdefault(k, {}).update(v)
     # calls: LIVE + with the day + not a learned mistake → best 3 fitted per pass
-    good = [c for c in cands if not c["veto"] and not c["against"] and c["key"] not in {x["key"] for x in LIB["calls"]}]
+    good = [c for c in cands if not c["veto"] and not c["against"] and c["key"] not in {x["key"] for x in LIB["calls"]}
+            and not any(x["sym"] == c["sym"] for x in LIB["calls"] if x.get("status") == "OPEN")]
     good.sort(key=lambda c: -c["exp"])
-    for c in good[:3]:
+    room = max(0, LIB_CAP - len(LIB["calls"]))                 # v169: max 6 library calls a day (quality over quantity)
+    for c in good[:min(3, room)]:
         try:
             fo = LIB["fit"].get(c["key"]) or fit_option(c["sym"], c["side"], c["spot"], c["inv"], mcx=c["mcx"], max_otm=8 if c["mcx"] else 4)
             LIB["fit"][c["key"]] = fo
@@ -2020,7 +2302,7 @@ def lib_scan(t0, lq):
         LIB["calls"].insert(0, x)
         try:
             from krt.notify import both as _nb
-            _nb(f"📚 #{c['num']} {c['name']} · LIVE rule\n{c['sym']} {x['strike']:g} {c['side']} · Entry ₹{plan.get('entry')} · SL ₹{plan.get('sl')}"
+            _nb(f"📚 #{c['num']} {c['name']} · {'LIVE rule' if c.get('tier') == 'LIVE' else '🧪 TRIAL rule (not yet proven)'}\n{c['sym']} {x['strike']:g} {c['side']} · Entry ₹{plan.get('entry')} · SL ₹{plan.get('sl')}"
                 f" · T ₹{' / ₹'.join(str(v) for v in (plan.get('targets') or [])[:3])}\n🕒 {hm} · backtest {(c['bt'] or {}).get('trades')} trades "
                 f"{(c['bt'] or {}).get('win_pct')}% win", f"lib|{c['key']}", True)
         except Exception:
@@ -2059,7 +2341,7 @@ def lib_state():
               "learn": (L.STATE.get("learn") or {}).get(f"s{n}")} for n, name, fam, _ in L.RULES]
     closed = [x for x in LIB["shadow"] if x.get("r") is not None]
     return {"time": L.STATE.get("bt_time"), "rules": rules, "calls": LIB["calls"][:20], "cands": LIB.get("cands") or [],
-            "n_rules": len(L.RULES), "n_live": sum(1 for r in rules if r["status"] == "LIVE"), "elsewhere": L.ELSEWHERE,
+            "n_rules": len(L.RULES), "n_live": sum(1 for r in rules if r["status"] == "LIVE"), "n_trial": sum(1 for r in rules if r["status"] == "TRIAL"), "elsewhere": L.ELSEWHERE,
             "not_possible": L.NOT_POSSIBLE, "forward": {"signals": len(LIB["shadow"]), "closed": len(closed),
                                                          "net_r": round(sum(x["r"] for x in closed), 1)},
             "tag_txt": L.TAG_TXT}
@@ -4893,6 +5175,11 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"err": str(e)[:120], "rows": []}))
+        if self.path == "/api/holding":
+            try:
+                return self._send(200, _json(holding_state()))
+            except Exception as e:
+                return self._send(500, _json({"err": str(e)}))
         if self.path == "/api/worldtop":
             try:
                 return self._send(200, _json(worldtop_state()))
@@ -5369,6 +5656,7 @@ if __name__ == "__main__":
     threading.Thread(target=behav_loop, daemon=True).start()
     threading.Thread(target=trident_loop, daemon=True, name="trident").start()
     threading.Thread(target=worldtop_loop, daemon=True, name="worldtop").start()
+    threading.Thread(target=holding_loop, daemon=True, name="holding").start()
     threading.Thread(target=strike_watch_loop, daemon=True, name="strikewatch").start()
     try:
         from krt import predict as _PRD

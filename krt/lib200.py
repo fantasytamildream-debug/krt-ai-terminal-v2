@@ -1204,7 +1204,7 @@ def backtest(raw, step_min=15, max_days=130, pause=0.0, log=None):
 
 
 # ───────────────────────── status · self-correction · learned mistakes ─────────────────────────
-CFG = {"min_trades": 30, "min_exp": 0.08, "min_pf": 1.2, "min_t": 2.2, "demote_n": 10, "promote_n": 15, "promote_exp": 0.15, "promote_win": 45,
+CFG = {"min_trades": 30, "min_exp": 0.08, "min_pf": 1.2, "min_t": 2.2, "trial_exp": 0.03, "trial_pf": 1.1, "demote_n": 10, "promote_n": 15, "promote_exp": 0.15, "promote_win": 45,
        "veto_n": 4, "veto_win": 25}
 STATE = {"bt": None, "bt_time": None, "status": {}, "live": {}, "learn": {}}
 FAM_WRONG = {"TREND": "SIDEWAYS", "MOMENTUM": "SIDEWAYS", "BREAKOUT": "SIDEWAYS", "PATTERN": "SIDEWAYS", "PULLBACK": "SIDEWAYS",
@@ -1256,8 +1256,12 @@ def classify(bt_trades):
         ok = (a.get("trades", 0) >= CFG["min_trades"] and (a.get("exp_r") or -1) > CFG["min_exp"] and (a.get("pf") or 0) >= CFG["min_pf"]
               and (rec.get("exp_r") or -1) > 0 and (first.get("exp_r") or -1) > 0 and tstat >= CFG["min_t"])
         a["t"] = round(tstat, 2)
-        res[k] = {"all": a, "recent": rec, "status": "LIVE" if ok else "TESTING",
-                  "why": "passed walk-forward" if ok else ("few backtest trades" if a.get("trades", 0) < CFG["min_trades"] else
+        # v169 TRIAL tier: profitable after costs, PF ≥ 1.1, recent half positive — but not yet strong enough to rule out luck.
+        # It may give calls labelled 🧪 TRIAL (never 🟡 yellow); the live forward test then promotes or drops it.
+        trial = (not ok and a.get("trades", 0) >= CFG["min_trades"] and (a.get("exp_r") or -1) > CFG["trial_exp"] and (a.get("pf") or 0) >= CFG["trial_pf"]
+                 and (rec.get("exp_r") or -1) > 0)
+        res[k] = {"all": a, "recent": rec, "status": "LIVE" if ok else "TRIAL" if trial else "TESTING",
+                  "why": "passed walk-forward" if ok else f"trial — profitable in backtest (t = {tstat:.1f}), proving itself live" if trial else ("few backtest trades" if a.get("trades", 0) < CFG["min_trades"] else
                                                           "not profitable after costs" if (a.get("exp_r") or -1) <= CFG["min_exp"] else
                                                           "profit factor < 1.2" if (a.get("pf") or 0) < CFG["min_pf"] else
                                                           "one half of the test negative" if (rec.get("exp_r") or -1) <= 0 or (first.get("exp_r") or -1) <= 0 else
@@ -1291,9 +1295,9 @@ def update_status(bt_class, live_trades):
         lt = [t["r"] for t in live_trades.get(k, []) if t.get("r") is not None]
         ls = _st(lt) if lt else {"trades": 0}
         st, why = b["status"], b["why"]
-        if st == "LIVE" and ls.get("trades", 0) >= CFG["demote_n"] and (ls.get("exp_r") or 0) < 0:
+        if st in ("LIVE", "TRIAL") and ls.get("trades", 0) >= CFG["demote_n"] and (ls.get("exp_r") or 0) < 0:
             st, why = "TESTING", f"demoted — lost live ({ls['trades']} trades, {ls['exp_r']:+.2f}R each)"
-        elif st == "TESTING" and ls.get("trades", 0) >= CFG["promote_n"] and (ls.get("exp_r") or 0) >= CFG["promote_exp"] and (ls.get("win_pct") or 0) >= CFG["promote_win"]:
+        elif st in ("TESTING", "TRIAL") and ls.get("trades", 0) >= CFG["promote_n"] and (ls.get("exp_r") or 0) >= CFG["promote_exp"] and (ls.get("win_pct") or 0) >= CFG["promote_win"]:
             st, why = "LIVE", f"promoted — proved itself live ({ls['trades']} trades, {ls['win_pct']}% win)"
         S[k] = {"status": st, "why": why, "bt": b.get("all"), "bt_recent": b.get("recent"), "live": ls}
     return S
