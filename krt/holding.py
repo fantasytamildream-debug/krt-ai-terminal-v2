@@ -298,9 +298,19 @@ def classify(all_trades):
         live = (a["trades"] >= CFG["min_trades"] and a["exp_r"] > 0.10 and (a.get("pf") or 0) >= 1.2 and (f.get("exp_r") or -1) > 0
                 and (rcnt.get("exp_r") or -1) > 0 and a["t"] >= 2.0)
         trial = (not live and a["trades"] >= CFG["min_trades"] and a["exp_r"] > 0.03 and (a.get("pf") or 0) >= 1.1 and (rcnt.get("exp_r") or -1) > 0)
-        hi = [t["r"] for t in T if t["sc"] >= CFG["high"]]
-        out[f"{key[0]}|{key[1]}"] = {"all": a, "first": f, "recent": rcnt, "hi_score": stats(hi),
-                                    "status": "LIVE" if live else "TRIAL" if trial else "TESTING"}
+        hiT = [t["r"] for t in T if t["sc"] >= CFG["high"]]
+        hs = stats(hiT)
+        hh = len(hiT) // 2
+        hf, hr = stats(hiT[:hh]), stats(hiT[hh:])
+        # v170: calls are only taken at score ≥ 85 → that SUBSET is the strategy that matters; judge it the same way
+        hlive = (hs["trades"] >= CFG["min_trades"] and hs["exp_r"] > 0.10 and (hs.get("pf") or 0) >= 1.2 and (hf.get("exp_r") or -1) > 0
+                 and (hr.get("exp_r") or -1) > 0 and hs["t"] >= 2.0)
+        htrial = (hs["trades"] >= 20 and hs["exp_r"] > 0.05 and (hs.get("pf") or 0) >= 1.1 and (hr.get("exp_r") or -1) > 0)
+        st = "LIVE" if live or hlive else "TRIAL" if trial or htrial else "TESTING"
+        why = ("whole engine passed" if live else "score ≥ 85 subset passed" if hlive else "whole engine profitable (trial)" if trial else
+               "score ≥ 85 subset profitable (trial)" if htrial else
+               f"loses in the backtest ({a.get('exp_r')}R/trade; score ≥ 85: {hs.get('exp_r', '–')}R over {hs['trades']})")
+        out[f"{key[0]}|{key[1]}"] = {"all": a, "first": f, "recent": rcnt, "hi_score": hs, "status": st, "why": why}
     return out
 
 

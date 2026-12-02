@@ -86,7 +86,7 @@ def test_fit_option_batches_otm_quotes(monkeypatch):
 
 def test_worldtop_speed_knobs():
     src = (ROOT / "server.py").read_text()
-    assert "WT_PRE = 70" in src and "WT_FETCH = 12" in src and "scan_sec=" in src and "time.sleep(30)" in src
+    assert "WT_PRE = 70" in src and "WT_FETCH = 8" in src and "scan_sec=" in src and "time.sleep(30)" in src
     assert "pre >= WT_PRE" in src
 
 

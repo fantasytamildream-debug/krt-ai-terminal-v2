@@ -1204,7 +1204,7 @@ def backtest(raw, step_min=15, max_days=130, pause=0.0, log=None):
 
 
 # ───────────────────────── status · self-correction · learned mistakes ─────────────────────────
-CFG = {"min_trades": 30, "min_exp": 0.08, "min_pf": 1.2, "min_t": 2.2, "trial_exp": 0.03, "trial_pf": 1.1, "demote_n": 10, "promote_n": 15, "promote_exp": 0.15, "promote_win": 45,
+CFG = {"min_trades": 30, "min_exp": 0.08, "min_pf": 1.2, "min_t": 2.2, "trial_exp": 0.03, "trial_pf": 1.1, "ftrial_n": 10, "ftrial_exp": 0.3, "ftrial_win": 50, "demote_n": 10, "promote_n": 15, "promote_exp": 0.15, "promote_win": 45,
        "veto_n": 4, "veto_win": 25}
 STATE = {"bt": None, "bt_time": None, "status": {}, "live": {}, "learn": {}}
 FAM_WRONG = {"TREND": "SIDEWAYS", "MOMENTUM": "SIDEWAYS", "BREAKOUT": "SIDEWAYS", "PATTERN": "SIDEWAYS", "PULLBACK": "SIDEWAYS",
@@ -1299,6 +1299,8 @@ def update_status(bt_class, live_trades):
             st, why = "TESTING", f"demoted — lost live ({ls['trades']} trades, {ls['exp_r']:+.2f}R each)"
         elif st in ("TESTING", "TRIAL") and ls.get("trades", 0) >= CFG["promote_n"] and (ls.get("exp_r") or 0) >= CFG["promote_exp"] and (ls.get("win_pct") or 0) >= CFG["promote_win"]:
             st, why = "LIVE", f"promoted — proved itself live ({ls['trades']} trades, {ls['win_pct']}% win)"
+        elif st == "TESTING" and ls.get("trades", 0) >= CFG["ftrial_n"] and (ls.get("exp_r") or 0) >= CFG["ftrial_exp"] and (ls.get("win_pct") or 0) >= CFG["ftrial_win"]:
+            st, why = "TRIAL", f"trial from the live forward test ({ls['trades']} trades, {ls['win_pct']}% win, {ls['exp_r']:+.2f}R) — small sample"
         S[k] = {"status": st, "why": why, "bt": b.get("all"), "bt_recent": b.get("recent"), "live": ls}
     return S
 

@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v169"
+APP_VERSION = "v170"
 EVC = {"t": 0, "d": None}
 
 
@@ -1102,7 +1102,7 @@ OQC = {}            # v126 option quote cache: token → (ts, quote)
 MOVSEEN = {}        # (day, tab, symbol) → first time it showed in that Top Movers tab
 
 
-def opt_quotes(items, ttl=20):
+def opt_quotes(items, ttl=20, force=False):
     """items: [(exch, token)] → {token: {"ltp", "bid", "ask", "oi", "vol"}} — one batched Angel quote call, cached 20 s."""
     now_ = time.time()
     need = {}
@@ -1112,7 +1112,7 @@ def opt_quotes(items, ttl=20):
         hit = OQC.get(str(tk))
         if not hit or now_ - hit[0] > ttl:
             need.setdefault(ex or "NFO", []).append(str(tk))
-    if need and angel_configured() and market_open(now_ist()):
+    if need and angel_configured() and (market_open(now_ist()) or force):
         try:
             qs = get_angel().quotes({k: v[:50] for k, v in need.items()}) or {}
             for tk, q in qs.items():
@@ -1697,7 +1697,7 @@ def _wt_terminal(sym, day, t, ccache):
 
 RISK_LOCK = False    # v163 (user): no daily lock — calls keep coming; the loss is shown as a warning only
 WT_PRE = 70          # v161: best-case score needed before an option is fitted
-WT_FETCH = 12        # v161: max fresh candle fetches per pass (ALL kinds counted — stocks, SMC-cache refresh, MCX)
+WT_FETCH = 8         # v161: max fresh candle fetches per pass (ALL kinds counted — stocks, SMC-cache refresh, MCX)
 
 
 def _wt_one(sym, d5, t, ctx, ccache, inst):
@@ -1964,8 +1964,8 @@ def hold_option(sym, side, spot, ul_sl, R):
     k0 = min(range(len(rows)), key=lambda i: abs(float(rows[i][3]) - spot))
     order = [(k0 - 1 if side == "CE" else k0 + 1, 0.62, "1 ITM"), (k0, 0.52, "ATM"), (k0 + 1 if side == "CE" else k0 - 1, 0.40, "1 OTM")]
     cand = [(rows[i], dlt, lab) for i, dlt, lab in order if 0 <= i < len(rows)]
-    Q = opt_quotes([(r[6] if len(r) > 6 else "NFO", str(r[0])) for r, _, _ in cand])
-    why = []
+    Q = opt_quotes([(r[6] if len(r) > 6 else "NFO", str(r[0])) for r, _, _ in cand], force=True)   # v170: last price even before 9:15
+    why, best_over = [], None
     for r, dlt, lab in cand:
         q = Q.get(str(r[0])) or {}
         ltp = q.get("ltp")
@@ -1980,13 +1980,20 @@ def hold_option(sym, side, spot, ul_sl, R):
             spr = round((q["ask"] - q["bid"]) / ((q["ask"] + q["bid"]) / 2) * 100, 2)
         if risk > HDCFG_RISK:
             why.append(f"{lab} {float(r[3]):g}: 1-lot risk ₹{risk:,} > ₹2,500")
+            if best_over is None or risk < best_over["risk_lot"]:
+                best_over = {"strike": float(r[3]), "expiry": r[2], "token": str(r[0]), "exch": r[6] if len(r) > 6 else "NFO", "contract": r[1],
+                             "lot": lot, "pick": lab, "delta": dlt, "entry": round(ltp, 2), "sl": sl, "t1": round(ltp + dlt * R, 2),
+                             "t2": round(ltp + 2 * dlt * R, 2), "t3": round(ltp + 3 * dlt * R, 2), "risk_lot": risk, "spread": spr,
+                             "oi": q.get("oi"), "risk_ok": False}
             continue
         if spr is not None and spr > 3:
             why.append(f"{lab} {float(r[3]):g}: spread {spr}% too wide")
             continue
         return {"strike": float(r[3]), "expiry": r[2], "token": str(r[0]), "exch": r[6] if len(r) > 6 else "NFO", "contract": r[1], "lot": lot,
                 "pick": lab, "delta": dlt, "entry": round(ltp, 2), "sl": sl, "t1": round(ltp + dlt * R, 2), "t2": round(ltp + 2 * dlt * R, 2),
-                "t3": round(ltp + 3 * dlt * R, 2), "risk_lot": risk, "spread": spr, "oi": q.get("oi")}, None
+                "t3": round(ltp + 3 * dlt * R, 2), "risk_lot": risk, "spread": spr, "oi": q.get("oi"), "risk_ok": True}, None
+    if best_over:
+        return best_over, " · ".join(why)              # v170: show the real strike / LTP / SL / targets even when 1 lot is too big
     return None, " · ".join(why) or "no liquid strike"
 
 
@@ -2029,24 +2036,22 @@ def holding_run(t):
     for p_ in P:
         syms.setdefault(p_["symbol"], set()).add(p_["side"])
     P = [p_ for p_ in P if len(syms[p_["symbol"]]) == 1]     # stock with CE AND PE signals = conflicted → dropped
-    top = [p_ for p_ in P if p_["fired"] and p_["score"] >= H.CFG["high"]]
-    top.sort(key=lambda x: (x["engine_status"] != "LIVE", x["engine_status"] != "TRIAL", -x["score"]))
-    watch = [p_ for p_ in P if p_ not in top][:30]
-    for p_ in top[:8]:
-        k = (p_["symbol"], p_["side"], sess)
-        if k not in HD["opt"]:
-            R = abs(p_["close"] - p_["ul_sl"])
-            try:
-                HD["opt"][k] = hold_option(p_["symbol"], p_["side"], p_["close"], p_["ul_sl"], R)
-            except Exception as e:
-                HD["opt"][k] = (None, str(e)[:80])
-        p_["opt"], p_["opt_why"] = HD["opt"][k]
-    HD.update(picks=top[:12], watch=watch, time=real_hms(), day=sess)
+    for p_ in P:
+        p_["engine_why"] = (cl.get(f"{p_['engine']}|{p_['side']}") or {}).get("why")
+    fired = [p_ for p_ in P if p_["fired"] and p_["score"] >= H.CFG["high"]]
+    # v170: a 100/100 card from an engine that LOSES in its backtest is not a pick (1 Dec: ADANIENT Darvas 100/100 → engine −0.41R/trade)
+    top = [p_ for p_ in fired if p_["engine_status"] in ("LIVE", "TRIAL")]
+    top.sort(key=lambda x: (x["engine_status"] != "LIVE", -x["score"]))
+    unproven = sorted([p_ for p_ in fired if p_ not in top], key=lambda x: -x["score"])[:20]
+    watch = [p_ for p_ in P if not p_["fired"] or p_["score"] < H.CFG["high"]][:30]
+    HD.update(picks=top[:12], unproven=unproven, watch=watch, time=real_hms(), day=sess)
+    holding_fit(sess)
     # daily calls (max 3 per session): fired · score ≥ 85 · engine LIVE / TRIAL · option risk OK
     have = {(c["symbol"], c["date"]) for c in HD["calls"]}
     today_n = sum(1 for c in HD["calls"] if c["date"] == sess)
     for p_ in top[:8]:
-        if today_n >= H.CFG["cap"] or (p_["symbol"], sess) in have or p_["engine_status"] not in ("LIVE", "TRIAL") or not p_.get("opt"):
+        if today_n >= H.CFG["cap"] or (p_["symbol"], sess) in have or p_["engine_status"] not in ("LIVE", "TRIAL") or not p_.get("opt") \
+                or not p_["opt"].get("risk_ok", True):
             continue
         c = dict(p_, date=sess, called=t.strftime("%d %b %H:%M"), status="OPEN", result=None, days=0,
                  jackpot=p_["score"] >= H.CFG["elite"] and p_["engine_status"] == "LIVE")
@@ -2061,6 +2066,22 @@ def holding_run(t):
         except Exception:
             pass
     holding_track(t)
+
+
+def holding_fit(sess):
+    """option for every top pick — retried every pass until a live quote exists (an 08:55 pre-open scan had 'no quote' all day)."""
+    for p_ in (HD.get("picks") or [])[:12]:
+        k = (p_["symbol"], p_["side"], sess)
+        got = HD["opt"].get(k)
+        if not got or not got[0]:
+            R = abs(p_["close"] - p_["ul_sl"])
+            try:
+                got = hold_option(p_["symbol"], p_["side"], p_["close"], p_["ul_sl"], R)
+            except Exception as e:
+                got = (None, str(e)[:80])
+            if got[0]:
+                HD["opt"][k] = got
+        p_["opt"], p_["opt_why"] = got if got else (None, None)
 
 
 def holding_track(t):
@@ -2116,6 +2137,8 @@ def holding_loop():
                     new = holding_fetch(t)
                     if new or HD["day"] != _hd_session_day(t) or not HD["picks"] and HD["daily"]:
                         holding_run(t)
+                    elif market_open(t) and any(not p_.get("opt") for p_ in HD.get("picks") or []):
+                        holding_run(t)                 # v170: options had no quote (pre-open) → fit again once the market trades
                     else:
                         holding_track(t)
                 finally:
@@ -2148,7 +2171,7 @@ def holding_state():
     done = [c for c in HD["calls"] if c.get("result") is not None]
     eng = [{"key": k, "name": H.ENGINES[k.split("|")[0]][0], "side": k.split("|")[1], **v} for k, v in (HD["bt"] or {}).items()]
     return {"time": HD["time"], "session": HD["day"], "stocks": len(HD["daily"]), "busy": HD["busy"], "err": HD["err"],
-            "picks": HD["picks"], "watch": HD["watch"], "calls": calls, "engines": eng, "not_possible": H.NOT_POSSIBLE,
+            "picks": HD["picks"], "unproven": HD.get("unproven") or [], "watch": HD["watch"], "calls": calls, "engines": eng, "not_possible": H.NOT_POSSIBLE,
             "record": {"closed": len(done), "wins": sum(1 for c in done if c["result"] > 0), "net_r": round(sum(c["result"] for c in done), 1)},
             "cfg": H.CFG}
 
@@ -2397,7 +2420,7 @@ def worldtop_scan(t=None):
             continue
         try:
             if sym not in WT_IDX and not _fresh(sym):
-                if fetched >= WT_FETCH or time.time() - t_start > 150:
+                if fetched >= WT_FETCH or time.time() - t_start > 75:
                     continue
                 fetched += 1
                 time.sleep(0.25)
@@ -2474,6 +2497,9 @@ def worldtop_scan(t=None):
     reg = {}
     for r in rows:
         reg[r["regime"]] = reg.get(r["regime"], 0) + 1
+    W.STATE.update(time=t0.strftime("%d %b %H:%M:%S"), picks=picks, watch=[r for r in rows if r not in qual][:6], qual_now=qual[:3],
+                   scanned=len(rows), gate=gate, regimes=reg, err=None, scan_sec=round(time.time() - t_start), fetched=fetched, checked=WT.get("checked"), universe=len(syms))
+    # v170: Top-10 + library run AFTER World Top is published (they delayed the World Top box by minutes)
     try:
         top10_update(rows, t0, lq)                     # v164 🏆 KRT Top-10 strategy calls
     except Exception:
@@ -2482,8 +2508,6 @@ def worldtop_scan(t=None):
         lib_scan(t0, lq)                               # v167 📚 200-strategy library (forward test + LIVE calls)
     except Exception:
         traceback.print_exc()
-    W.STATE.update(time=t0.strftime("%d %b %H:%M:%S"), picks=picks, watch=[r for r in rows if r not in qual][:6], qual_now=qual[:3],
-                   scanned=len(rows), gate=gate, regimes=reg, err=None, scan_sec=round(time.time() - t_start), fetched=fetched, checked=WT.get("checked"), universe=len(syms))
     return W.STATE
 
 
