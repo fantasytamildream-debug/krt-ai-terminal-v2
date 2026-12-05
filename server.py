@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v172"
+APP_VERSION = "v174"
 EVC = {"t": 0, "d": None}
 
 
@@ -2144,6 +2144,55 @@ def holding_track(t):
         pass
 
 
+PT = {"day": None, "list": [], "bt": None, "bt_day": None, "time": None, "busy": False}
+
+
+def chartpat_run(t):
+    """📐 v174: daily chart patterns on every F&O stock (Cup & Handle · Range box breakout + retest · trend resistance) from the holding
+    engine's daily candles · option (≥ 20-day expiry, ₹2,500 check) for breakouts / near-breakouts · walk-forward base rate once a day."""
+    from krt import chartpat as CP
+    sess = _hd_session_day(t)
+    if not HD["daily"]:
+        return
+    rows = []
+    for s_, df in list(HD["daily"].items()):
+        try:
+            a = CP.analyze(df.astype("float64"), s_)
+        except Exception:
+            a = None
+        if not a or not a["best"]:
+            continue
+        b = a["best"]
+        if b["status"] in ("FAILED",) or (b["status"] == "FORMING" and b["dist"] < -8):
+            continue
+        rows.append(a)
+    rows.sort(key=lambda a: ({"BREAKOUT": 0, "FORMING": 1, "EXTENDED": 2}.get(a["best"]["status"], 3), -a["best"]["score"]))
+    for a in rows[:20]:
+        b = a["best"]
+        if b["status"] == "BREAKOUT" or (b["status"] == "FORMING" and b["dist"] >= -3):
+            try:
+                o, why = hold_option(a["sym"], "CE", a["close"], b["plan"]["stop"], max(0.01, a["close"] - b["plan"]["stop"]))
+                a["opt"], a["opt_why"] = o, why
+            except Exception as e:
+                a["opt"], a["opt_why"] = None, str(e)[:80]
+    for a in rows[40:]:
+        a.pop("daily", None)                         # keep the payload small: daily candles only for the top 40 cards
+    if PT["bt_day"] != sess:
+        try:
+            PT["bt"] = CP.backtest({k: v.astype("float64") for k, v in HD["daily"].items()})
+            PT["bt_day"] = sess
+        except Exception:
+            traceback.print_exc()
+    PT.update(day=sess, list=rows[:120], time=now_ist().strftime("%Y-%m-%d %H:%M"))
+
+
+def patterns_state():
+    return {"day": PT["day"], "time": PT["time"], "list": PT["list"], "bt": PT["bt"], "busy": PT["busy"],
+            "rule": "daily candles · Cup & Handle: 12–40 % rounded cup, rims within 6 %, handle ≤ ½ the cup · Range box: ≥ 40 bars in ≤ 30 %, "
+                    "2+ touches top & bottom · breakout = daily CLOSE above the level · stop = handle low / retest low · target = measured move · "
+                    "base rate = same rules on past breakouts (target vs stop within 40 sessions) — not a promise"}
+
+
 def holding_loop():
     time.sleep(90)
     while True:
@@ -2156,6 +2205,13 @@ def holding_loop():
                     new = holding_fetch(t)
                     if new or HD["day"] != _hd_session_day(t) or not HD["picks"] and HD["daily"]:
                         holding_run(t)
+                    if PT["day"] != _hd_session_day(t) or (market_open(t) and any(a.get("opt") is None and a.get("opt_why") for a in PT["list"][:20])
+                                                            and time.time() % 3600 < 600):
+                        PT["busy"] = True
+                        try:
+                            chartpat_run(t)                # v174 📐 daily patterns + options
+                        finally:
+                            PT["busy"] = False
                     elif market_open(t) and any(not p_.get("opt") for p_ in HD.get("picks") or []):
                         holding_run(t)                 # v170: options had no quote (pre-open) → fit again once the market trades
                     else:
@@ -2736,6 +2792,13 @@ def lookup_state(sym):
                                   "entry": c.get("entry"), "sl": c.get("sl"), "targets": c.get("targets"), "status": c.get("status")} for c in jp][-3:],
            "pdh": (ev or {}).get("X", {}).get("pdh") if ev else None, "pdl": (ev or {}).get("X", {}).get("pdl") if ev else None,
            "vwap": round((ev or {}).get("X", {}).get("vwap"), 2) if ev else None}
+    try:
+        from krt import chartpat as _CP                     # v174 📐 daily chart pattern (cup & handle / range box / trend resistance)
+        _dd = HD["daily"].get(sym) if HD.get("daily") else None
+        _dd = _dd.astype("float64") if _dd is not None else (dd if dd is not None and len(dd) >= 80 else None)
+        out["pat"] = _CP.analyze(_dd, sym) if _dd is not None else None
+    except Exception:
+        out["pat"] = None
     try:
         out["pa"] = pa_for(sym, d5)                         # v172 📏 1st/2nd/3rd Rejection · Trend decide · Support + A/B/C setup
     except Exception:
@@ -4155,7 +4218,13 @@ def yellow_state():
             continue
         if seg != "MCX" and md.get("side") and c.get("side") != md["side"]:
             continue
-        if (c.get("risk") and float(c["risk"]) > 2500) or _ps(c):
+        try:
+            from krt import chief as _CHq
+            if not _CHq.risk_gate(c, t)["ok"]:                # v173 🛡 V3 Risk Manager veto (worst entry + costs ≤ ₹2,500, R:R ≥ 1.5, MCX too)
+                continue
+        except Exception:
+            continue
+        if _ps(c):
             continue
         if any(x["symbol"] == c["symbol"] for x in YL["list"]):
             continue
@@ -4263,6 +4332,158 @@ def _yl_cached():
         except Exception:
             traceback.print_exc()
     return _YLC["v"]
+
+
+# ───────────────────── 🧭 V3 CHIEF TRADER (decision layer — no new signals, no orders) ─────────────────────
+CHF = {"t": 0, "d": None, "reg": {}, "reg_t": 0, "reg_v": None, "tab": (0, None, None), "aud": (0, None), "alt": {}}
+
+
+def chief_regime():
+    """Market Brain regime (60 s, hysteresis inside krt.chief)."""
+    from krt import chief as CH, crash as _CR
+    from krt.calls import breadth_now
+    if CHF["reg_v"] and time.time() - CHF["reg_t"] < 60:
+        return CHF["reg_v"]
+    try:
+        t0 = now_ist().tz_localize(None)
+        d5 = _tri_d5("NIFTY", t0)
+        st = _CR.STATE if (_CR.STATE.get("level") or "NONE") != "NONE" else {}
+        CHF["reg_v"] = CH.regime(d5, CHF["reg"], breadth_now(), {"level": st.get("level"), "side": st.get("side")})
+    except Exception:
+        traceback.print_exc()
+        CHF["reg_v"] = {"code": "UNKNOWN", "txt": "❔ not enough data", "facts": {}, "play": ""}
+    CHF["reg_t"] = time.time()
+    return CHF["reg_v"]
+
+
+def _chief_alt(c):
+    """Options Expert: the call's strike breaks the ₹2,500 gate → would a further-OTM strike on the SAME underlying stop fit?
+    Shown as a suggestion only (not tracked, not actionable) — the stop is never tightened to make risk fit."""
+    k = c["id"]
+    hit = CHF["alt"].get(k)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    out = None
+    try:
+        ul, inv = c.get("ul_price"), c.get("ul_sl")
+        if ul and inv and market_open(now_ist()) or (c.get("exch") == "MCX" and ul and inv):
+            r = fit_option(c["symbol"], c["side"], float(ul), float(inv), mcx=c.get("exch") == "MCX")
+            if r:
+                st, q, plan, bad, otm = r
+                if not bad and plan:
+                    out = {"strike": st.get("strike"), "entry": plan.get("entry"), "sl": plan.get("sl"), "risk": plan.get("risk"), "otm": otm}
+    except Exception:
+        out = None
+    CHF["alt"][k] = (time.time(), out)
+    if len(CHF["alt"]) > 300:
+        CHF["alt"].clear()
+    return out
+
+
+def chief_state(force=False):
+    """🧭 Chief Trader: every open call today → Risk Manager gate · 100-pt score · qualified strategy · fresh entry · daily protection
+    → at most 3 ACTIONABLE calls a day (1 open at a time). Everything else is shown with the exact reason it is not a trade."""
+    from krt import chief as CH
+    from krt.calls import STORE as _S, CALLS_LOCK as _CL
+    if not force and CHF["d"] and time.time() - CHF["t"] < 8:
+        return CHF["d"]
+    t = now_ist()
+    day = str(t.date())
+    d = _S.load()
+    calls = list((d.get("calls") or {}).values())
+    by_id = {c["id"]: c for c in calls if c.get("id")}
+    if not CHF["tab"][1] or time.time() - CHF["tab"][0] > 120 or CHF["tab"][2] != day:
+        CHF["tab"] = (time.time(), CH.strategy_table(calls, day), day)
+    table = CHF["tab"][1]
+    acts = [a for a in (d.get("chief") or []) if a.get("date") == day]
+    mo = market_open(t)
+    age = (time.time() - MARKET["nifty_live_t"]) if (mo and MARKET.get("nifty_live_t")) else (None if not mo else 999)
+    reg = chief_regime()
+    md = master_dir()
+    ctx = {"md": md, "regime": reg, "table": table, "data_age": age, "fail_closed": not angel_configured()}
+    today = [c for c in calls if c.get("date") == day]
+    cands, new, prot = CH.decide(today, acts, ctx, t, by_id)
+    for x in cands[:8]:
+        if not x["ok"] and x["reasons"] and all(r.startswith(("planned risk", "R:R")) for r in x["reasons"]):
+            x["alt"] = _chief_alt(by_id.get(x["id"]) or x)
+    if new:
+        a = {k: new.get(k) for k in ("id", "symbol", "strike", "side", "seg", "sid", "source", "entry", "sl", "targets", "lot", "token", "exch",
+                                      "expiry", "contract", "agree")}
+        a.update(date=day, time=t.strftime("%H:%M"), call_time=new.get("time"), risk=new["gate"]["risk"], rr2=new["gate"]["rr2"],
+                 score=new["score"]["score"], regime=reg.get("code"))
+        try:
+            with _CL:
+                d.setdefault("chief", []).append(a)
+                d["chief"] = [x for x in d["chief"] if x.get("date", "") >= str((t - pd.Timedelta(days=60)).date())]
+                _S.dirty = True
+            acts.append(a)
+            from krt.notify import both as _nb
+            _nb(f"🧭 V3 ACTIONABLE · 🕒 {a['time']}\nBUY {a['symbol']} {a['strike']} {a['side']} · Entry ₹{a['entry']} · SL ₹{a['sl']} · T1 ₹{(a['targets'] or [None])[0]}\n"
+                f"score {a['score']}/100 · worst-entry risk ₹{a['risk']:,} incl. costs · R:R T2 1:{a['rr2']} · {a['source']}", f"chief|{a['id']}", True)
+        except Exception:
+            traceback.print_exc()
+        prot = CH.protection(acts, by_id)
+    rows = []
+    for a in acts:
+        c = by_id.get(a["id"]) or {}
+        rows.append(dict(a, status=c.get("status") or "OPEN", ltp=c.get("ltp"), pnl_lot=c.get("pnl_lot"),
+                         entry_state=entry_state(a.get("entry"), a.get("sl"), c.get("ltp"), (a.get("targets") or [None])[0], c.get("status") or "OPEN",
+                                                 a.get("call_time"), t)))
+    why = None
+    rs = {}
+    for x in cands:
+        for r in x["reasons"]:
+            key = re.sub(r"\s+", " ", re.sub(r"[₹\d,.:+%()×-]+", " ", r)).strip()[:48]
+            rs[key] = rs.get(key, 0) + 1
+    if not rows or all(r["status"] not in CH.OPEN_ST for r in rows):
+        why = ("; ".join(prot["reasons"]) if not prot["ok"] else
+               "data / Angel not connected — fail closed" if ctx["fail_closed"] else
+               "market closed" if not mo and not any(c.get("exch") == "MCX" for c in today) else
+               f"no call passed every check — {len(cands)} looked at" if cands else "no open call from any strategy right now")
+    hist = [x for x in (d.get("chief") or []) if x.get("date") != day][-40:]
+    for x in hist:
+        c = by_id.get(x["id"]) or {}
+        x["status"], x["pnl_lot"] = c.get("status"), c.get("pnl_lot")
+    out = {"time": t.strftime("%H:%M:%S"), "regime": reg, "md": md, "data_age": None if age is None else round(age), "prot": prot,
+           "cfg": {k: CH.CFG[k] for k in ("max_risk", "entry_tol", "min_rr", "day_trades", "open_max", "day_loss", "sl_streak", "score_yellow")},
+           "actionable": rows, "cands": cands[:25], "no_trade": why, "reject_top": sorted(rs.items(), key=lambda kv: -kv[1])[:6], "history": list(reversed(hist))[:30],
+           "qualified": sorted([k for k, v in table.items() if v["qualified"]]),
+           "rule": "Actionable = Risk Manager pass (worst-entry risk incl. costs ≤ ₹2,500 · R:R ≥ 1.5 to T2 · valid plan) · score ≥ 80 · strategy "
+                   "qualified after costs (30 d: ≥ 15 closed · PF ≥ 1.2 · positive) · fresh ≤ 15 min, premium ≤ +2 % · max 3 a day, 1 open, ₹5,000 day loss, 2 SL stop"}
+    CHF.update(t=time.time(), d=out)
+    return out
+
+
+def _chief_tick():
+    try:
+        c = chief_state()
+        best = c["actionable"][-1] if c["actionable"] else None
+        top = c["cands"][0] if c["cands"] else None
+        return {"regime": {k: c["regime"].get(k) for k in ("code", "txt", "side", "play")}, "prot": c["prot"], "no_trade": c["no_trade"],
+                "act": [{k: a.get(k) for k in ("id", "symbol", "strike", "side", "entry", "sl", "targets", "time", "score", "risk", "status")}
+                        for a in c["actionable"]], "best": best and best.get("id"), "top": top and {k: top.get(k) for k in ("symbol", "strike", "side", "reasons")},
+                "data_age": c["data_age"]}
+    except Exception:
+        return None
+
+
+def v3_audit():
+    """realistic audit (10-min cache): scanner vs shown vs hidden vs yellow vs V3 · after costs · gaps · duplicates · strategy table · challengers."""
+    from krt import chief as CH
+    from krt.calls import STORE as _S
+    if CHF["aud"][1] and time.time() - CHF["aud"][0] < 600:
+        return CHF["aud"][1]
+    d = _S.load()
+    calls = list((d.get("calls") or {}).values())
+    day = str(now_ist().date())
+    A = CH.audit(calls, [y.get("id") for y in (d.get("yellow") or [])], [x.get("id") for x in (d.get("chief") or [])],
+                 d0=str((now_ist() - pd.Timedelta(days=30)).date()))
+    tab = CH.strategy_table(calls, day)
+    A["table"] = sorted(tab.values(), key=lambda r: -r["all"]["net"])
+    A["challengers"] = CH.challenger_report(calls, d.get("chief_approved") or {})
+    A["time"] = now_ist().strftime("%Y-%m-%d %H:%M")
+    CHF["aud"] = (time.time(), A)
+    return A
 
 
 def master_dir():
@@ -5520,6 +5741,23 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"err": str(e)[:120], "rows": []}))
+        if self.path == "/api/chief":
+            try:
+                return self._send(200, _json(chief_state()))
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(500, _json({"ok": False, "msg": str(e)[:200]}))
+        if self.path == "/api/v3audit":
+            try:
+                return self._send(200, _json(v3_audit()))
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(500, _json({"ok": False, "msg": str(e)[:200]}))
+        if self.path == "/api/patterns":
+            try:
+                return self._send(200, _json(patterns_state()))
+            except Exception as e:
+                return self._send(500, _json({"ok": False, "msg": str(e)[:200]}))
         if self.path == "/api/holding":
             try:
                 return self._send(200, _json(holding_state()))
@@ -5661,7 +5899,7 @@ class H(BaseHTTPRequestHandler):
                 _ap = alert_picks()
             except Exception:
                 _ap = {}
-            return self._send(200, _json({**TICK, "v": APP_VERSION, "crash": _cr, "big": _big, "rise": _rise, "aip": _aip, "picks": _ap, "md": master_dir(), "yl": _yl_cached(),
+            return self._send(200, _json({**TICK, "v": APP_VERSION, "crash": _cr, "big": _big, "rise": _rise, "aip": _aip, "picks": _ap, "md": master_dir(), "yl": _yl_cached(), "chief": _chief_tick(),
                                           "sbusy": ({"s": int(time.time() - sb), "where": STB.get("where"), "lock": _lk} if sb and time.time() - sb > 20 else None),
                                           "lock": (_lk if _lk and _lk["s"] >= 15 else None)}))
         if self.path == "/api/status":
@@ -5752,6 +5990,22 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             return self._send(400, _json({"ok": False, "msg": "தவறான request"}))
 
+        if self.path == "/api/chief/approve":           # 🧭 V3: human approval of a challenger (recorded; never automatic)
+            try:
+                from krt.calls import STORE as _S, CALLS_LOCK as _CL
+                cid = str(d.get("id") or "")[:120]
+                with _CL:
+                    dd = _S.load()
+                    ap = dd.setdefault("chief_approved", {})
+                    if d.get("on"):
+                        ap[cid] = now_ist().strftime("%Y-%m-%d %H:%M")
+                    else:
+                        ap.pop(cid, None)
+                    _S.dirty = True
+                CHF["aud"] = (0, None)
+                return self._send(200, _json({"ok": True, "approved": ap}))
+            except Exception as e:
+                return self._send(500, _json({"ok": False, "msg": str(e)[:200]}))
         if self.path == "/api/level":
             try:
                 from krt import ailab as AL
