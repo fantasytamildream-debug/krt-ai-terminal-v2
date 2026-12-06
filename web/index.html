@@ -499,6 +499,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
     </div>
   </header>
   <div id="ylBar" style="position:sticky;top:0;z-index:50"></div>
+  <div id="spiderBox"></div>
   <div id="chiefBox"></div>
   <div id="bellBox" class="bellbox" hidden></div>
 
@@ -538,6 +539,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
     <button role="tab" data-p="hd">📦 Holding</button>
     <button role="tab" data-p="v3">🧭 V3 Audit</button>
     <button role="tab" data-p="pat">📐 Patterns</button>
+    <button role="tab" data-p="spw">🕸 Spider Web</button>
 <button role="tab" data-p="mn">👑 Jackpot Mannan <span id="mnCount"></span></button>
     <button role="tab" data-p="gk">👑 Goki Mannan</button>
     <button role="tab" data-p="dsk">🎯 DSK <span id="dskCount"></span></button>
@@ -573,6 +575,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
   <section class="pane" id="p-dh" hidden></section>
   <section class="pane" id="p-gk" hidden></section>
   <section class="pane" id="p-hd" hidden><div class="cempty">📦 Holding engine loading…</div></section>
+  <section class="pane" id="p-spw" hidden><div class="cempty">🕸 Spider Web loading…</div></section>
   <section class="pane" id="p-pat" hidden><div class="cempty">📐 Daily chart patterns loading…</div></section>
   <section class="pane" id="p-v3" hidden><div class="cempty">🧭 V3 audit loading…</div></section>
   <section class="pane" id="p-mn" hidden></section>
@@ -4036,6 +4039,66 @@ function jarvisHTML(s){
 setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="jv"]'); if(b) b.addEventListener("click",()=>setTimeout(jvFetch,60)); },0);
 /* 📦 v169 HOLDING (1–4 weeks · F&O stock options) — KRT Master Holding V1.0 + World-Class Holding V3.0 engines */
 let HDV=null, HDD=null;
+/* ───────── 🕸 v175 KRT SPIDER WEB AI — personal Tamil assistant for மனன் (proactive messages on real state changes + "ஸ்பைடர், …" questions).
+   Voice: browser Tamil TTS / speech-to-text where the phone supports it. Settings are per phone. Never places orders. ───────── */
+let SPS=null, SPSEEN=null;
+const SPV=(()=>{ try{ return Object.assign({on:true,lang:"ta",mode:"all"},JSON.parse(localStorage.getItem("spv")||"{}")); }catch(e){ return {on:true,lang:"ta",mode:"all"}; } })();
+function spvSave(){ try{ localStorage.setItem("spv",JSON.stringify(SPV)); }catch(e){} spRender(); }
+function spSpeak(t,force){ if(!force&&(!SPV.on||SPV.mode==="silent")) return; try{ const u=new SpeechSynthesisUtterance(String(t).replace(/[🕸🟢🔴⚡⏳⛔✅❌📐🐋]/g,""));
+  const L=SPV.lang==="ta"?"ta-IN":"en-IN"; u.lang=L; const v=(speechSynthesis.getVoices()||[]).find(v=>v.lang&&v.lang.toLowerCase().startsWith(SPV.lang==="ta"?"ta":"en-in")); if(v) u.voice=v; u.rate=0.98; speechSynthesis.speak(u); }catch(e){} }
+const SPLC={critical:"#dc2626",important:"#f59e0b",info:"#38bdf8"};
+function spFeed(F,n){ return (F||[]).slice(0,n).map(m=>`<div style="margin:3px 0;padding:5px 8px;border-left:4px solid ${SPLC[m.level]||"#64748b"};background:rgba(0,0,0,.22);border-radius:6px;font-size:13px"><small class="hint">${esc(m.time||"")}</small> ${esc(m.text)}</div>`).join(""); }
+function spRender(){ const el=$("spiderBox"); if(!el) return; const S=SPS||{}, R=S.regime||{}, L=S.lists||{};
+  const chip=q=>`<button onclick="spAsk('${q.replace(/'/g,"")}')" style="margin:2px;padding:2px 9px;border-radius:12px;border:1px solid #6366f1;background:transparent;color:#c7d2fe;font-size:12px">${esc(q)}</button>`;
+  const sel=(k,opts)=>`<select onchange="SPV.${k}=this.value;spvSave()" style="font-size:12px;background:#0f172a;color:#e2e8f0;border:1px solid #475569;border-radius:6px">${opts.map(([v,t])=>`<option value="${v}"${SPV[k]===v?" selected":""}>${t}</option>`).join("")}</select>`;
+  el.innerHTML=`<div class="nsub" style="--c:#6366f1;margin:8px 0;padding:8px 10px">
+   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="color:#a5b4fc;font-size:15px">🕸 KRT Spider — ${esc(S.owner||"மனன்")}-க்கான assistant</b>
+    <span style="font-size:12px"><label><input type="checkbox" ${SPV.on?"checked":""} onchange="SPV.on=this.checked;spvSave()"> 🔊</label> ${sel("lang",[["ta","தமிழ்"],["en","English"]])} ${sel("mode",[["all","எல்லா முக்கிய updates"],["critical","Critical மட்டும்"],["silent","Silent"]])}</span></div>
+   <div class="hint">${esc(R.txt||"")} · NIFTY ${S.nifty_pct!=null?(S.nifty_pct>=0?"+":"")+Number(S.nifty_pct).toFixed(2)+"%":"–"} · Top CE ${(L.top_ce||[]).length} · Top PE ${(L.top_pe||[]).length} · early ${(L.early||[]).length}${S.latency&&S.latency.data_age_s!=null?` · data ${S.latency.data_age_s}s`:""}</div>
+   ${spFeed(S.feed,4)||`<div class="hint" style="margin:4px 0">புது update இல்லை — market-ல உண்மையா ஏதாவது மாறினா உடனே சொல்றேன்.</div>`}
+   <div style="display:flex;gap:6px;margin-top:6px"><input id="spQ" placeholder="ஸ்பைடர்-கிட்ட கேளுங்க… (உதா: பெஸ்ட் CE call என்ன?)" onkeydown="if(event.key==='Enter')spAsk()" style="flex:1;min-width:0;padding:6px 9px;border-radius:9px;border:1px solid #475569;background:#0f172a;color:#e2e8f0">
+    <button onclick="spMic()" title="பேசுங்க" style="padding:4px 10px;border-radius:9px">🎤</button><button onclick="spAsk()" style="padding:4px 12px;border-radius:9px;background:#6366f1;color:#fff;border:0">கேள்</button></div>
+   <div>${["மார்க்கெட் எப்படி இருக்கு?","பெஸ்ட் CE call என்ன?","PE side setup இருக்கா?","எந்த sector strong?","reversal ஆகுதா?","institutional activity எங்க?","இன்னைக்கு trade எடுக்கலாமா இல்ல skip?","இன்றைய risk","events"].map(chip).join("")}</div>
+   <div id="spA"></div></div>`; }
+async function spAsk(q){ q=q||(($("spQ")||{}).value||"").trim(); if(!q) return; const a=$("spA"); if(a) a.innerHTML=`<div class="hint">🕸 யோசிக்கிறேன்…</div>`;
+  try{ const j=await (await fetch("/api/spider/ask",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({q})})).json();
+    if(a) a.innerHTML=`<div style="margin-top:5px;padding:6px 9px;border-radius:9px;background:#1e1b4b;font-size:13.5px"><small class="hint">நீங்க: ${esc(q)}</small><br>🕸 ${esc(j.answer||"")}</div>`; spSpeak(j.answer,true); }catch(e){ if(a) a.innerHTML=`<div class="hint">பிழை: ${esc(String(e))}</div>`; } }
+function spMic(){ const R=window.SpeechRecognition||window.webkitSpeechRecognition; if(!R){ toast("இந்த browser-ல voice input இல்லை — type பண்ணுங்க"); return; }
+  try{ const r=new R(); r.lang=SPV.lang==="ta"?"ta-IN":"en-IN"; r.interimResults=false; r.onresult=e=>{ const t=e.results[0][0].transcript; const q=$("spQ"); if(q) q.value=t; spAsk(t); }; r.onerror=e=>toast("🎤 "+(e.error||"error")); r.start(); toast("🎤 பேசுங்க…"); }catch(e){ toast("🎤 "+e); } }
+async function spFetch(){ try{ const r=await fetch("/api/spider",{cache:"no-store"}); const j=await r.json(); if(!j||j.ok===false){ const el=$("spiderBox"); if(el) el.innerHTML=`<div class="hint">🕸 Spider: server error — ${esc((j&&j.msg)||r.status)}</div>`; return; }
+  const keep=($("spQ")||{}).value, ans=($("spA")||{}).innerHTML; SPS=j; spRender(); if(keep&&$("spQ")) $("spQ").value=keep; if(ans&&$("spA")) $("spA").innerHTML=ans;
+  const F=j.feed||[]; if(SPSEEN===null){ SPSEEN=new Set(F.map(m=>m.id)); }
+  else { F.filter(m=>!SPSEEN.has(m.id)).reverse().forEach(m=>{ SPSEEN.add(m.id); if(SPV.mode==="all"||(SPV.mode==="critical"&&m.level==="critical")) spSpeak(m.text); if(m.level==="critical"){ try{ bellSound(2); }catch(e){} } }); }
+  if(!$("p-spw").hidden) $("p-spw").innerHTML=spwHTML(j); }catch(e){} }
+setTimeout(spFetch,2500); setInterval(spFetch,10000);
+function spCand(c){ const p=c.plan||{}, T=p.targets||[], g=c.gate||{}, r=c.record;
+  return `<div class="rrow${c.actionable?" esring":""}" style="padding:6px;margin-top:5px;border:2px solid ${c.actionable?"#f97316":c.side==="CE"?"#16a34a":"#dc2626"}">
+   <div style="display:flex;justify-content:space-between;flex-wrap:wrap"><b class="${c.side==="CE"?"up":"dn"}">${esc(c.symbol)} ${p.strike?n2(p.strike):""} ${esc(c.side)}</b><span><b style="background:${c.score>=90?"#16a34a":c.score>=80?"#ca8a04":"#475569"};color:#fff;border-radius:6px;padding:0 7px">${c.score}/100</b> <small>${esc(c.band)}</small></span></div>
+   ${p.entry?`<div style="font-size:12.5px">${esc(p.expiry||"")} · premium ₹${n2(p.ltp)} · entry ₹${n2(p.entry)} · SL ₹${n2(p.sl)} · T ${T.slice(0,3).map(n2).join(" / ")} · lot ${p.lot||"–"}</div>
+     <div class="hint">planned risk ₹${n2(g.risk)} (worst entry, costs incl.) · R:R ${rrTxt(g)} ${c.guard_ok?"✅ risk pass":"❌ risk fail"}</div>`:`<div class="hint">watch / alert only — no option plan yet</div>`}
+   <div class="hint">evidence (independent families ${c.n_indep}): ${c.families.map(esc).join(" · ")} · from ${c.srcs.slice(0,4).map(esc).join(", ")} · 🕒 ${esc(c.time||"")}</div>
+   ${r&&r.n?`<div class="hint">past record (after costs): ${r.n} calls · ${r.win}% win · PF ${r.pf} — sample shown, not a promise</div>`:""}
+   ${c.reasons&&c.reasons.length&&!c.actionable?`<div style="font-size:12px;color:#fca5a5">${c.reasons.slice(0,3).map(esc).join(" · ")}</div>`:""}
+   ${c.actionable?`<div style="color:#fdba74;font-weight:700">✅ Chief + Risk Guardian approved — 1 lot, SL first</div>`:""}</div>`; }
+function spList(t,arr,f){ return `<div style="flex:1 1 300px;min-width:0"><h4 style="margin:6px 0 2px">${t} <small class="hint">(${(arr||[]).length})</small></h4>${(arr||[]).length?arr.map(f).join(""):`<div class="hint">இப்போ தகுதியானது இல்லை</div>`}</div>`; }
+const spSimple=x=>`<div class="rrow" style="padding:5px;margin-top:4px;font-size:12.5px"><b class="${x.side==="CE"?"up":"dn"}">${esc(x.symbol)} ${esc(x.side||"")}</b> ${x.time?`<small class="hint">${esc(x.time)}</small>`:""} — ${esc(x.why||"")}</div>`;
+function spwHTML(S){ if(!S) return ""; const L=S.lists||{}, LT=S.latency||{}, RG=S.registry||{};
+  return `<div class="cpbox"><h3 style="margin:0">🕸 KRT Spider Web — master view <small class="hint">${esc(S.time||"")}</small></h3>
+   <div class="hint">${esc(S.rule||"")}</div>
+   <div class="hint">⏱ cycle ${LT.cycle_ms??"–"} ms · data age ${LT.data_age_s??"–"} s · signal→call ${LT.signal_to_call_s!=null?LT.signal_to_call_s+" s":"–"} · ${esc(LT.note||"")}</div>
+   <div class="hint">🔗 registry: ${(RG.modules||[]).length} strategy modules seen in 30 days (new ones join automatically) · signals now: ${RG.signals_now||0} (calls ${(RG.kinds||{}).call||0} · alerts ${(RG.kinds||{}).alert||0} · watch ${(RG.kinds||{}).watch||0})</div>
+   <div style="display:flex;gap:12px;flex-wrap:wrap">${spList("🟢 TOP CE SETUPS",L.top_ce,spCand)}${spList("🔴 TOP PE SETUPS",L.top_pe,spCand)}</div>
+   <div style="display:flex;gap:12px;flex-wrap:wrap">${spList("🔭 EARLY BREAKOUT RADAR",L.early,spSimple)}${spList("🔄 REVERSAL RADAR",L.reversal,spSimple)}${spList("🐋 INSTITUTIONAL ACTIVITY RADAR (proxy)",L.inst,spSimple)}</div>
+   <div style="display:flex;gap:12px;flex-wrap:wrap">${spList("📦 HOLDING OPPORTUNITIES",L.holding,spSimple)}${spList("💰 JACKPOT WATCHLIST",L.jackpot,spSimple)}
+     ${spList("🌍 GLOBAL EVENT WATCHLIST",S.events,e=>`<div class="rrow" style="padding:5px;margin-top:4px;font-size:12.5px"><b>${esc(e.name)}</b> · ${esc(e.ist)} IST (${esc(e.in_txt)}) · ${esc(e.sectors)}<div class="hint">source: ${esc(e.src)}</div></div>`)}</div>
+   <div class="hint">${esc(S.event_note||"")}</div>
+   <h4>💬 Spider feed (last 2 days)</h4>${spFeed(S.feed,20)||'<div class="hint">இன்னும் இல்லை</div>'}
+   <h4>🧠 20 specialist engines → what powers each</h4><table class="tbl" style="width:100%;font-size:12px"><tr><th>Engine</th><th>Connected to</th><th>Status</th></tr>${(S.engines||[]).map(e=>`<tr><td><b>${esc(e.name)}</b></td><td>${esc(e.src)}</td><td>${e.status==="LIVE"?"🟢 live":e.status==="PROXY"?"🟡 proxy":"🟠 partial"}</td></tr>`).join("")}</table>
+   <h4>📚 Trading skills library <button onclick="spSkills()" style="font-size:11px">load</button></h4><div id="spSk" class="hint">tap load</div></div>`; }
+async function spSkills(){ try{ const j=await (await fetch("/api/spider/skills",{cache:"no-store"})).json(); $("spSk").innerHTML=`<div>${j.n} / ${j.target} skills implemented — ${esc(j.note)}</div>
+   ${(j.by||[]).map(b=>`<div style="display:flex;gap:6px;align-items:center;font-size:12px"><span style="width:240px">${esc(b.cat)}</span><span style="flex:1;height:8px;background:#1e293b;border-radius:4px"><span style="display:block;height:8px;width:${Math.min(100,b.have/b.target*100)}%;background:#6366f1;border-radius:4px"></span></span><span>${b.have}/${b.target}</span></div>`).join("")}
+   <details><summary style="cursor:pointer">all ${j.n} skills</summary><table class="tbl" style="width:100%;font-size:11px"><tr><th>ID</th><th>Skill</th><th>Category</th><th>Data · TF · Instruments</th><th>Validation</th></tr>${j.skills.map(k=>`<tr><td>${esc(k.id)}</td><td>${esc(k.name)}</td><td>${esc(k.cat)}</td><td>${esc(k.data)} · ${esc(k.tf)} · ${esc(k.inst)}</td><td>${esc(k.status)}${k.record&&k.record.n?` · ${k.record.n} calls PF ${k.record.pf}`:""}</td></tr>`).join("")}</table></details>`; }catch(e){ $("spSk").innerHTML="error "+esc(String(e)); } }
+setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="spw"]'); if(b) b.addEventListener("click",()=>setTimeout(()=>{ $("p-spw").innerHTML=spwHTML(SPS); spFetch(); },60)); },0);
 /* ───────── 📐 v174 DAILY CHART PATTERNS — Cup & Handle · Range box breakout + retest · trend resistance (F&O stocks + options) ───────── */
 let PTD=null, PTF="ALL"; const PTO={};
 const PTC={BREAKOUT:"#16a34a",FORMING:"#2563eb",EXTENDED:"#d97706",FAILED:"#dc2626"};
@@ -4131,7 +4194,7 @@ function chiefHTML(C){ if(!C) return ""; const R=C.regime||{}, P=C.prot||{}, F=R
    ${!open.length?`<div style="margin-top:6px;padding:6px 9px;border-radius:9px;background:rgba(0,0,0,.25)"><b>⛔ NO TRADE now</b> — ${esc(C.no_trade||"waiting")}${(C.reject_top||[]).length?`<div class="hint">most common blocks: ${C.reject_top.map(r=>`${esc(r[0])} (${r[1]})`).join(" · ")}</div>`:""}</div>`:""}
    ${(C.cands||[]).filter(x=>!x.taken).length?`<details style="margin-top:4px"><summary style="cursor:pointer;color:#fdba74">🔍 ${C.cands.filter(x=>!x.taken).length} open calls checked — why each is / isn't a trade</summary>${C.cands.filter(x=>!x.taken).slice(0,12).map(x=>chiefCard(x,false)).join("")}</details>`:""}
    <div class="hint" style="margin-top:3px">qualified strategies now (after costs): ${(C.qualified||[]).map(esc).join(" · ")||"none"} · ${esc(C.rule||"")}</div></div>`; }
-async function chiefFetch(){ try{ const j=await (await fetch("/api/chief",{cache:"no-store"})).json(); if(!j||j.ok===false) return; CHD=j; const el=$("chiefBox"); if(el) el.innerHTML=chiefHTML(j); chiefVoice(j); }catch(e){} }
+async function chiefFetch(){ try{ const r=await fetch("/api/chief",{cache:"no-store"}); const j=await r.json(); if(!j||j.ok===false){ const el=$("chiefBox"); if(el) el.innerHTML=`<div class="hint" style="margin:6px 0">🧭 Chief Trader: server error — ${esc((j&&j.msg)||r.status)}</div>`; return; } CHD=j; const el=$("chiefBox"); if(el) el.innerHTML=chiefHTML(j); chiefVoice(j); }catch(e){} }
 function chiefVoice(C){ const ids=(C.actionable||[]).map(a=>a.id); if(CHV===null){ CHV=new Set(ids); return; }
   (C.actionable||[]).filter(a=>!CHV.has(a.id)).slice(0,1).forEach(a=>{ try{ bellSound(2); }catch(e){} try{ toast(`🧭 V3 TAKE: ${a.symbol} ${n2(a.strike)} ${a.side} · entry ₹${n2(a.entry)} · SL ₹${n2(a.sl)}`); }catch(e){}
     speakAI(`Chief trader. Actionable call. Buy ${a.symbol} ${Math.round(a.strike||0)} ${a.side==="CE"?"call":"put"}. Entry ${a.entry}. Stop loss ${a.sl}. Score ${a.score}. One lot only.`); });
@@ -4747,7 +4810,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v174";
+const APPV="v175";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

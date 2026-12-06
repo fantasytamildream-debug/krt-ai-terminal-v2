@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v174"
+APP_VERSION = "v175"
 EVC = {"t": 0, "d": None}
 
 
@@ -4384,7 +4384,7 @@ def chief_state(force=False):
     """🧭 Chief Trader: every open call today → Risk Manager gate · 100-pt score · qualified strategy · fresh entry · daily protection
     → at most 3 ACTIONABLE calls a day (1 open at a time). Everything else is shown with the exact reason it is not a trade."""
     from krt import chief as CH
-    from krt.calls import STORE as _S, CALLS_LOCK as _CL
+    from krt.calls import STORE as _S, CALLS_LOCK as _CL, MARKET
     if not force and CHF["d"] and time.time() - CHF["t"] < 8:
         return CHF["d"]
     t = now_ist()
@@ -4463,6 +4463,160 @@ def _chief_tick():
                 "act": [{k: a.get(k) for k in ("id", "symbol", "strike", "side", "entry", "sl", "targets", "time", "score", "risk", "status")}
                         for a in c["actionable"]], "best": best and best.get("id"), "top": top and {k: top.get(k) for k in ("symbol", "strike", "side", "reasons")},
                 "data_age": c["data_age"]}
+    except Exception:
+        return None
+
+
+# ───────────────────── 🕸 KRT SPIDER WEB AI (master layer + Tamil assistant for மனன்) ─────────────────────
+SPD = {"t": 0, "d": None, "prev": {}, "busy": False}
+
+
+def _spider_events(t):
+    from krt import spider as SP
+    out = []
+    for ist, name, secs, src in SP.EVENTS:
+        try:
+            et = pd.Timestamp(ist).tz_localize(t.tz) if t.tzinfo else pd.Timestamp(ist)
+        except Exception:
+            continue
+        h = (et - t).total_seconds() / 3600
+        if -3 <= h <= 24 * 21:
+            out.append({"ist": ist, "name": name, "sectors": secs, "src": src, "hours": round(h, 1),
+                        "in_txt": "இன்னும் 1 மணி நேரத்துல" if 0 <= h <= 1.5 else "இன்னைக்கு" if 0 <= h <= 12 else "நாளைக்கு" if 0 <= h <= 36 else f"{int(h // 24)} நாளில்",
+                        "bucket": "1h" if 0 <= h <= 1.5 else "12h" if 0 <= h <= 12 else "36h" if 0 <= h <= 36 else None})
+    return out
+
+
+def spider_state(force=False):
+    """one pass over EVERY module → consensus → lists → proactive Tamil messages on state changes (10 s cache)."""
+    from krt import spider as SP, chief as CH, crash as _CR
+    from krt.calls import STORE as _S, CALLS_LOCK as _CL, MARKET
+    if not force and SPD["d"] and time.time() - SPD["t"] < 10:
+        return SPD["d"]
+    t0 = time.time()
+    t = now_ist()
+    day = str(t.date())
+    C = chief_state()
+    d = _S.load()
+    calls = [c for c in (d.get("calls") or {}).values() if c.get("date") == day and c.get("kind") != "PICK"]
+    sig, lat = [], []
+    for c in calls:
+        if c.get("status") not in CH.OPEN_ST:
+            continue
+        sig.append({"symbol": c.get("symbol"), "side": c.get("side"), "seg": CH.seg(c), "src": c.get("source_label") or c.get("source"),
+                    "time": c.get("time"), "kind": "call", "trend": (c.get("feat") or {}).get("trend"), "grade": c.get("grade"), "vol_ratio": c.get("vol_ratio"),
+                    "spread_pct": c.get("spread_pct"), "exch": c.get("exch"), "status": c.get("status")})
+        try:
+            lat.append((pd.Timestamp(f"{day} {str(c['time'])[:5]}") - pd.Timestamp(str(c.get("signal_time"))[:16])).total_seconds())
+        except Exception:
+            pass
+    inst = []
+    try:
+        for r in big_flows(day):
+            side = "CE" if r["side"] == "BUY" else "PE"
+            sig.append({"symbol": r["symbol"], "side": side, "src": "big player flow", "time": r["hm"], "kind": "alert", "exch": r.get("exch"),
+                        "seg": "MCX" if r.get("exch") == "MCX" else "STOCK"})
+            inst.append({"symbol": r["symbol"], "side": side, "time": r["hm"], "why": f"🐋 {r.get('mult') or ''}× volume candle (proxy)"})
+    except Exception:
+        pass
+    for c in calls:
+        if c.get("status") in CH.OPEN_ST and SP.evid_family(c.get("source_label") or c.get("source")) == "flow":
+            inst.append({"symbol": c["symbol"], "side": c["side"], "time": c.get("time"), "why": f"{c.get('source_label') or c.get('source')} (OI / flow proxy)"})
+    early, rev = [], []
+    for a in PT.get("list") or []:
+        b = a.get("best") or {}
+        if b.get("status") == "FORMING" and b.get("dist", -99) >= -3:
+            early.append({"symbol": a["sym"], "side": "CE", "why": f"📐 {b['name']} forming · {b['dist']}% from breakout ₹{b['level']} · shape {b['score']}", "level": b["level"]})
+        elif b.get("status") == "BREAKOUT":
+            sig.append({"symbol": a["sym"], "side": "CE", "src": f"{b['name']} daily breakout", "time": None, "kind": "watch", "seg": "STOCK"})
+        elif b.get("status") == "FAILED":
+            rev.append({"symbol": a["sym"], "side": "PE", "why": f"📐 {b['name']} failed breakout"})
+    cr = {k: _CR.STATE.get(k) for k in ("level", "side", "signals")}
+    if cr.get("level") == "REVERSAL":
+        rev.insert(0, {"symbol": "NIFTY", "side": "CE" if cr.get("side") == "UP" else "PE", "why": (cr.get("signals") or [""])[0]})
+    for c in calls:
+        if c.get("status") in CH.OPEN_ST and CH.family(c.get("source_label") or c.get("source") or "") == "REV":
+            rev.append({"symbol": c["symbol"], "side": c["side"], "why": f"{c.get('source_label') or c.get('source')} at {c.get('time')}"})
+    full = STATE.get("full") or {}
+    secs = {x["sector"]: x.get("pct") or 0 for x in ((full.get("money") or {}).get("sectors") or []) if x.get("sector")}
+    try:
+        from krt.money import SECTOR as _SEC
+    except Exception:
+        _SEC = {}
+    cands = SP.consensus(sig, C.get("cands"), C.get("regime"), C.get("md"), secs, _SEC, CHF["tab"][1] or {})
+    ce = [x for x in cands if x["side"] == "CE" and x["score"] >= 70][:10]
+    pe = [x for x in cands if x["side"] == "PE" and x["score"] >= 70][:10]
+    hold = []
+    for p_ in (HD.get("picks") or [])[:10]:
+        hold.append({"symbol": p_.get("symbol"), "side": p_.get("side"), "why": f"{p_.get('name')} · score {p_.get('score')} · {p_.get('hold')}",
+                     "stop": p_.get("ul_sl"), "rec": ((HD.get("bt") or {}).get(f"{p_.get('engine')}|{p_.get('side')}") or {}).get("status")})
+    jack = [{"symbol": c["symbol"], "side": c["side"], "why": f"{c.get('source_label') or c.get('source')} · {c.get('time')}"} for c in calls
+            if "jackpot" in str(c.get("source_label") or c.get("source")).lower() and c.get("status") in CH.OPEN_ST][:8]
+    for x in (T10.get("live") or [])[:6]:
+        if x.get("good"):
+            jack.append({"symbol": x.get("symbol"), "side": x.get("side"), "why": f"🏆 Top-10 GOOD · {', '.join(x.get('names') or [])[:60]}"})
+    events = _spider_events(t)
+    srt = sorted(secs.items(), key=lambda kv: -kv[1])
+    mo = market_open(t)
+    acts = C.get("actionable") or []
+    cur = {"session": "open" if mo else "closed", "regime": (C.get("regime") or {}).get("code"), "regime_txt": (C.get("regime") or {}).get("txt"),
+           "crash": f"{cr.get('level')}|{cr.get('side')}" if cr.get("level") not in (None, "NONE") else None, "nifty_pct": MARKET.get("nifty_pct") or 0,
+           "sec_lead": list(srt[0]) if srt else None, "sec_lag": list(srt[-1]) if srt else None, "acts": acts,
+           "acts_st": {a["id"]: a.get("status") or "OPEN" for a in acts}, "acts_es": {a["id"]: (a.get("entry_state") or {}).get("s") for a in acts},
+           "notrade": C.get("no_trade"), "realised": (C.get("prot") or {}).get("realised", 0),
+           "events_soon": [e for e in events if e["bucket"] in ("1h", "12h")]}
+    prev = SPD["prev"]
+    msgs = SP.proactive(prev, cur, t) if prev else []
+    cur["notrade_said"] = prev.get("notrade_said") or any(m["kind"] == "notrade" for m in msgs)
+    if prev.get("day") == day:
+        pass
+    else:
+        cur["notrade_said"] = any(m["kind"] == "notrade" for m in msgs)
+    cur["day"] = day
+    SPD["prev"] = cur
+    if msgs:
+        try:
+            with _CL:
+                keys = set(d.get("spider_keys") or [])
+                feed = d.setdefault("spider_feed", [])
+                for m in msgs:
+                    if m["key"] in keys:
+                        continue
+                    keys.add(m["key"])
+                    m.update(id=f"{int(time.time() * 1000)}{len(feed)}", time=t.strftime("%H:%M"), date=day)
+                    feed.append(m)
+                    if m["level"] == "critical":
+                        try:
+                            from krt.notify import both as _nb
+                            _nb("🕸 " + m["text"], "spider|" + m["key"], True)
+                        except Exception:
+                            pass
+                d["spider_feed"] = feed[-200:]
+                d["spider_keys"] = list(keys)[-600:]
+                _S.dirty = True
+        except Exception:
+            traceback.print_exc()
+    feed = [m for m in (d.get("spider_feed") or []) if m.get("date", "") >= str((t - pd.Timedelta(days=2)).date())][-40:]
+    lat = sorted(x for x in lat if x >= 0)
+    out = {"time": t.strftime("%H:%M:%S"), "owner": SP.OWNER, "regime": C.get("regime"), "md": C.get("md"), "prot": C.get("prot"), "acts": acts,
+           "no_trade": C.get("no_trade"), "nifty_pct": MARKET.get("nifty_pct") or 0, "crash": cr, "sectors_top": srt,
+           "cands": cands[:30], "lists": {"top_ce": ce, "top_pe": pe, "early": early[:12], "reversal": rev[:10], "inst": inst[:10], "holding": hold,
+                                          "jackpot": jack[:10]},
+           "events": events, "event_note": SP.EVENT_NOTE, "feed": list(reversed(feed)),
+           "engines": [{"name": a, "src": b, "status": c} for a, b, c in SP.ENGINES],
+           "registry": {"modules": sorted({CH.sid(c) for c in (d.get("calls") or {}).values() if c.get("date", "") >= str((t - pd.Timedelta(days=30)).date())}),
+                        "signals_now": len(sig), "kinds": {k: sum(1 for x in sig if x["kind"] == k) for k in ("call", "alert", "watch")}},
+           "latency": {"data_age_s": C.get("data_age"), "cycle_ms": round((time.time() - t0) * 1000), "signal_to_call_s": lat[len(lat) // 2] if lat else None,
+                       "note": "data age = seconds since the last NIFTY tick · signal→call = median delay from the candle signal to the call today · Angel / Render limits apply"},
+           "rule": "Score = setup quality (NOT a win %) · Risk Guardian decides · auto-execution OFF · மனன் makes the final call"}
+    SPD.update(t=time.time(), d=out)
+    return out
+
+
+def spider_tick():
+    try:
+        s = spider_state()
+        return {"feed": s["feed"][:3], "regime": (s.get("regime") or {}).get("txt"), "n_ce": len(s["lists"]["top_ce"]), "n_pe": len(s["lists"]["top_pe"])}
     except Exception:
         return None
 
@@ -5741,6 +5895,19 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"err": str(e)[:120], "rows": []}))
+        if self.path == "/api/spider":
+            try:
+                return self._send(200, _json(spider_state()))
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(500, _json({"ok": False, "msg": str(e)[:200]}))
+        if self.path == "/api/spider/skills":
+            try:
+                from krt import spider as _SP
+                return self._send(200, _json(_SP.skills(CHF["tab"][1] or {})))
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(500, _json({"ok": False, "msg": str(e)[:200]}))
         if self.path == "/api/chief":
             try:
                 return self._send(200, _json(chief_state()))
@@ -5899,7 +6066,7 @@ class H(BaseHTTPRequestHandler):
                 _ap = alert_picks()
             except Exception:
                 _ap = {}
-            return self._send(200, _json({**TICK, "v": APP_VERSION, "crash": _cr, "big": _big, "rise": _rise, "aip": _aip, "picks": _ap, "md": master_dir(), "yl": _yl_cached(), "chief": _chief_tick(),
+            return self._send(200, _json({**TICK, "v": APP_VERSION, "crash": _cr, "big": _big, "rise": _rise, "aip": _aip, "picks": _ap, "md": master_dir(), "yl": _yl_cached(), "chief": _chief_tick(), "spider": spider_tick(),
                                           "sbusy": ({"s": int(time.time() - sb), "where": STB.get("where"), "lock": _lk} if sb and time.time() - sb > 20 else None),
                                           "lock": (_lk if _lk and _lk["s"] >= 15 else None)}))
         if self.path == "/api/status":
@@ -5990,6 +6157,14 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             return self._send(400, _json({"ok": False, "msg": "தவறான request"}))
 
+        if self.path == "/api/spider/ask":              # 🕸 "ஸ்பைடர், …" — deterministic Tamil answer from the live state
+            try:
+                from krt import spider as _SP
+                q = str(d.get("q") or "")[:300]
+                return self._send(200, _json({"ok": True, "q": q, "answer": _SP.answer(q, spider_state())}))
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(500, _json({"ok": False, "answer": f"பிழை: {str(e)[:120]}"}))
         if self.path == "/api/chief/approve":           # 🧭 V3: human approval of a challenger (recorded; never automatic)
             try:
                 from krt.calls import STORE as _S, CALLS_LOCK as _CL
