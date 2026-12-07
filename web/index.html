@@ -569,7 +569,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
   <section class="pane" id="p-lb" hidden></section>
   <section class="pane" id="p-mm" hidden></section>
   <section class="pane" id="p-cx" hidden></section>
-  <section class="pane" id="p-jv" hidden></section>
+  <section class="pane" id="p-jv" hidden><div id="jvTop"></div><div id="jvBody"></div></section>
   <section class="pane" id="p-tri" hidden></section>
   <section class="pane" id="p-cr" hidden></section>
   <section class="pane" id="p-dh" hidden></section>
@@ -2897,7 +2897,7 @@ async function jvFetch(){ const s=LAST_S||{}, J=s.jarvis||{}, r=(J.elite||[]).co
   try{ const q=await fetch(`/api/candles?symbol=${encodeURIComponent(r.symbol)}&tf=${JVTF}`,{cache:"no-store"}); const j=await q.json();
     JVK={key,t:Date.now(),c:j.ok?j.candles:[],err:j.ok?null:(j.msg||"candles not available")}; }catch(e){ JVK={key,t:Date.now(),c:[],err:String(e)}; }
   const box=document.getElementById("jvChartBox"); if(box) box.innerHTML=jvChart(r); }
-function jvPick(id){ JVSEL=id; JVK={}; $("p-jv").innerHTML=jarvisHTML(LAST_S); jvFetch(); }
+function jvPick(id){ JVSEL=id; JVK={}; $("jvBody").innerHTML=jarvisHTML(LAST_S); jvFetch(); }
 function jvTF(t){ JVTF=t; JVK={}; jvFetch(); const b=document.getElementById("jvChartBox"); if(b){ const s=LAST_S||{},J=s.jarvis||{},r=(J.elite||[]).concat(J.top||[]).find(x=>x.id===JVSEL); if(r) b.innerHTML=jvChart(r); } }
 function jvChart(r){
   let K=JVK.key===r.symbol+"|"+JVTF?(JVK.c||[]):[];
@@ -2963,7 +2963,7 @@ function whaleHTML(s){ const W=s.bigvol||{}, R=(W.rows||[]).filter(r=>WHF==="All
   const col=x=>x==="BUY"?"#22c55e":x==="SELL"?"#ef4444":"#f59e0b", dt=t=>{ try{ const d=new Date(t.replace(" ","T")+":00+05:30"); return d.toLocaleDateString("en-IN",{day:"2-digit",month:"short",timeZone:"Asia/Kolkata"})+" · "+d.toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kolkata"}); }catch(e){ return t; } };
   return `<div class="labbox" style="border:2px solid #38bdf8;font-size:12.5px"><h2>🐋 Big Players — who is buying / selling <small class="hint">whole F&O market + MCX · 5-min candles · ${esc(W.time||"waiting for market hours")} · ${W.scanned||0}/${W.universe||0} stocks scanned</small></h2>
    <div class="hint">${S.date?`${esc(S.date)}: <b style="color:#22c55e">🐋 ${S.buy||0} big BUY</b> · <b style="color:#ef4444">🐋 ${S.sell||0} big SELL</b> · <b style="color:#f59e0b">${S.absorb||0} absorb</b> · `:""}Big = 5-min volume ≥2.5× the 20-candle average (opening candle ignored) and the biggest of the last 20. BUY = candle closed in its top 40% → watch the CE · SELL = closed in its bottom 40% → watch the PE · ABSORB = big volume, price held.</div>
-   <div style="display:flex;gap:6px;margin:6px 0;flex-wrap:wrap">${["All","BUY","SELL","Stocks","Commodity"].map(m=>`<button class="pickbtn ${WHF===m?"on":""}" onclick="WHF='${m}';$('p-jv').innerHTML=jarvisHTML(LAST_S)">${m}</button>`).join("")}</div>
+   <div style="display:flex;gap:6px;margin:6px 0;flex-wrap:wrap">${["All","BUY","SELL","Stocks","Commodity"].map(m=>`<button class="pickbtn ${WHF===m?"on":""}" onclick="WHF='${m}';$('jvBody').innerHTML=jarvisHTML(LAST_S)">${m}</button>`).join("")}</div>
    ${(W.early||[]).length?`<div style="margin:6px 0;padding:6px;border:1px dashed #fde047;border-radius:8px"><b style="color:#fde047">⚡ EARLY — big volume building right now</b> <small class="hint">live quotes every minute · ${esc(W.early_time||"")} · not confirmed until the 5-min candle closes</small>
      ${simpleTbl((W.early||[]).slice(0,30),[["Date · seen",r=>`<b>${esc(dt(r.date+" "+r.time))}</b>`],["Stock",r=>`<b style="color:${col(r.side)}">⚡ ${esc(r.symbol)}</b>`],
        ["Side",r=>`<b style="color:${col(r.side)}">${r.side==="BUY"?"🟢 BUYING":"🔴 SELLING"}</b>`],["Last 2 min vol",r=>`<b>${r.mult}×</b> normal`],["Move",r=>`${r.move>0?"+":""}${r.move}% @ ₹${n2(r.price)}`],
@@ -3819,7 +3819,7 @@ function smHTML(s){ const M=s.smc||{}; if(M.err&&!(M.setups||[]).length&&!M.time
      ${x.strike_watch&&x.decision!=="DON'T TAKE"?`<div style="margin:3px 0;font-size:13px">👉 <b>${x.decision==="TAKE"?"BUY now":"If it confirms, BUY"}: ${esc(x.symbol)} ${n2(x.strike_watch.strike)} ${esc(x.side)}</b> <span class="hint">exp ${esc(x.strike_watch.expiry)} · lot ${x.strike_watch.lot??"–"} · nearest listed strike</span>${x.decision==="WAIT"&&x.zone?` <span class="hint">— only after price comes back to ${n2(x.zone.bot)}–${n2(x.zone.top)} and a ${x.side==="PE"?"red":"green"} 5-min candle closes</span>`:""}</div>`:""}
      ${p?`<div style="display:flex;gap:10px;flex-wrap:wrap"><span>Option ${esc(o.contract||"")}</span><span>premium entry <b>₹${n2(p.zone[0])}–${n2(p.zone[1])}</b></span><span class="dn">SL ₹${n2(p.sl)}</span><span class="up">T ₹${p.targets.map(n2).join(" / ")}</span><span>lot ${p.lot} · max loss <b class="${p.risk>2500?"dn":""}">₹${n2(p.risk)}</b></span><span class="hint">${esc(p.model)}</span></div>`:""}
      ${(x.veto||[]).length?`<div class="dn">⛔ ${x.veto.map(esc).join(" · ")}</div>`:""}
-     <a href="#" class="hint" onclick="SMOPEN['${esc(x.id)}']=!SMOPEN['${esc(x.id)}'];$('p-jv').innerHTML=jarvisHTML(LAST_S);return false">${open?"▲ hide":"▼ why — JARVIS explains"}</a>
+     <a href="#" class="hint" onclick="SMOPEN['${esc(x.id)}']=!SMOPEN['${esc(x.id)}'];$('jvBody').innerHTML=jarvisHTML(LAST_S);return false">${open?"▲ hide":"▼ why — JARVIS explains"}</a>
      ${open?`<div style="margin-top:4px">${(x.explain||[]).map(e=>`<div class="hint">• <b>${esc(e[0])}:</b> ${esc(e[1])}</div>`).join("")}<div class="hint">score: ${Object.entries(x.parts||{}).map(([k,v])=>`${esc(k)} ${v==null?"no data":v}`).join(" · ")}</div></div>`:""}</div>`; };
   const R=(M.rows||[]).filter(r=>SMF==="All"||(SMF==="Bullish"&&r.side==="BULL")||(SMF==="Bearish"&&r.side==="BEAR")||(SMF==="Fresh"&&r.fresh));
   return `<div class="labbox" style="border:2px solid #f472b6;font-size:12.5px"><div class="ctop"><h2>📐 SMC / ICT Sniper <small class="hint">liquidity sweep · BOS / CHOCH / MSS · FVG · order blocks · closed 5-min candles · scan ${esc(M.time||"waiting for market hours")} · ${M.scanned||0} symbols</small></h2></div>
@@ -3837,7 +3837,7 @@ function smHTML(s){ const M=s.smc||{}; if(M.err&&!(M.setups||[]).length&&!M.time
    <div style="margin-top:6px"><b>⭐ Best setups</b> <small class="hint">${take.length} TAKE · ${wait.length} waiting</small>${take.concat(wait).slice(0,8).map(card).join("")||'<div class="hint">NO TRADE — no setup has passed every step right now.</div>'}</div>
    <div class="labbox" id="smChartBox" style="margin-top:6px">${smChartBlock()}</div>
    <details style="margin-top:6px"><summary><b>🔥 Live pattern scanner</b> <small class="hint">${R.length} patterns</small></summary>
-     <div style="display:flex;gap:4px;margin:4px 0">${["All","Bullish","Bearish","Fresh"].map(m=>`<button class="pickbtn ${SMF===m?"on":""}" onclick="SMF='${m}';$('p-jv').innerHTML=jarvisHTML(LAST_S)">${m}</button>`).join("")}</div>
+     <div style="display:flex;gap:4px;margin:4px 0">${["All","Bullish","Bearish","Fresh"].map(m=>`<button class="pickbtn ${SMF===m?"on":""}" onclick="SMF='${m}';$('jvBody').innerHTML=jarvisHTML(LAST_S)">${m}</button>`).join("")}</div>
      ${simpleTbl(R.slice(0,80),[["Time",r=>esc(String(r.ts).slice(5))],["Symbol",r=>`<b style="cursor:pointer" onclick="smPick('${esc(r.symbol)}')">${esc(r.symbol)}</b>`],["Pattern",r=>`<b class="${r.side==="BULL"?"up":"dn"}">${esc(r.pattern)}</b>${r.fresh?" 🆕":""}`],["TF",r=>r.tf],["Level",r=>n2(r.level)],["Trend",r=>esc(r.trend||"–")]],r=>r.side==="BULL"?"uprow":"slrow")}</details>
    <details style="margin-top:6px"><summary><b>⛔ Rejected signals</b> <small class="hint">${(M.rejected||[]).length} — exactly why each was skipped</small></summary>
      ${simpleTbl(M.rejected||[],[["Time",r=>esc(String(r.ts).slice(5))],["Setup",r=>`${esc(r.symbol)} ${esc(r.side)} · ${esc(r.kind)}`],["State",r=>esc(r.state)],["Why",r=>`<span class="hint">${esc(r.why)}</span>`]])}</details>
@@ -4024,7 +4024,7 @@ function jarvisHTML(s){
       ["Entry",r=>r.entry_px!=null?`₹${n2(r.entry_px)} <small class="hint">${esc(r.entry_time)}</small>`:`zone ₹${n2(r.orig.zone[0])}–${n2(r.orig.zone[1])}`],["LTP",r=>`₹${n2(r.ltp)}`],["SL",r=>`₹${n2(r.sl)}`],
       ["Targets",r=>r.orig.targets.map((t,i)=>`${n2(t)}${r.hits.some(h=>h.startsWith("T"+(i+1)+" "))?" ✅":""}`).join(" / ")],["P/L lot",r=>`<b class="${(r.pnl||0)>=0?"up":"dn"}">${rs(r.pnl)}</b>`]]):'<div class="hint">No live JARVIS call.</div>'}</div>
    <div class="labbox"><h2>📊 JARVIS performance — verified, after costs</h2>
-    <div style="display:flex;gap:6px;margin-bottom:6px">${[["day","Today"],["week","Week"],["month","Month"],["all","All"]].map(([k,l])=>`<button class="pickbtn ${JVPER===k?"on":""}" onclick="JVPER='${k}';$('p-jv').innerHTML=jarvisHTML(LAST_S);jvFetch()">${l}</button>`).join("")}</div>
+    <div style="display:flex;gap:6px;margin-bottom:6px">${[["day","Today"],["week","Week"],["month","Month"],["all","All"]].map(([k,l])=>`<button class="pickbtn ${JVPER===k?"on":""}" onclick="JVPER='${k}';$('jvBody').innerHTML=jarvisHTML(LAST_S);jvFetch()">${l}</button>`).join("")}</div>
     <div style="display:flex;gap:6px;flex-wrap:wrap">${card("Total calls",P.total??0)}${card("Triggered",P.triggered??0)}${card("Wins / losses",`${P.wins??0} / ${P.losses??0}`)}${card("Win rate",P.win_rate!=null?P.win_rate+"%":"–")}${card("Profit factor",P.pf??"–")}${card("Expectancy",rs(P.expectancy),(P.expectancy||0)>=0?"up":"dn")}${card("Max drawdown",P.max_dd?"−₹"+n2(P.max_dd):"–","dn")}${card("Net after costs",rs(P.net),(P.net||0)>=0?"up":"dn")}</div>
     <div class="hint">Avg win ${rs(P.avg_win)} · avg loss ${rs(P.avg_loss)} · avg planned RR 1:${P.avg_rr??"–"} · gross ${rs(P.gross)} · not triggered ${P.not_triggered??0} · invalidated ${P.invalidated??0}. Counted only when the entry actually filled (simulated on live option prices) — touching a target without an entry is not a win.</div>
     ${["by_side","by_type","by_regime"].map(k=>Object.keys(P[k]||{}).length?`<div class="hint">${k==="by_side"?"CE / PE":k==="by_type"?"Stock / Index / MCX":"Regime"}: ${Object.entries(P[k]).map(([a,b])=>`${esc(a)} ${b.n} calls · ${b.win}% · ${rs(b.net)}`).join(" | ")}</div>`:"").join("")}</div>
@@ -4072,6 +4072,23 @@ async function s4Fetch(){ try{ const j=await (await fetch("/api/s4",{cache:"no-s
 setTimeout(s4Fetch,3000); setInterval(()=>{ const p=$("p-jv"); if(p&&!p.hidden) s4Fetch(); },15000);
 /* 📦 v169 HOLDING (1–4 weeks · F&O stock options) — KRT Master Holding V1.0 + World-Class Holding V3.0 engines */
 let HDV=null, HDD=null;
+/* v177: 🟡 TAKE ONLY YELLOW + 🧭 Chief Trader V3 live at the top of the JARVIS tab (moved off the Command Center) */
+(function(){ const mv=()=>{ const top=$("jvTop"), y=$("ylBar"), c=$("chiefBox"); if(top&&y&&c&&y.parentNode!==top){ top.appendChild(y); top.appendChild(c); y.style.position="static"; } };
+  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",mv); else mv(); })();
+/* 🕸 v177 suggested calls (every 5 min) */
+const SGC={"OPEN":"#f97316","T1 HIT":"#16a34a","T2 HIT":"#15803d","SL HIT":"#dc2626","T1 then SL→entry":"#64748b","EXIT 15:20":"#475569"};
+function sugCard(x){ const T=x.targets||[], col=SGC[x.status]||"#475569";
+  return `<div class="rrow${x.status==="OPEN"?" esring":""}" style="padding:6px;margin-top:5px;border:2px solid ${col}">
+   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><b class="${x.side==="CE"?"up":"dn"}">🟠 BUY ${esc(x.symbol)} ${n2(x.strike)} ${esc(x.side)}</b>
+    <span><small class="hint">${esc(x.date||"")} 🕒 ${esc(x.time||"")}</small> <b style="background:${col};color:#fff;border-radius:6px;padding:0 7px">${esc(x.status)}</b> ${x.pnl!=null?`<b class="${x.pnl>=0?"up":"dn"}">${x.pnl>=0?"+":"−"}₹${n2(Math.abs(x.pnl))}</b>`:""}</span></div>
+   <div style="font-size:12.5px">${esc(x.expiry||"")} · Entry ₹${n2(x.entry)} · SL <span class="dn">₹${n2(x.sl)}</span> · T ${T.slice(0,3).map(n2).join(" / ")} · now ₹${n2(x.ltp)} · lot ${x.lot} · 1-lot risk ₹${n2(x.risk)}</div>
+   <div class="hint">${esc(x.source||"")} · score ${x.score} (quality, not win %) · ${esc(x.how||"")}${(x.agree||[]).length>1?` · ${x.agree.length} strategies agree`:""}</div>
+   ${x.status==="OPEN"&&x.token?`<div>${paperOpt({symbol:x.symbol,side:x.side,strike:x.strike,expiry:x.expiry,contract:x.contract,token:x.token,exch:x.exch,lot:x.lot,ltp:x.entry,sl:x.sl,from_src:"🕸 Spider suggest",src_modules:["Spider suggest"]})}</div>`:""}</div>`; }
+function sugBlock(G,full){ if(!G) return ""; const T=G.today||[], R=G.record||{};
+  return `<div style="margin-top:6px"><b style="color:#fdba74">🟠 Suggested calls — every 5 min</b> <small class="hint">today ${T.length} · all closed: ${R.n||0} · ${R.wins||0} wins · net <span class="${(R.net||0)>=0?"up":"dn"}">${(R.net||0)>=0?"+":"−"}₹${n2(Math.abs(R.net||0))}</span> · last check ${esc(G.slot||"–")}</small>
+   ${T.length?T.slice(0,full?20:3).map(sugCard).join(""):`<div class="hint">இந்த 5 நிமிஷத்துல ₹2,500 risk-க்குள்ள, score 75+ ஆன setup இல்லை — அடுத்த 5 நிமிஷம் பாக்கறேன்.</div>`}
+   ${full&&(G.history||[]).length?`<details><summary style="cursor:pointer">📜 earlier suggestions (${G.history.length})</summary>${G.history.map(sugCard).join("")}</details>`:""}
+   <div class="hint">${esc(G.rule||"")}</div></div>`; }
 /* ───────── 🕸 v175 KRT SPIDER WEB AI — personal Tamil assistant for மனன் (proactive messages on real state changes + "ஸ்பைடர், …" questions).
    Voice: browser Tamil TTS / speech-to-text where the phone supports it. Settings are per phone. Never places orders. ───────── */
 let SPS=null, SPSEEN=null;
@@ -4089,12 +4106,13 @@ function spRender(){ const el=$("spiderBox"); if(!el) return; const S=SPS||{}, R
     <span style="font-size:12px"><label><input type="checkbox" ${SPV.on?"checked":""} onchange="SPV.on=this.checked;spvSave()"> 🔊</label> ${sel("lang",[["ta","தமிழ்"],["en","English"]])} ${sel("mode",[["all","எல்லா முக்கிய updates"],["critical","Critical மட்டும்"],["silent","Silent"]])}</span></div>
    <div class="hint">${esc(R.txt||"")} · NIFTY ${S.nifty_pct!=null?(S.nifty_pct>=0?"+":"")+Number(S.nifty_pct).toFixed(2)+"%":"–"} · Top CE ${(L.top_ce||[]).length} · Top PE ${(L.top_pe||[]).length} · early ${(L.early||[]).length}${S.latency&&S.latency.data_age_s!=null?` · data ${S.latency.data_age_s}s`:""}</div>
    ${spFeed(S.feed,4)||`<div class="hint" style="margin:4px 0">புது update இல்லை — market-ல உண்மையா ஏதாவது மாறினா உடனே சொல்றேன்.</div>`}
+   ${sugBlock(S.sugg,false)}
    <div style="display:flex;gap:6px;margin-top:6px"><input id="spQ" placeholder="ஸ்பைடர்-கிட்ட கேளுங்க… (உதா: பெஸ்ட் CE call என்ன?)" onkeydown="if(event.key==='Enter')spAsk()" style="flex:1;min-width:0;padding:6px 9px;border-radius:9px;border:1px solid #475569;background:#0f172a;color:#e2e8f0">
     <button onclick="spMic()" title="பேசுங்க" style="padding:4px 10px;border-radius:9px">🎤</button><button onclick="spAsk()" style="padding:4px 12px;border-radius:9px;background:#6366f1;color:#fff;border:0">கேள்</button></div>
    <div>${["மார்க்கெட் எப்படி இருக்கு?","பெஸ்ட் CE call என்ன?","PE side setup இருக்கா?","எந்த sector strong?","reversal ஆகுதா?","institutional activity எங்க?","இன்னைக்கு trade எடுக்கலாமா இல்ல skip?","இன்றைய risk","events"].map(chip).join("")}</div>
    <div id="spA"></div></div>`; }
 async function spAsk(q){ q=q||(($("spQ")||{}).value||"").trim(); if(!q) return; const a=$("spA"); if(a) a.innerHTML=`<div class="hint">🕸 யோசிக்கிறேன்…</div>`;
-  try{ const j=await (await fetch("/api/spider/ask",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({q})})).json();
+  try{ const j=await post("/api/spider/ask",{q});
     if(a) a.innerHTML=`<div style="margin-top:5px;padding:6px 9px;border-radius:9px;background:#1e1b4b;font-size:13.5px"><small class="hint">நீங்க: ${esc(q)}</small><br>🕸 ${esc(j.answer||"")}</div>`; spSpeak(j.answer,true); }catch(e){ if(a) a.innerHTML=`<div class="hint">பிழை: ${esc(String(e))}</div>`; } }
 function spMic(){ const R=window.SpeechRecognition||window.webkitSpeechRecognition; if(!R){ toast("இந்த browser-ல voice input இல்லை — type பண்ணுங்க"); return; }
   try{ const r=new R(); r.lang=SPV.lang==="ta"?"ta-IN":"en-IN"; r.interimResults=false; r.onresult=e=>{ const t=e.results[0][0].transcript; const q=$("spQ"); if(q) q.value=t; spAsk(t); }; r.onerror=e=>toast("🎤 "+(e.error||"error")); r.start(); toast("🎤 பேசுங்க…"); }catch(e){ toast("🎤 "+e); } }
@@ -4120,6 +4138,7 @@ function spwHTML(S){ if(!S) return ""; const L=S.lists||{}, LT=S.latency||{}, RG
    <div class="hint">${esc(S.rule||"")}</div>
    <div class="hint">⏱ cycle ${LT.cycle_ms??"–"} ms · data age ${LT.data_age_s??"–"} s · signal→call ${LT.signal_to_call_s!=null?LT.signal_to_call_s+" s":"–"} · ${esc(LT.note||"")}</div>
    <div class="hint">🔗 registry: ${(RG.modules||[]).length} strategy modules seen in 30 days (new ones join automatically) · signals now: ${RG.signals_now||0} (calls ${(RG.kinds||{}).call||0} · alerts ${(RG.kinds||{}).alert||0} · watch ${(RG.kinds||{}).watch||0})</div>
+   ${sugBlock(S.sugg,true)}
    <div style="display:flex;gap:12px;flex-wrap:wrap">${spList("🟢 TOP CE SETUPS",L.top_ce,spCand)}${spList("🔴 TOP PE SETUPS",L.top_pe,spCand)}</div>
    <div style="display:flex;gap:12px;flex-wrap:wrap">${spList("🔭 EARLY BREAKOUT RADAR",L.early,spSimple)}${spList("🔄 REVERSAL RADAR",L.reversal,spSimple)}${spList("🐋 INSTITUTIONAL ACTIVITY RADAR (proxy)",L.inst,spSimple)}</div>
    <div style="display:flex;gap:12px;flex-wrap:wrap">${spList("📦 HOLDING OPPORTUNITIES",L.holding,spSimple)}${spList("💰 JACKPOT WATCHLIST",L.jackpot,spSimple)}
@@ -4154,7 +4173,7 @@ function patCard(a,i){ const p=a.best; if(!p) return ""; const pl=p.plan||{}, sc
    <div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;align-items:center">
      <span style="border:1px solid ${col};color:${col};background:${col}14;border-radius:20px;padding:2px 12px;font-weight:700">↗ ${esc(p.name)} · ${st==="BREAKOUT"?"Breakout":st==="FORMING"?"Forming":st==="EXTENDED"?"Extended":"Failed"}</span>
      <span style="background:#f1f5f9;border-radius:20px;padding:2px 10px;font-size:12px">${sc>=80?"Good":sc>=60?"Fair":"Weak"} shape <b>${sc}</b> <span style="letter-spacing:-1px">${"▮".repeat(Math.round(sc/10))}<span style="color:#cbd5e1">${"▮".repeat(10-Math.round(sc/10))}</span></span></span></div>
-   <div style="display:flex;justify-content:space-between;margin-top:8px"><div>${symIcon(a.sym,30)} <b style="font-size:18px">${esc(a.sym)}</b> <small style="border:1px solid #cbd5e1;border-radius:8px;padding:0 6px">NSE</small></div>
+   <div style="display:flex;justify-content:space-between;margin-top:8px"><div style="cursor:pointer" onclick="patChart('${esc(a.sym)}')" title="open chart">${symIcon(a.sym,30)} <b style="font-size:18px;text-decoration:underline">${esc(a.sym)}</b> <small style="border:1px solid #cbd5e1;border-radius:8px;padding:0 6px">NSE</small></div>
      <div style="text-align:right"><b style="font-size:20px">₹${n2(a.close)}</b><div style="font-size:11px;color:#64748b">Last, ${esc(a.date||"")}</div></div></div>
    <div style="display:flex;justify-content:space-between;margin:6px 0"><span style="background:${p.dist>=0?"#dcfce7":"#e0e7ff"};color:${p.dist>=0?"#15803d":"#1d4ed8"};border-radius:14px;padding:2px 10px;font-weight:700;font-size:12.5px">${p.dist>=0?"▲":"▼"} ${Math.abs(p.dist)}% ${p.dist>=0?"above":"below"} breakout</span><span style="background:#f1f5f9;border-radius:14px;padding:2px 10px;font-size:12px">1D · Daily</span></div>
    ${patMini(a,p)}
@@ -4166,11 +4185,16 @@ function patCard(a,i){ const p=a.best; if(!p) return ""; const pl=p.plan||{}, sc
    <div style="margin-top:6px">${(p.chips||[]).map(c=>`<span style="display:inline-block;margin:2px 3px;padding:2px 10px;border-radius:14px;font-size:12px;background:${c.startsWith("↗")?"#dcfce7":c.startsWith("▮")?"#e0f2fe":c.startsWith("▲")?"#ffedd5":"#f1f5f9"}">${esc(c)}</span>`).join("")}${a.trend?`<span style="display:inline-block;margin:2px 3px;padding:2px 10px;border-radius:14px;font-size:12px;background:#fee2e2">Trend resistance ₹${n2(a.trend.now)} · +${a.trend.pct}%</span>`:""}</div>
    <div style="font-size:12.5px;margin-top:6px"><b>${st==="FORMING"?`Breaks out on a daily close above ₹${n2(p.level)}.`:st==="BREAKOUT"?`Broke out ${p.since} candle${p.since>1?"s":""} ago — retest of ₹${n2(p.level)} is the safer entry.`:st==="EXTENDED"?"Already far from the breakout — don't chase, wait for a retest.":"Fell back below the level — failed."}</b>
      <span style="color:#64748b">${p.kind==="cup"?`Cup ${p.depth}% deep · handle ${p.handle} candles${p.vdry!=null?` · handle volume ${Math.round(p.vdry*100)}% of cup`:""}.`:`${p.touch_top} touches at the top · ${p.touch_bot} at the bottom${p.retest_i!=null?" · retest held":""}.`}</span></div>
+   <div style="margin-top:6px;padding:6px 8px;border-radius:10px;background:${st==="BREAKOUT"?"#fff7ed":st==="FORMING"?"#eff6ff":"#f8fafc"};font-size:12.5px">
+     <b>👉 Entry plan:</b> ${st==="FORMING"?`daily candle ₹${n2(p.level)}-க்கு மேல <b>close</b> ஆகட்டும் → அடுத்த நாள் ₹${n2(p.level)}–₹${n2(p.level*1.01)} zone-ல retest hold ஆனா CE entry · SL ₹${n2(pl.stop)} (daily close கீழ) · target ₹${n2(pl.target)}. Close இல்லாம entry வேண்டாம்.`
+       :st==="BREAKOUT"?`breakout ஆயிடுச்சு — ₹${n2(p.level)}–₹${n2(p.level*1.015)} retest zone-க்கு வந்து hold ஆனா entry (chase இல்லை) · SL ₹${n2(pl.stop)} · target ₹${n2(pl.target)}. Price ${p.dist}% மேல இருக்கு${p.dist>3?" — காத்திருங்க":""}.`
+       :st==="EXTENDED"?`ரொம்ப மேல போயிடுச்சு (${p.dist}%) — இப்போ entry வேண்டாம்; ₹${n2(p.level)} retest வரைக்கும் காத்திருங்க.`:`level-க்கு கீழ fail ஆயிடுச்சு — CE வேண்டாம்.`}</div>
    ${BT.n?`<div style="font-size:11.5px;color:#475569;margin-top:3px">📊 past ${esc(p.name)} breakouts (all F&O stocks, walk-forward): ${BT.n} · target first ${BT.win??"–"}% (${BT.target}✓/${BT.stop}✗ in ${BT.horizon} days) · avg ${BT.avg_r}R — base rate, not a promise</div>`:""}
    ${o?`<div style="margin-top:6px;padding:6px 8px;border-radius:10px;background:${o.risk_ok?"#f0fdf4":"#fef2f2"};font-size:12.5px">🎯 <b>${esc(a.sym)} ${n2(o.strike)} CE</b> ${esc(o.expiry||"")} (${esc(o.pick||"")}) · entry ₹${n2(o.entry)} · SL ₹${n2(o.sl)} · T1 ₹${n2(o.t1)} · T2 ₹${n2(o.t2)} · lot ${o.lot} · 1-lot risk ₹${n2(o.risk_lot)} ${o.risk_ok?"✅":"⚠ above ₹2,500 — too big for 1 lot"}
      <div>${paperOpt({symbol:a.sym,side:"CE",strike:o.strike,expiry:o.expiry,contract:o.contract,token:o.token,exch:o.exch,lot:o.lot,ltp:o.entry,sl:o.sl,from_src:"📐 Pattern",src_modules:["Patterns"]})}</div></div>`:a.opt_why?`<div style="font-size:11.5px;color:#64748b">option: ${esc(a.opt_why)}</div>`:""}
-   <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:8px;border-top:1px solid #e2e8f0;padding-top:8px">${a.daily?`<button onclick="patOpen('${id}')" style="background:#0f172a;color:#fff;border:0;border-radius:18px;padding:6px 16px;font-weight:700">📈 Open on chart</button>`:`<button onclick="lkGo&&lkGo('${esc(a.sym)}')" style="background:#0f172a;color:#fff;border:0;border-radius:18px;padding:6px 16px;font-weight:700">📈 Chart Room</button>`}</div>
+   <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:8px;border-top:1px solid #e2e8f0;padding-top:8px"><button onclick="patChart('${esc(a.sym)}')" style="background:#e2e8f0;color:#0f172a;border:0;border-radius:18px;padding:6px 14px;font-weight:700">🔎 Chart Room</button>${a.daily?`<button onclick="patOpen('${id}')" style="background:#0f172a;color:#fff;border:0;border-radius:18px;padding:6px 16px;font-weight:700">📈 Open on chart</button>`:`<button onclick="lkGo&&lkGo('${esc(a.sym)}')" style="background:#0f172a;color:#fff;border:0;border-radius:18px;padding:6px 16px;font-weight:700">📈 Chart Room</button>`}</div>
    <div id="${id}c"></div></div>`; }
+function patChart(sym){ try{ goTab("cr"); const q=$("lkq"); if(q) q.value=sym; setTimeout(()=>lkGo(sym),120); }catch(e){} }
 function patOpen(id){ const a=PTO[id], el=$(id+"c"); if(!a||!el) return; el.innerHTML=el.innerHTML?"":patDaily(a); }
 function patDaily(a){ const D=(a.daily||[]).slice(-200), off=(a.daily||[]).length-D.length; if(D.length<20) return "";
   const W=900, H=360, VH=60, RM=70, p=a.best||{}, tr=a.trend;
@@ -4192,7 +4216,7 @@ function patDaily(a){ const D=(a.daily||[]).slice(-200), off=(a.daily||[]).lengt
 function patternsHTML(P){ if(!P) return ""; const L=(P.list||[]).filter(a=>PTF==="ALL"||a.best.status===PTF), BT=P.bt||{};
   const btn=(k,t)=>`<button onclick="PTF='${k}';$('p-pat').innerHTML=patternsHTML(PTD)" style="margin:2px;padding:3px 10px;border-radius:12px;border:1px solid #475569;background:${PTF===k?"#2563eb":"transparent"};color:#fff">${t}</button>`;
   const n=k=>(P.list||[]).filter(a=>a.best.status===k).length;
-  return `<div class="cpbox"><h3 style="margin:0">📐 Daily chart patterns — F&O stocks <small class="hint">${esc(P.time||"loading…")} · ${(P.list||[]).length} stocks</small></h3>
+  return `<div class="cpbox"><h3 style="margin:0">📐 Daily chart patterns — F&O stocks <small class="hint">${esc(P.time||(P.busy?"scanning…":"loading… (first scan ~3 min after a restart)"))} · ${(P.list||[]).length} stocks${P.src?` · data: ${esc(P.src)}`:""}</small></h3>
    <div class="hint">${esc(P.rule||"")}</div>
    ${Object.keys(BT).length?`<div style="margin:4px 0">📊 Walk-forward base rate: ${Object.entries(BT).map(([k,v])=>`<b>${k==="cup"?"Cup & Handle":"Range box"}</b> ${v.n} breakouts · target first ${v.win??"–"}% · avg ${v.avg_r??"–"}R`).join(" · ")}</div>`:""}
    <div>${btn("ALL","All")}${btn("BREAKOUT",`🟢 Breakout (${n("BREAKOUT")})`)}${btn("FORMING",`🔵 Forming (${n("FORMING")})`)}${btn("EXTENDED",`🟠 Extended (${n("EXTENDED")})`)}</div>
@@ -4245,6 +4269,10 @@ function v3HTML(A){ if(!A||!A.groups) return `<div class="cempty">no audit</div>
      ${(A.gap.worst||[]).map(g=>`<div class="hint">${esc(g.date)} ${esc(g.symbol)} (${esc(g.source)}) SL ₹${n2(g.sl)} → exit ₹${n2(g.exit)} · extra ₹${n2(g.extra)}</div>`).join("")}</div>
    <div class="nsub">⚠ <b>Oversized:</b> ${A.oversize.n} calls had worst-entry risk &gt; ₹2,500 — together <b class="${A.oversize.gross>=0?"up":"dn"}">₹${n2(A.oversize.gross)}</b> gross. V3 Risk Manager now vetoes these (MCX too). · <b>Repeats:</b> ${A.dups} calls repeated the same symbol + side on the same day.</div>
    <h4>Daily P/L after costs</h4><div style="display:flex;align-items:center;gap:2px;height:120px">${D.map(d=>`<div title="${d.date} gross ${d.gross} · net ${d.net}" style="flex:1;display:flex;flex-direction:column;justify-content:center;height:120px"><div style="height:${Math.abs(d.net)/mx*55}px;background:${d.net>=0?"#16a34a":"#dc2626"};${d.net>=0?"margin-bottom:auto;margin-top:"+(60-Math.abs(d.net)/mx*55)+"px":"margin-top:60px"}"></div></div>`).join("")}</div>
+   <h4>🧭 V3 Chief ACTIONABLE calls (strict) — ${(A.chief_calls||[]).length}</h4>
+   ${(A.chief_calls||[]).length?`<table class="tbl" style="width:100%;font-size:12px"><tr><th>Date</th><th>Time</th><th>Call</th><th>Entry / SL</th><th>Score</th><th>Risk</th></tr>${A.chief_calls.map(c=>`<tr><td>${esc(c.date)}</td><td>${esc(c.time)}</td><td class="${c.side==="CE"?"up":"dn"}">${esc(c.symbol)} ${n2(c.strike)} ${esc(c.side)}</td><td>₹${n2(c.entry)} / ₹${n2(c.sl)}</td><td>${c.score}</td><td>₹${n2(c.risk)}</td></tr>`).join("")}</table>`:`<div class="hint">none yet — the strict layer has not found a call that passes everything.</div>`}
+   <h4>🟠 Spider SUGGESTED calls (every 5 min) — date · time · result</h4>
+   ${(A.sugg||[]).length?`<table class="tbl" style="width:100%;font-size:12px"><tr><th>Date</th><th>Time</th><th>Call</th><th>Entry / SL / T1</th><th>Risk</th><th>Status</th><th>P/L 1 lot</th><th>From</th></tr>${A.sugg.map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.time)}</td><td class="${x.side==="CE"?"up":"dn"}">${esc(x.symbol)} ${n2(x.strike)} ${esc(x.side)}</td><td>₹${n2(x.entry)} / ₹${n2(x.sl)} / ₹${n2((x.targets||[])[0])}</td><td>₹${n2(x.risk)}</td><td><b>${esc(x.status)}</b></td><td class="${(x.pnl||0)>=0?"up":"dn"}">${x.pnl!=null?(x.pnl>=0?"+":"−")+"₹"+n2(Math.abs(x.pnl)):"–"}</td><td><small>${esc(x.source||"")}</small></td></tr>`).join("")}</table>`:`<div class="hint">no suggestion yet — they start in the next market session (every 5 min).</div>`}
    <h4>📚 Strategy table (stable ids, after costs)</h4>
    <table class="tbl" style="width:100%;font-size:11.5px"><tr><th>Strategy id</th><th>Family</th><th>All</th><th>Last 10</th><th>Last 30</th><th>PF</th><th>Exp ₹/call</th><th>Avg R</th><th>Max DD</th><th>L-streak</th><th>V3</th></tr>
    ${(A.table||[]).map(r=>{ const a=r.all||{}, f=v=>v&&v.n?`<span class="${(v.net||0)>=0?"up":"dn"}">${v.net>=0?"+":"−"}₹${n2(Math.abs(v.net))}</span> <small>(${v.n})</small>`:"–";
@@ -4843,7 +4871,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v176";
+const APPV="v177";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -5352,7 +5380,7 @@ function render(s){
   try{ $("p-mn").innerHTML = SX("mannanHTML",()=>mannanHTML(s)); }catch(e){ console.error(e); }
   try{ $("p-dsk").innerHTML = SX("dskHTML",()=>dskHTML(s)); }catch(e){ console.error(e); }
   try{ $("p-ofp").innerHTML = SX("fpGroup",()=>fpGroup(s)); }catch(e){ console.error(e); }
-  try{ const jv_=$("p-jv"); if(jv_&&!(document.activeElement&&document.activeElement.id==="jvQ")){ jv_.innerHTML = SX("jarvisHTML",()=>jarvisHTML(s)); if(!jv_.hidden) jvFetch(); } }catch(e){ console.error(e); }
+  try{ const jv_=$("p-jv"); if(jv_&&!(document.activeElement&&document.activeElement.id==="jvQ")){ $("jvBody").innerHTML = SX("jarvisHTML",()=>jarvisHTML(s)); if(!jv_.hidden) jvFetch(); } }catch(e){ console.error(e); }
   try{ $("crashBar").innerHTML = crashHTML(s); }catch(e){ console.error(e); }      /* "fp" = பழைய 🐘 OI Footprint tab — இது ofp */
   try{ if(!document.activeElement||!["labSym","labLvl"].includes(document.activeElement.id)) $("p-lab").innerHTML = SX("labHTML",()=>labHTML(s)); }catch(e){ console.error(e); }
   try{ LAST_S=s; regCalls(s.full); renderMood(s); renderBell(); trendTopCall(s); const _T=[...(((s.full||{}).tracking||{}).today||[]),...((s.mcx||{}).calls||[]).filter(c=>c.date===String(s.now||"").slice(0,10))];

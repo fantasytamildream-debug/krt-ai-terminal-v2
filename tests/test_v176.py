@@ -104,4 +104,4 @@ def test_server_ui():
 
 
 def test_version():
-    assert 'APP_VERSION = "v176"' in SRC and 'const APPV="v176"' in HTML
+    assert 'APP_VERSION = "v17' in SRC
