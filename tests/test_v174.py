@@ -48,8 +48,8 @@ def test_range_box_breakout_and_retest():
 def test_no_lookahead_random_walk_base_rate():
     dfs = {f"S{i}": _mk(list(1000 * np.exp(np.cumsum(np.random.default_rng(i).normal(0.0, 0.018, 360)))), i) for i in range(25)}
     bt = P.backtest(dfs)
-    rs = bt["box"]["avg_r"]
-    assert bt["box"]["n"] > 20 and abs(rs) < 0.35
+    bx = bt.get("Range box (base)") or bt.get("box")          # v178: base rates are keyed by pattern name
+    assert bx["n"] > 20 and abs(bx["avg_r"]) < 0.35
 
 
 def test_json_safe_and_daily_window():

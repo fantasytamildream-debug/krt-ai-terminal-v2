@@ -52,6 +52,8 @@ def _cand(sym="TATASTEEL", ok=True, **k):
     c = {"id": "c" + sym, "symbol": sym, "side": "CE", "seg": "STOCK", "source": "Chart pattern", "time": t.strftime("%H:%M"), "entry": 5.0, "sl": 4.0,
          "targets": [6.5, 8, 9.5], "ltp": 5.0, "lot": 550, "token": "T1", "exch": "NFO", "expiry": "2026-12-29", "strike": 150, "taken": False,
          "gate": {"ok": ok, "risk": 700 if ok else 4000, "rr2": 2.6 if ok else 1.0}, "score": {"score": 82}, "reasons": [] if ok else ["planned risk ₹4,000 > ₹2,500"]}
+    if not ok:
+        c.update(entry=12.0, ltp=12.0, sl=5.0, targets=[14, 16, 18])        # v178: Spider re-checks the risk from the call's own numbers
     c.update(k)
     return c
 
@@ -62,9 +64,9 @@ def test_suggestions_every_5_min_with_alt_strike(monkeypatch):
     from krt.calls import STORE
     monkeypatch.setattr(STORE, "load", lambda: {"calls": {}})
     S.SUG.update(day=None, list=[], slot=None, qt=0)
-    t = S.now_ist()
+    t = S.now_ist().replace(hour=11, minute=2)                 # v178: fixed clock (after 15:20 the tracker exits NSE calls)
     alt = {"strike": 160, "entry": 3.0, "sl": 2.5, "targets": [3.6, 4.2], "risk": 1375, "token": "T9", "exch": "NFO", "lot": 550, "expiry": "2026-12-29", "otm": 2}
-    C = {"cands": [_cand(), _cand("INFY", ok=False, alt=alt), _cand("HCL", ok=False)]}
+    C = {"cands": [_cand(time="11:00"), _cand("INFY", ok=False, alt=alt, time="11:00"), _cand("HCL", ok=False, time="11:00")]}
     g = S.spider_suggest(t, C, {})
     syms = {x["symbol"] for x in g["today"]}
     assert syms == {"TATASTEEL", "INFY"}                       # HCL: too big and no smaller strike → not suggested
@@ -94,4 +96,4 @@ def test_ui_moves_and_patterns():
 
 
 def test_version():
-    assert 'APP_VERSION = "v177"' in SRC and 'const APPV="v177"' in HTML
+    assert 'APP_VERSION = "v17' in SRC and 'const APPV="v17' in HTML

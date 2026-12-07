@@ -239,6 +239,7 @@ def proactive(prev, cur, now):
 
 # ─────────────────────────── "ஸ்பைடர், …" answers ───────────────────────────
 INTENTS = [
+    ("which_call", ("எந்த call", "entha call", "which call", "call sollu", "call சொல்லு", "எது எடுக்க", "edhu eduka", "high win", "silver", "நல்ல call")),
     ("market", ("market எப்படி", "மார்க்கெட் எப்படி", "market how", "market now", "market eppadi", "market epdi", "how is market")),
     ("best_ce", ("best ce", "பெஸ்ட் ce", "ce call", "top ce", "ce side")),
     ("best_pe", ("pe side", "best pe", "pe setup", "top pe", "pe call")),
@@ -283,6 +284,20 @@ def answer(q, S):
         if x not in ("CE", "PE", "SL", "RBI", "FED", "CPI", "FII", "OI", "VWAP", "TOP", "BEST", "NSE"):
             sym = x
             break
+    if k == "which_call":
+        sil = [x for x in (S.get("silver") or []) if x.get("state") in ("ENTRY", "OK")]
+        co = S.get("coach") or {}
+        parts = []
+        if sil:
+            x = sil[0]
+            parts.append(f"🥈 high-win: {x['symbol']} {x.get('strike')} {x['side']} ({str(x.get('expiry') or '')[:10]} expiry) — {x['advice']} · {x['rec'].get('why')}")
+        if co.get("good"):
+            parts.append("நல்லா இருக்கிறது: " + " | ".join(co["good"][:2]))
+        if co.get("avoid"):
+            parts.append("எடுக்க வேண்டாம்: " + " | ".join(co["avoid"][:2]))
+        if not parts:
+            return f"{o}, இப்ப entry zone-ல நல்ல call இல்லை. காத்திருக்கலாம் — வந்த உடனே 🔔 சொல்றேன்."
+        return f"{o}, " + " · ".join(parts) + ". Paper / 1 lot, SL கண்டிப்பா."
     if k == "market":
         sec = S.get("sectors_top") or []
         return (f"{o}, இப்ப market: {R.get('txt', 'தெரியல')} · NIFTY {S.get('nifty_pct', 0):+.2f}% · direction {md.get('side') or 'MIXED'}. "
@@ -399,3 +414,208 @@ def skills(table=None):
         by[s["cat"]] += 1
     return {"skills": S, "n": len(S), "target": 1000, "by": [{"cat": c, "have": by.get(c, 0), "target": t} for c, t in CATS],
             "note": "only skills implemented in code are listed — the rest of the 1,000 target is NOT built yet (no filler)"}
+
+
+# ═══════════════════════ v178 · 🥈 SILVER HIGH-WIN BOX · suggestion planner · coaching pulse ═══════════════════════
+# The owner asked: calls from the strategies that are winning most in the LIVE record must never be missed → a silver box at the top
+# of KRT Spider with an alert. "High-win" is measured from the real closed calls (last 30 days, 1 lot) — small samples are shown as such.
+PINNED = (("INDEX", "Support & resistance §3.14"), ("INDEX", "Price momentum §3.1"), (None, "ICT Silver Bullet + Index OI"),
+          (None, "Top Movers + 5-min ORB"), (None, "Strong Break"), (None, "Index Jackpot"))
+ELITE_CFG = {"days": 30, "min_n": 3, "min_win": 65, "max_age": 90, "chase": 5.0}
+_CLOSED_BAD = ("OPEN", "T1 HIT", "T2 HIT", "RUNNING", "LIVE", "VOID", None)
+
+
+def _agg(pn):
+    w = sum(1 for x in pn if x > 0)
+    return {"n": len(pn), "wins": w, "win": round(w / len(pn) * 100) if pn else None, "net": round(sum(pn))}
+
+
+def is_pinned(kind, key):
+    bare = re.sub(r"^[^A-Za-z]*(V4\s*)?[^A-Za-z]*", "", str(key)).strip().lower()
+    return any((kind == "trident" and e and str(key).lower() == f"{e} · {nm}".lower()) or (kind == "calls" and e is None and bare == nm.lower())
+               for e, nm in PINNED)
+
+
+def _rec(elite, kind, key):
+    k = f"{kind}|{key}"
+    if k in elite:
+        return elite[k]
+    if is_pinned(kind, key):
+        return {"kind": kind, "key": key, "n": 0, "win": None, "net": 0, "pinned": True, "auto": False,
+                "why": "pinned by you — no closed call in the last 30 days yet"}
+    return None
+
+
+def elite_sources(calls, tri_log, day, cfg=ELITE_CFG):
+    """→ {key: {kind, key, name, n, wins, win, net, pinned, why}}. key = exact source label (store calls) or 'ENGINE · lead' (Trident).
+    Elite = (≥ min_n closed · win ≥ min_win % · net > 0 over `days`) OR pinned by the owner (stats still shown, warned if weak)."""
+    import datetime as _dt
+    d0 = str(_dt.date.fromisoformat(str(day)[:10]) - _dt.timedelta(days=cfg["days"]))
+    by = defaultdict(list)
+    for c in calls:
+        if c.get("kind") == "PICK" or c.get("status") in _CLOSED_BAD or c.get("pnl_lot") is None or str(c.get("date", "")) < d0:
+            continue
+        by[("calls", str(c.get("source_label") or c.get("source")))].append(float(c["pnl_lot"]))
+    for c in tri_log or []:
+        if c.get("status") in ("OPEN", None) or str(c.get("date", "")) < d0:
+            continue
+        by[("trident", f"{c.get('engine')} · {c.get('lead')}")].append(float(c.get("pnl") or 0))
+    out = {}
+    for (kind, key), pn in by.items():
+        a = _agg(pn)
+        pin = is_pinned(kind, key)
+        auto = a["n"] >= cfg["min_n"] and (a["win"] or 0) >= cfg["min_win"] and a["net"] > 0
+        if auto or pin:
+            out[f"{kind}|{key}"] = {"kind": kind, "key": key, **a, "pinned": pin, "auto": auto,
+                                    "why": (f"{a['n']} closed · win {a['win']}% · net ₹{a['net']:,}" + (" · ⚠ small sample" if a["n"] < 10 else "")
+                                            + ("" if auto else " · ⚠ pinned by you — record below the line now"))}
+    return out
+
+
+def _run_pct(e, ltp):
+    try:
+        return round((float(ltp) / float(e) - 1) * 100, 1)
+    except Exception:
+        return 0.0
+
+
+def entry_advice(e, sl, T, ltp, status, chase=ELITE_CFG["chase"]):
+    """plain Tamil entry instruction for a running call."""
+    run = _run_pct(e, ltp or e)
+    t1 = (T or [None])[0]
+    if status and ("SL" in status and "TRAIL" not in status):
+        return "SL", f"SL hit ஆயிடுச்சு — entry வேண்டாம்"
+    if status and any(k in status for k in ("T1", "T2", "T3")):
+        return "DONE", f"{status} — target ஏற்கனவே touch; புது entry வேண்டாம், இருக்கறவங்க SL-ஐ entry-க்கு நகர்த்துங்க"
+    try:
+        if float(sl) >= float(e):
+            return "DONE", f"SL ஏற்கனவே entry-க்கு மேல trail ஆயிருக்கு (₹{sl}) — புது entry வேண்டாம்"
+    except Exception:
+        pass
+    if ltp and sl and float(ltp) <= float(sl) * 1.03:
+        return "NEAR_SL", f"premium ₹{ltp} SL ₹{sl}-க்கு அருகில் — இப்ப entry வேண்டாம்"
+    if run < -3:
+        return "WEAK", f"entry-ஐ விட {run:+.1f}% கீழ — weak; ₹{e} மேல திரும்ப வந்தா மட்டும், இல்லைன்னா வேண்டாம்"
+    if run <= 2:
+        return "ENTRY", f"✅ entry zone-ல இருக்கு (₹{e}–₹{round(float(e) * 1.02, 2)}) · SL ₹{sl} · T1 ₹{t1}"
+    if run <= chase:
+        return "OK", f"🟡 entry-ஐ விட {run:+.1f}% மேல — ₹{round(float(e) * 1.02, 2)} வரை pullback வந்தா மட்டும் entry, SL ₹{sl}"
+    return "LATE", f"⛔ {run:+.1f}% ஓடிடுச்சு — chase வேண்டாம், ₹{e} அருகில் pullback வந்தா மட்டும்"
+
+
+def silver_calls(calls, tri_log, elite, day, now_hm, cfg=ELITE_CFG):
+    """today's OPEN calls from elite sources (store + Trident), newest first, with the entry instruction."""
+    def age(tm):
+        try:
+            h, m = str(tm)[:5].split(":")
+            H, M = now_hm.split(":")
+            return (int(H) * 60 + int(M)) - (int(h) * 60 + int(m))
+        except Exception:
+            return 0
+    out = []
+    for c in calls:
+        if c.get("date") != day or c.get("kind") == "PICK":
+            continue
+        rec = _rec(elite, "calls", c.get("source_label") or c.get("source"))
+        if c.get("exch") != "MCX" and now_hm > "15:30":
+            continue
+        if not rec or c.get("status") not in ("OPEN", "T1 HIT", "RUNNING", "LIVE"):
+            continue
+        a = age(c.get("time"))
+        if a > cfg["max_age"] and c.get("status") == "OPEN" and _run_pct(c.get("entry"), c.get("ltp")) > cfg["chase"]:
+            continue
+        s, txt = entry_advice(c.get("entry"), c.get("sl"), c.get("targets"), c.get("ltp"), c.get("status"))
+        out.append({"id": c.get("id"), "src": "calls", "source": c.get("source_label") or c.get("source"), "symbol": c.get("symbol"),
+                    "strike": c.get("strike"), "side": c.get("side"), "expiry": c.get("expiry"), "time": c.get("time"), "entry": c.get("entry"),
+                    "sl": c.get("sl"), "targets": c.get("targets"), "ltp": c.get("ltp"), "lot": c.get("lot"), "risk": c.get("risk"),
+                    "status": c.get("status"), "pnl": c.get("pnl_lot"), "exch": c.get("exch"), "token": c.get("token"), "contract": c.get("contract"), "state": s, "advice": txt, "age": a, "rec": rec})
+    for c in tri_log or []:
+        if c.get("date") != day or c.get("status") != "OPEN" or (c.get("exch") != "MCX" and now_hm > "15:30"):
+            continue
+        rec = _rec(elite, "trident", f"{c.get('engine')} · {c.get('lead')}")
+        if not rec:
+            continue
+        s, txt = entry_advice(c.get("entry"), c.get("sl"), c.get("targets"), c.get("ltp"), c.get("status"))
+        try:
+            risk = round((float(c["entry"]) - float(c["sl"])) * float(c.get("lot") or 1))
+        except Exception:
+            risk = None
+        out.append({"id": c.get("id"), "src": "trident", "source": f"🔱 Trident {c.get('engine')} · {c.get('lead')}", "symbol": c.get("market"),
+                    "strike": c.get("strike"), "side": c.get("side"), "expiry": c.get("expiry"), "time": c.get("time"), "entry": c.get("entry"),
+                    "sl": c.get("sl"), "targets": c.get("targets"), "ltp": c.get("ltp"), "lot": c.get("lot"), "risk": risk, "status": c.get("status"),
+                    "pnl": c.get("pnl"), "exch": c.get("exch"), "token": c.get("token"), "contract": c.get("contract"), "state": s, "advice": txt, "age": age(c.get("time")), "rec": rec})
+    out.sort(key=lambda x: (x["state"] not in ("ENTRY", "OK"), -(x["rec"].get("win") or 0), str(x["time"])), reverse=False)
+    return out
+
+
+def sug_plan(entry, sl, lot, targets, exch=None, spread=None, expiry=None, now=None):
+    """Spider's own option plan: same chart stop; if the strategy's T2 is closer than 1.5 R at the worst entry, targets are re-planned to
+    T1 = strategy T1 (or 1 R) · T2 = 2 R · T3 = 3 R (hold longer, not a tighter stop). → (gate, targets, replanned)."""
+    from krt.chief import risk_gate
+    try:
+        e, s, L = float(entry), float(sl), float(lot or 0)
+    except Exception:
+        return None, None, False
+    if not (L > 0 and 0 < s < e):
+        return None, None, False
+    T = [float(v) for v in (targets or []) if v]
+    w = e * 1.02
+    R = e - s
+    rp = False
+    if len(T) < 2 or (T[1] - w) / max(w - s, 1e-9) < 1.5:
+        t1 = T[0] if T and T[0] > w else e + R
+        t2 = max(e + 2 * R, t1 + 0.5 * R)
+        T = [round(t1, 2), round(t2, 2), round(t2 + R, 2)]
+        rp = True
+    g = risk_gate({"entry": e, "sl": s, "lot": L, "targets": T, "exch": exch, "spread_pct": spread, "expiry": expiry}, now)
+    return g, T, rp
+
+
+def coach_lines(rows, md_side=None, n=3):
+    """rows: running calls [{symbol, strike, side, expiry, entry, sl, targets, ltp, status, source, rec?}] → the best movers (Tamil),
+    the ones to avoid. Used by the 20-minute pulse and the 'எந்த call' answer."""
+    good, avoid = [], []
+    for c in rows:
+        s, txt = entry_advice(c.get("entry"), c.get("sl"), c.get("targets"), c.get("ltp"), c.get("status"))
+        run = _run_pct(c.get("entry"), c.get("ltp") or c.get("entry"))
+        nm = f"{c.get('symbol')} {c.get('strike') if c.get('strike') is not None else ''} {c.get('side')}".replace(".0 ", " ")
+        exp = str(c.get("expiry") or "")[:10]
+        rec = c.get("rec") or {}
+        hist = f" · past: {rec.get('n')} calls win {rec.get('win')}%" if rec.get("n") else ""
+        line = f"{nm} ({exp} expiry) · வாங்கின விலை ₹{c.get('entry')} → இப்ப ₹{c.get('ltp') or c.get('entry')} ({run:+.1f}%) · T1 ₹{(c.get('targets') or ['–'])[0]}{hist}"
+        if s in ("ENTRY", "OK"):
+            good.append((-(rec.get("win") or 0) - (5 if s == "ENTRY" else 0), line + " → " + txt))
+        elif s in ("NEAR_SL", "LATE", "WEAK"):
+            avoid.append(line + " → " + txt)
+    good.sort(key=lambda x: x[0])
+    return [g[1] for g in good[:n]], avoid[:2]
+
+
+def pulse(cur, now, every=20):
+    """a guidance message every `every` minutes while a session is open (NSE 09:15–15:30, MCX until 23:30) — never silent for hours."""
+    hm = _now_hm(now)
+    nse = "09:15" <= hm <= "15:30"
+    mcx = "09:00" <= hm <= "23:30"
+    if not (nse or mcx) or now.weekday() >= 5:
+        return []
+    m = int(hm[:2]) * 60 + int(hm[3:])
+    slot = m // every
+    o = OWNER
+    good, avoid = cur.get("coach_good") or [], cur.get("coach_avoid") or []
+    sil = cur.get("silver_n") or 0
+    head = (f"{o}, {hm} update · NIFTY {cur.get('nifty_pct', 0):+.2f}% · {cur.get('regime_txt') or 'regime –'}." if nse else
+            f"{o}, {hm} commodity update (NSE closed) —")
+    parts = [head]
+    if good:
+        parts.append(" இப்ப நல்லா இருக்கிற calls: " + " | ".join(good) + ".")
+    if avoid:
+        parts.append(" எடுக்க வேண்டாம்: " + " | ".join(avoid) + ".")
+    if sil:
+        parts.append(f" 🥈 high-win box-ல {sil} call — மேல பாருங்க.")
+    if not good and not avoid:
+        parts.append(" இப்ப entry zone-ல நல்ல call இல்லை — காத்திருக்கலாம், force பண்ண வேண்டாம். Breakout / pullback வந்தா உடனே சொல்றேன்.")
+    exp_warn = cur.get("expiry_warn")
+    if exp_warn:
+        parts.append(" " + exp_warn)
+    parts.append(" (paper / 1 lot · score win % இல்லை · முடிவு உங்களுடையது)")
+    return [_msg("pulse", "".join(parts), "info", f"pulse|{now.date()}|{slot}")]

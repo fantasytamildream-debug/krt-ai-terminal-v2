@@ -173,23 +173,271 @@ def trend_res(df):
     return {"a": a, "b": b, "ya": float(H[a]), "yb": float(H[b]), "now": round(float(now), 2), "pct": round((now / c - 1) * 100, 1)}
 
 
+# ─────────────── v178 · more real patterns (pivot-based, data up to `upto` only) ───────────────
+# Double bottom / top · Head & Shoulders / inverse · Ascending / Descending / Symmetrical triangle · Bull / Bear flag.
+# side "CE" = bullish trigger (daily CLOSE above level) · side "PE" = bearish trigger (daily CLOSE below level).
+PCFG = {"k": 4, "back": 160, "eq": 0.035, "min_h": 0.06, "flat": 0.0007, "pole": 0.12}
+
+
+def _cut(df, upto):
+    d = df if upto is None else df.iloc[:upto + 1]
+    return d, d["high"].values, d["low"].values, d["close"].values, len(d) - 1
+
+
+def _pivots(A, n, k, back, mode):
+    lo = max(k, n - back)
+    if mode == "h":
+        P = [i for i in range(lo, n - k + 1) if A[i] == A[i - k:i + k + 1].max()]
+    else:
+        P = [i for i in range(lo, n - k + 1) if A[i] == A[i - k:i + k + 1].min()]
+    out = []
+    for i in P:                                  # equal highs / lows next to each other = ONE swing point
+        if out and i - out[-1] <= k:
+            continue
+        out.append(i)
+    return out
+
+
+def _mk(kind, name, side, level, stop, target, score, n, extra):
+    risk = abs(level - stop)
+    if risk > 0 and abs(target - level) > 4 * risk:             # measured move capped at 4 R — no fantasy R:R on the card
+        target = level + (4 * risk if target > level else -4 * risk)
+    p = {"kind": kind, "name": name, "side": side, "level": round(float(level), 2), "score": int(round(max(0, min(100, score)))), "n": n,
+         "plan": {"entry": round(float(level), 2), "stop": round(float(stop), 2), "target": round(float(target), 2),
+                  "stop_pct": round((stop / level - 1) * 100, 1), "target_pct": round((target / level - 1) * 100, 1),
+                  "rr": round(abs(target - level) / risk, 2) if risk > 0 else None},
+         "height": round(abs(target - level) / level * 100, 1)}
+    p.update(extra)
+    return p
+
+
+def double_bottom(df, upto=None, top=False):
+    d, H, L, C, n = _cut(df, upto)
+    if n < 60:
+        return None
+    A = H if top else L
+    piv = _pivots(A, n, PCFG["k"], PCFG["back"], "h" if top else "l")
+    best = None
+    for b in piv[-3:]:
+        for a in piv:
+            if not (10 <= b - a <= 110):
+                continue
+            va, vb = A[a], A[b]
+            if abs(va - vb) / min(va, vb) > PCFG["eq"]:
+                continue
+            ext = max(va, vb) if top else min(va, vb)
+            neck = float(L[a:b + 1].min()) if top else float(H[a:b + 1].max())
+            h = abs(neck - ext) / neck
+            if h < PCFG["min_h"]:
+                continue
+            pre = C[max(0, a - 25):a]
+            if not len(pre) or (top and pre.min() > va * 0.94) or (not top and pre.max() < va * 1.06):
+                continue                                   # a reversal needs a prior move INTO the first top / bottom
+            after = C[b + 1:n + 1]
+            if len(after) and ((top and after.max() > ext * 1.02) or (not top and after.min() < ext * 0.98)):
+                continue                                   # broke the extreme → pattern invalid
+            if n - b > 45 or b - a < 15 or h < 0.08:
+                continue                                   # old / too tight → not a live pattern
+            trig = [i for i in range(b + 1, n + 1) if (C[i] < neck if top else C[i] > neck)]
+            if trig and n - trig[0] > 15:
+                continue                                   # triggered long ago → stale
+            sc = 55 + 15 * (1 - abs(va - vb) / min(va, vb) / PCFG["eq"]) + min(15, h * 100) + min(10, (b - a) / 6)
+            if best is None or sc > best[0]:
+                best = (sc, a, b, neck, ext)
+    if not best:
+        return None
+    sc, a, b, neck, ext = best
+    hgt = abs(neck - ext)
+    if top:
+        return _mk("dtop", "Double top", "PE", neck, neck + 0.5 * hgt, neck - hgt, sc, n,
+                   {"pts": [[int(a), float(H[a])], [int(a + int(np.argmin(L[a:b + 1]))), float(neck)], [int(b), float(H[b])]], "neck": [[int(a), float(neck)], [int(n), float(neck)]],
+                    "candles": int(n - a)})
+    return _mk("dbot", "Double bottom", "CE", neck, neck - 0.5 * hgt, neck + hgt, sc, n,
+               {"pts": [[int(a), float(L[a])], [int(a + int(np.argmax(H[a:b + 1]))), float(neck)], [int(b), float(L[b])]], "neck": [[int(a), float(neck)], [int(n), float(neck)]],
+                "candles": int(n - a)})
+
+
+def double_top(df, upto=None):
+    return double_bottom(df, upto, top=True)
+
+
+def head_shoulders(df, upto=None, inverse=False):
+    d, H, L, C, n = _cut(df, upto)
+    if n < 60:
+        return None
+    A = L if inverse else H
+    piv = _pivots(A, n, PCFG["k"], PCFG["back"], "l" if inverse else "h")
+    best = None
+    for j in range(len(piv) - 1, 1, -1):
+        rs, hd, ls = piv[j], piv[j - 1], piv[j - 2]
+        if n - rs > 40 or not (5 <= hd - ls <= 60 and 5 <= rs - hd <= 60):
+            continue
+        a_ls, a_hd, a_rs = A[ls], A[hd], A[rs]
+        if inverse:
+            if not (a_hd < min(a_ls, a_rs) * 0.97):
+                continue
+        elif not (a_hd > max(a_ls, a_rs) * 1.03):
+            continue
+        if abs(a_ls - a_rs) / a_hd > 0.06:
+            continue
+        if inverse:
+            t1 = ls + int(np.argmax(H[ls:hd + 1]))
+            t2 = hd + int(np.argmax(H[hd:rs + 1]))
+            y1, y2 = float(H[t1]), float(H[t2])
+        else:
+            t1 = ls + int(np.argmin(L[ls:hd + 1]))
+            t2 = hd + int(np.argmin(L[hd:rs + 1]))
+            y1, y2 = float(L[t1]), float(L[t2])
+        if t2 == t1:
+            continue
+        sl_ = (y2 - y1) / (t2 - t1)
+        neck_now = y2 + sl_ * (n - t2)
+        neck_hd = y1 + sl_ * (hd - t1)
+        hgt = abs(a_hd - neck_hd)
+        if hgt / neck_hd < 0.05 or neck_now <= 0:
+            continue
+        pre = C[max(0, ls - 30):ls]
+        if not len(pre) or (not inverse and pre.min() > a_ls * 0.93) or (inverse and pre.max() < a_ls * 1.07):
+            continue
+        after = C[rs + 1:n + 1]
+        if len(after) and ((not inverse and after.max() > a_rs * 1.01) or (inverse and after.min() < a_rs * 0.99)):
+            continue
+        trig = [i for i in range(rs + 1, n + 1) if (C[i] > y2 + sl_ * (i - t2) if inverse else C[i] < y2 + sl_ * (i - t2))]
+        if trig and n - trig[0] > 15:
+            continue
+        sc = 60 + 15 * (1 - abs(a_ls - a_rs) / a_hd / 0.06) + min(15, hgt / neck_hd * 150) + (5 if abs(sl_) / neck_hd < 0.002 else 0)
+        best = (sc, ls, hd, rs, t1, t2, y1, y2, neck_now, hgt)
+        break
+    if not best:
+        return None
+    sc, ls, hd, rs, t1, t2, y1, y2, neck_now, hgt = best
+    pts = [[int(ls), float(A[ls])], [int(t1), y1], [int(hd), float(A[hd])], [int(t2), y2], [int(rs), float(A[rs])]]
+    neck = [[int(t1), y1], [int(n), float(neck_now)]]
+    if inverse:
+        stop = max(neck_now - 0.5 * hgt, float(A[rs]))
+        return _mk("ihs", "Inverse Head & Shoulders", "CE", neck_now, min(stop, neck_now * 0.995), neck_now + hgt, sc, n,
+                   {"pts": pts, "neck": neck, "candles": int(n - ls)})
+    stop = min(neck_now + 0.5 * hgt, float(A[rs]))
+    return _mk("hs", "Head & Shoulders", "PE", neck_now, max(stop, neck_now * 1.005), neck_now - hgt, sc, n,
+               {"pts": pts, "neck": neck, "candles": int(n - ls)})
+
+
+def inv_head_shoulders(df, upto=None):
+    return head_shoulders(df, upto, inverse=True)
+
+
+def triangle(df, upto=None):
+    d, H, L, C, n = _cut(df, upto)
+    if n < 60:
+        return None
+    best = None
+    for W in (30, 45, 60, 80):
+        s = n - W
+        hp = [i for i in _pivots(H, n, 3, W, "h") if i >= s]
+        lp = [i for i in _pivots(L, n, 3, W, "l") if i >= s]
+        if len(hp) < 2 or len(lp) < 2:
+            continue
+        hp, lp = hp[-4:], lp[-4:]
+        mh, bh = np.polyfit(hp, H[hp], 1)
+        ml, bl = np.polyfit(lp, L[lp], 1)
+        px = float(C[-1])
+        rh, rl = mh / px, ml / px
+        x0 = min(hp[0], lp[0])
+        up0, lo0 = mh * x0 + bh, ml * x0 + bl
+        upn, lon = mh * n + bh, ml * n + bl
+        if not (lo0 < up0 and lon < upn * 1.002) or (upn - lon) > (up0 - lo0) * 0.85:
+            continue
+        inside = np.mean([(L[i] >= (ml * i + bl) * 0.985) and (H[i] <= (mh * i + bh) * 1.015) for i in range(x0, n)])
+        if inside < 0.85:
+            continue
+        f = PCFG["flat"]
+        if abs(rh) < f and rl > f:
+            name, side = "Ascending triangle", "CE"
+        elif abs(rl) < f and rh < -f:
+            name, side = "Descending triangle", "PE"
+        elif rh < -f and rl > f:
+            name = "Symmetrical triangle"
+            side = "CE" if C[-1] >= C[max(0, x0 - 40)] else "PE"
+        else:
+            continue
+        hgt = up0 - lo0
+        if hgt / px < 0.04:
+            continue
+        sc = 55 + 20 * inside + min(15, (len(hp) + len(lp)) * 2.5) + min(10, W / 8)
+        if best is None or sc > best[0]:
+            best = (sc, name, side, x0, mh, bh, ml, bl, hgt, upn, lon)
+    if not best:
+        return None
+    sc, name, side, x0, mh, bh, ml, bl, hgt, upn, lon = best
+    lines = {"upper": [[int(x0), float(mh * x0 + bh)], [int(n), float(upn)]], "lower": [[int(x0), float(ml * x0 + bl)], [int(n), float(lon)]]}
+    if side == "CE":
+        return _mk("tri", name, "CE", upn, max(lon, upn - 0.5 * hgt), upn + hgt, sc, n, {**lines, "candles": int(n - x0)})
+    return _mk("tri", name, "PE", lon, min(upn, lon + 0.5 * hgt), lon - hgt, sc, n, {**lines, "candles": int(n - x0)})
+
+
+def flag(df, upto=None):
+    d, H, L, C, n = _cut(df, upto)
+    if n < 40:
+        return None
+    best = None
+    for e in range(n - 22, n - 3):
+        for s in range(e - 15, e - 3):
+            if s < 1:
+                continue
+            up = (H[e] - L[s]) / L[s]
+            dn = (H[s] - L[e]) / H[s]
+            seg_h, seg_l = H[e + 1:n], L[e + 1:n]
+            if len(seg_h) < 3:
+                continue
+            if up >= PCFG["pole"] and H[e] >= H[s:n].max() * 0.999:
+                pole = H[e] - L[s]
+                if (H[e] - seg_l.min()) / pole > 0.5:
+                    continue
+                lvl = float(max(H[e], seg_h.max()))
+                sc = 55 + min(20, up * 100) + 15 * (1 - (H[e] - seg_l.min()) / pole / 0.5) + min(10, len(seg_h))
+                if best is None or sc > best[0]:
+                    best = (sc, "Bull flag", "CE", s, e, lvl, float(seg_l.min()) * 0.995, lvl + pole, float(L[s]), float(H[e]))
+            elif dn >= PCFG["pole"] and L[e] <= L[s:n].min() * 1.001:
+                pole = H[s] - L[e]
+                if (seg_h.max() - L[e]) / pole > 0.5:
+                    continue
+                lvl = float(min(L[e], seg_l.min()))
+                sc = 55 + min(20, dn * 100) + 15 * (1 - (seg_h.max() - L[e]) / pole / 0.5) + min(10, len(seg_h))
+                if best is None or sc > best[0]:
+                    best = (sc, "Bear flag", "PE", s, e, lvl, float(seg_h.max()) * 1.005, lvl - pole, float(H[s]), float(L[e]))
+    if not best:
+        return None
+    sc, name, side, s, e, lvl, stop, tgt, y0, y1 = best
+    return _mk("flag", name, side, lvl, stop, tgt, sc, n, {"pts": [[int(s), y0], [int(e), y1]], "flag": [int(e), int(n)], "candles": int(n - s)})
+
+
+DETECTORS = (cup_handle, range_box, double_bottom, double_top, head_shoulders, inv_head_shoulders, triangle, flag)
+REVERSAL = ("dbot", "dtop", "hs", "ihs")
+
+
 def _status(p, df):
     c = float(df["close"].iloc[-1])
     lvl = p["level"]
-    p["dist"] = round((c / lvl - 1) * 100, 1)
+    side = p.setdefault("side", "CE")
+    bull = side == "CE"
+    p["dist"] = round(((c / lvl - 1) if bull else (lvl / c - 1)) * 100, 1)
     C = df["close"].values
-    if c > lvl:
+    trig = (c > lvl) if bull else (c < lvl)
+    if trig:
         first = None
         for k in range(1, min(len(C), 40)):
-            if C[-k - 1] <= lvl:
+            if (C[-k - 1] <= lvl) if bull else (C[-k - 1] >= lvl):
                 first = k
                 break
         p["since"] = first
-        p["status"] = "BREAKOUT" if first is not None and first <= CFG["fresh"] else "EXTENDED" if first is None or first > CFG["fresh"] else "BREAKOUT"
+        p["status"] = "BREAKOUT" if first is not None and first <= CFG["fresh"] else "EXTENDED"
         if p.get("failed"):
             p["status"] = "FAILED"
+        p["pullback"] = bool(p["status"] in ("BREAKOUT", "EXTENDED") and (first or 0) >= 2 and 0 <= p["dist"] <= 2.0)
     else:
         p["status"] = "FAILED" if p.get("failed") else "FORMING"
+        p["pullback"] = False
+    p["reversal"] = p.get("kind") in REVERSAL
     return p
 
 
@@ -211,7 +459,7 @@ def analyze(df, sym=None):
         return None
     df = df[~df.index.duplicated()].sort_index()
     out = []
-    for f in (cup_handle, range_box):
+    for f in DETECTORS:
         try:
             p = f(df)
         except Exception:
@@ -222,15 +470,21 @@ def analyze(df, sym=None):
     tr = trend_res(df)
     for p in out:
         chips = []
-        if ctx["prior_rise"] and ctx["prior_rise"] >= 20:
+        bull = p.get("side", "CE") == "CE"
+        if bull and p.get("kind") not in REVERSAL and ctx["prior_rise"] and ctx["prior_rise"] >= 20:
             chips.append(f"↗ continuation after a {ctx['prior_rise']:.0f}% rise")
         if (p.get("vdry") is not None and p["vdry"] < 0.85) or (ctx["dry"] is not None and ctx["dry"] < 0.8):
             chips.append("▮ volume drying up")
-        if ctx["below_hi52"] <= 5:
+        if p.get("kind") in REVERSAL:
+            chips.append("🔄 reversal pattern")
+        if not bull:
+            chips.append("🔻 bearish — PE side")
+        if bull and ctx["below_hi52"] <= 5:
             chips.append(f"▲ {ctx['below_hi52']}% below 52-week high")
         chips.append(f"◷ {p['candles']} candles")
         p["chips"] = chips
-        p["score"] = int(min(100, p["score"] + (5 if ctx["below_hi52"] <= 5 else 0) + (5 if (ctx["prior_rise"] or 0) >= 25 else 0)))
+        if bull and p.get("kind") not in REVERSAL:
+            p["score"] = int(min(100, p["score"] + (5 if ctx["below_hi52"] <= 5 else 0) + (5 if (ctx["prior_rise"] or 0) >= 25 else 0)))
     out.sort(key=lambda p: ({"BREAKOUT": 0, "FORMING": 1, "EXTENDED": 2, "FAILED": 3}[p["status"]], -p["score"]))
     K = df.tail(260)
     off = len(df) - len(K)
@@ -238,6 +492,11 @@ def analyze(df, sym=None):
         for k in ("lft", "bot", "r", "n", "s", "e", "breakout_i", "retest_i"):
             if p.get(k) is not None:
                 p[k] = int(p[k]) - off
+        for k in ("pts", "neck", "upper", "lower"):
+            if p.get(k):
+                p[k] = [[int(a) - off, b] for a, b in p[k]]
+        if p.get("flag"):
+            p["flag"] = [int(v) - off for v in p["flag"]]
     if tr:
         tr = dict(tr, a=tr["a"] - off, b=tr["b"] - off)
     return _py({"sym": sym, "best": out[0] if out else None, "all": out, "ctx": ctx, "trend": tr, "close": round(float(df["close"].iloc[-1]), 2),
@@ -247,10 +506,12 @@ def analyze(df, sym=None):
 
 
 def backtest(dfs, horizon=None):
-    """walk-forward base rate: at every day where the close crosses above its 20-day high, detect patterns with data up to that day only;
-    if one breaks out THAT day, follow the next `horizon` sessions: target first = win, stop first = loss, neither = open (exit at close)."""
+    """walk-forward base rate for EVERY pattern: on each day the close crosses its 20-day high (bullish) or low (bearish), detect the
+    patterns with data up to that day only; if one triggers THAT day, follow the next `horizon` sessions: target first = win, stop first
+    = loss, neither = exit at the close. Keyed by pattern name."""
+    from collections import defaultdict
     horizon = horizon or CFG["bt_days"]
-    res = {"cup": [], "box": []}
+    res = defaultdict(list)
     for sym, df in dfs.items():
         try:
             df = df[~df.index.duplicated()].sort_index()
@@ -258,31 +519,45 @@ def backtest(dfs, horizon=None):
             if len(C) < 200:
                 continue
             hi20 = pd.Series(H).rolling(20).max().shift(1).values
-            last = -99
+            lo20 = pd.Series(L).rolling(20).min().shift(1).values
+            last = {"CE": -99, "PE": -99}
             for t in range(160, len(C) - 1):
-                if not (C[t] > hi20[t] and C[t - 1] <= hi20[t - 1]) or t - last < 10:
+                up = C[t] > hi20[t] and C[t - 1] <= hi20[t - 1]
+                dn = C[t] < lo20[t] and C[t - 1] >= lo20[t - 1]
+                if not (up or dn):
                     continue
-                for f in (cup_handle, range_box):
-                    p = f(df, upto=t)
-                    if not p or not (C[t] > p["level"] >= C[t - 1] * 0.995):
+                side = "CE" if up else "PE"
+                if t - last[side] < 10:
+                    continue
+                for f in DETECTORS:
+                    try:
+                        p = f(df, upto=t)
+                    except Exception:
+                        p = None
+                    if not p or p.get("side", "CE") != side:
+                        continue
+                    lvl = p["level"]
+                    if side == "CE" and not (C[t] > lvl >= C[t - 1] * 0.995):
+                        continue
+                    if side == "PE" and not (C[t] < lvl <= C[t - 1] * 1.005):
                         continue
                     pl = p["plan"]
                     e, st, tg = C[t], pl["stop"], pl["target"]
-                    if st >= e:
+                    if (side == "CE" and not (st < e < tg)) or (side == "PE" and not (tg < e < st)):
                         continue
                     out, r = "OPEN", None
                     for k in range(t + 1, min(len(C), t + 1 + horizon)):
-                        if L[k] <= st:
+                        if (side == "CE" and L[k] <= st) or (side == "PE" and H[k] >= st):
                             out, r = "STOP", -1.0
                             break
-                        if H[k] >= tg:
-                            out, r = "TARGET", (tg - e) / (e - st)
+                        if (side == "CE" and H[k] >= tg) or (side == "PE" and L[k] <= tg):
+                            out, r = "TARGET", abs(tg - e) / abs(e - st)
                             break
                     if r is None:
                         k = min(len(C) - 1, t + horizon)
                         r = (C[k] - e) / (e - st)
-                    res[p["kind"]].append({"sym": sym, "date": str(df.index[t].date()), "out": out, "r": round(float(r), 2)})
-                    last = t
+                    res[p["name"]].append({"sym": sym, "date": str(df.index[t].date()), "out": out, "r": round(float(r), 2)})
+                    last[side] = t
         except Exception:
             continue
     S = {}
