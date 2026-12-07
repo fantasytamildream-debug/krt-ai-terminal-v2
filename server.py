@@ -769,7 +769,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v175"
+APP_VERSION = "v176"
 EVC = {"t": 0, "d": None}
 
 
@@ -2488,6 +2488,205 @@ def entry_state(entry, sl, ltp, t1, status, call_hm, now=None, fresh=15):
     return {"s": "LIVE", "txt": f"⚡ LIVE ENTRY — {round(age)} min old · premium {run:+.0f}%", "run": round(run, 1), "age": round(age)}
 
 
+S4 = {"day": None, "calls": [], "watch": [], "last": {}, "bt": None, "bt_day": None, "bt_busy": False, "time": None, "seen": set()}
+S4_CAP = 4
+
+
+def s4_option(sym, side, spot, ul_sl, ul_t, mcx=False):
+    """Strategy 4 option rule: ATM / slightly ITM, |delta| 0.45–0.70, spread checked, then the Risk Guardian (₹2,500 incl. costs, R:R ≥ 1:2).
+    Premium plan = LTP ± delta × underlying distance (structure stop, structure targets). Oversized contracts are rejected, never squeezed."""
+    from krt import instruments as INS, chief as CH
+    from krt.command import _greeks
+    inst = load_inst(ROOT / "data" / "cache")
+    exp, rows = INS.contracts(inst, sym, 2)
+    rows = [r for r in rows if r[4] == side]
+    if not rows:
+        return None, "no option contract"
+    rows.sort(key=lambda r: abs(float(r[3]) - spot))
+    near = rows[:7]
+    q = opt_quotes([(r[6], r[0]) for r in near])
+    best, why = None, "no strike with |delta| 0.45–0.70"
+    now = now_ist()
+    for r in near:
+        tok, ctr, ex_, k, sd, lot, exch = r[:7]
+        qq = q.get(str(tok)) or {}
+        lt = qq.get("ltp")
+        if not lt:
+            continue
+        g = _greeks(lt, spot, float(k), ex_, side, now) or {}
+        dl = abs(g.get("delta") or 0)
+        if not (0.45 <= dl <= 0.70):
+            continue
+        bid, ask = qq.get("bid"), qq.get("ask")
+        spr = round((ask - bid) / lt * 100, 2) if bid and ask and lt else None
+        sl_p = round(max(0.05, lt - dl * abs(spot - ul_sl)), 2)
+        T = [round(lt + dl * abs(t - spot), 2) for t in ul_t]
+        c = {"entry": lt, "sl": sl_p, "targets": T, "lot": lot, "exch": exch, "spread_pct": spr, "expiry": ex_}
+        gt = CH.risk_gate(c, now)
+        rr2 = gt.get("rr2") or 0
+        if rr2 < 2:
+            gt["ok"] = False
+            gt["reasons"] = gt.get("reasons", []) + [f"R:R {rr2} < 1:2 at worst entry"]
+        cand = {"strike": float(k), "token": tok, "contract": ctr, "expiry": ex_, "lot": lot, "exch": exch, "ltp": lt, "delta": g.get("delta"),
+                "theta": g.get("theta"), "gamma": g.get("gamma"), "iv": g.get("iv"), "spread_pct": spr, "entry": lt, "sl": sl_p, "targets": T, "gate": gt}
+        if gt["ok"] and (best is None or abs(dl - 0.55) < abs(abs(best["delta"] or 0) - 0.55)):
+            best = cand
+        elif not gt["ok"]:
+            why = f"{float(k):g} {side} Δ{dl:.2f}: " + "; ".join(gt["reasons"][:2])
+    return best, (None if best else why)
+
+
+def s4_scan(t0):
+    """🎯 Strategy 4 V2.0 on every cached 5-min frame (no extra broker calls for candles). Closed bars only."""
+    from krt import sniper4 as SN
+    from krt.calls import STORE as _S, CALLS_LOCK as _CL
+    day = str(t0.date())
+    hm = t0.strftime("%H:%M")
+    if S4["day"] != day:
+        d_ = _S.load()
+        S4.update(day=day, calls=[x for x in (d_.get("s4_calls") or []) if x.get("date") == day], watch=[], last={}, seen=set())
+        S4["seen"] = {x["key"] for x in S4["calls"]}
+    md = master_dir()
+    try:
+        ev = [e for e in _spider_events(now_ist()) if 0 <= e["hours"] <= 1]
+    except Exception:
+        ev = []
+    nf = WT["frames"].get("NIFTY")
+    n_pct = None
+    if nf and nf[1] is not None and len(nf[1]):
+        nd = nf[1][nf[1].index.normalize() == nf[1].index[-1].normalize()]
+        n_pct = (float(nd["close"].iloc[-1]) / float(nd["open"].iloc[0]) - 1) * 100 if len(nd) else None
+    watch = []
+    for sym, (ft, d5) in list(WT["frames"].items()):
+        if time.time() - ft > 600 or d5 is None or len(d5) < 80:
+            continue
+        mcx = sym in WT_MCX
+        if not mcx and not ("09:30" <= hm <= "14:45"):
+            continue
+        try:
+            h1 = d5.resample("60min", origin="start_day", offset="15min").agg({"high": "max", "low": "min", "close": "last"}).dropna()
+            hs, ls = SN._swings(h1["high"].values, h1["low"].values, len(h1) - 1, 2, 40)
+            htf = "UP" if len(hs) >= 2 and len(ls) >= 2 and hs[-1][1] > hs[-2][1] and ls[-1][1] > ls[-2][1] else \
+                  "DOWN" if len(hs) >= 2 and len(ls) >= 2 and hs[-1][1] < hs[-2][1] and ls[-1][1] < ls[-2][1] else "MIXED"
+            td = d5[d5.index.normalize() == d5.index[-1].normalize()]
+            rs = ((float(td["close"].iloc[-1]) / float(td["open"].iloc[0]) - 1) * 100 - (n_pct or 0)) if len(td) and n_pct is not None and sym not in WT_IDX and not mcx else None
+            a = SN.analyze(d5, sym, {"htf": htf, "rs": rs, "event": ev[0]["name"] if ev else None})
+        except Exception:
+            continue
+        if not a:
+            continue
+        S4["last"][sym] = {k: a[k] for k in ("time", "px", "regime", "status", "candles", "levels")}
+        for x in a["setups"]:
+            if x["score"] >= 70:
+                watch.append(dict(x, sym=sym, time=hm, regime=a["regime"]["txt"],
+                                  state="Entry Zone Active" if x["ok"] else ("Entry Missed" if any("chase" in r for r in x["reasons"]) else
+                                                                           "Waiting for Confirmation" if x["score"] >= 80 else "Setup Forming")))
+        s_ = next((x for x in a["setups"] if x["ok"]), None)
+        if not s_:
+            continue
+        if (not mcx) and md.get("side") and s_["side"] != md["side"] and sym in WT_IDX:
+            continue
+        key = f"{day}|{sym}|{s_['side']}|{s_['m']}|{a['time'][11:16]}"
+        if key in S4["seen"] or any(c["sym"] == sym and c["status"] == "OPEN" for c in S4["calls"]) or len(S4["calls"]) >= S4_CAP:
+            continue
+        S4["seen"].add(key)
+        try:
+            op, why = s4_option(sym, s_["side"], a["px"], s_["sl"], s_["targets"], mcx)
+        except Exception as e:
+            op, why = None, str(e)[:80]
+        if not op:
+            watch.append(dict(s_, sym=sym, time=hm, regime=a["regime"]["txt"], state=f"No Trade — option: {why}"))
+            continue
+        c = {"key": key, "date": day, "time": hm, "sym": sym, "side": s_["side"], "m": s_["m"], "model": s_["model"], "why": s_["why"],
+             "entry": s_["entry"], "sl": s_["sl"], "targets": s_["targets"], "level": s_["level"], "score": s_["score"], "band": s_["band"],
+             "parts": s_["parts"], "candles": s_["candles"], "regime": a["regime"]["txt"], "opt": op, "status": "OPEN", "state": "Entry Zone Active",
+             "opt_ltp": op["ltp"], "pnl": 0, "mcx": mcx}
+        S4["calls"].insert(0, c)
+        try:
+            from krt.notify import both as _nb
+            _nb(f"🎯 Strategy 4 Sniper · {s_['model']} · score {s_['score']}/100 (quality, not win %)\n{sym} {op['strike']:g} {s_['side']} Δ{op['delta']} · Entry ₹{op['entry']} · "
+                f"SL ₹{op['sl']} · T ₹{' / ₹'.join(str(v) for v in op['targets'])}\n🕒 {hm} · 1-lot risk ₹{op['gate']['risk']:,} incl. costs · {s_['why']}", f"s4|{key}", True)
+        except Exception:
+            pass
+    opn = [c for c in S4["calls"] if c["status"] == "OPEN"]
+    q = opt_quotes([(c["opt"]["exch"], c["opt"]["token"]) for c in opn]) if opn else {}
+    for c in opn:
+        fr = WT["frames"].get(c["sym"])
+        if fr and fr[1] is not None:
+            try:
+                c["state"] = SN.monitor(c, fr[1])
+            except Exception:
+                pass
+        lt = (q.get(str(c["opt"]["token"])) or {}).get("ltp")
+        if lt:
+            c["opt_ltp"] = lt
+            c["pnl"] = round((lt - c["opt"]["entry"]) * float(c["opt"]["lot"] or 1))
+        if c["state"] in ("Stoploss Triggered", "Target Achieved") or (not c["mcx"] and hm >= "15:15"):
+            c["status"] = "SL HIT" if c["state"] == "Stoploss Triggered" else "TARGET" if c["state"] == "Target Achieved" else "EXIT 15:15"
+            c["closed"] = hm
+    S4["watch"] = sorted(watch, key=lambda x: -x["score"])[:15]
+    S4["time"] = hm
+    try:
+        with _CL:
+            d_ = _S.load()
+            d_["s4_calls"] = [x for x in (d_.get("s4_calls") or []) if x.get("date") != day and x.get("date", "") >= str((t0 - pd.Timedelta(days=45)).date())] + S4["calls"]
+            _S.dirty = True
+    except Exception:
+        pass
+    if hm >= "15:20" and S4["bt_day"] != day and not S4["bt_busy"]:
+        threading.Thread(target=s4_bt, daemon=True).start()
+
+
+def s4_bt():
+    from krt import sniper4 as SN
+    S4["bt_busy"] = True
+    try:
+        fr = {k: v[1] for k, v in list(WT["frames"].items()) if v[1] is not None and len(v[1]) >= 120}
+        S4["bt"] = SN.backtest(dict(list(fr.items())[:25]))
+        S4["bt_day"] = str(now_ist().date())
+    except Exception:
+        traceback.print_exc()
+    finally:
+        S4["bt_busy"] = False
+
+
+def s4_state():
+    from krt import sniper4 as SN
+    from krt.calls import STORE as _S
+    hist = [x for x in (_S.load().get("s4_calls") or []) if x.get("date") != S4["day"]][-60:]
+    done = [x for x in hist + S4["calls"] if x.get("status") not in (None, "OPEN")]
+    return {"day": S4["day"], "time": S4["time"], "calls": S4["calls"], "watch": S4["watch"], "history": list(reversed(hist))[:40],
+            "last": S4["last"], "bt": S4["bt"], "bt_day": S4["bt_day"], "bt_busy": S4["bt_busy"], "models": SN.MODELS, "candle_names": SN.CANDLE_NAMES,
+            "record": {"n": len(done), "wins": sum(1 for x in done if (x.get("pnl") or 0) > 0), "net": round(sum(x.get("pnl") or 0 for x in done))},
+            "rule": "Strategy 4 V2.0 · regime → entry model A–F · closed candles · ATR entry distance · structural SL + ATR · R:R ≥ 1:2 · "
+                    "ATM/slightly ITM |Δ| 0.45–0.70 · ₹2,500 incl. costs · no conflict / event / duplicate · max 4 a day · score = quality, NOT win %"}
+
+
+def jarvis_kb(q):
+    """📖 textbook answers + where the terminal sees it RIGHT NOW (Strategy 4 scan)."""
+    from krt import kb as KB, lib200 as L, worldtop as W, holding as H
+    ql = " " + str(q).lower() + " "
+    if any(w in ql for w in ("all strateg", "எல்லா strateg", "strategies list", "ella strateg", "which strategies", "என்ன strateg")):
+        return KB.catalog(CHF["tab"][1] or {}, L.RULES, W.METHODS, H.ENGINES)
+    if any(w in ql for w in ("strategy 4", "strategy4", "price action sniper", "ஸ்னைப்பர்")):
+        S_ = KB.STRATEGY4
+        st = s4_state()
+        op = [c for c in st["calls"] if c["status"] == "OPEN"]
+        return (f"🎯 {S_['name']}\n{S_['rule']}\nModels: {', '.join(S_['models'])}\nOption: {S_['option']}\nScore: {S_['score']}\n"
+                + (("இப்போ open: " + "; ".join(f"{c['sym']} {c['opt']['strike']:g} {c['side']} ({c['model']}, {c['state']})" for c in op)) if op else "இப்போ open Strategy-4 call இல்லை.")
+                + (("\nWatch: " + "; ".join(f"{w['sym']} {w['side']} {w['model']} {w['score']} — {w['state']}" for w in st["watch"][:4])) if st["watch"] else ""))
+    if any(w in ql for w in ("candlestick", "candle pattern", "கேண்டில்")) and not KB.lookup(q):
+        return f"🕯 எனக்கு தெரிஞ்ச candlestick patterns ({len(KB.CANDLES)}): " + ", ".join(KB.CANDLES) + ".\nஏதாவது ஒரு பெயர் கேளுங்க — உதா: 'hammer என்ன?'"
+    hits = KB.lookup(q)
+    if not hits or not KB.is_question(q):
+        return None
+    out = [KB.explain(k, n) for k, n in hits[:2]]
+    if hits[0][0] == "candle":
+        seen = [f"{s} ({v['time'][11:16]})" for s, v in S4["last"].items() if any(c["name"] == hits[0][1] for c in v.get("candles") or [])]
+        out.append("📡 இப்போ கடைசி closed 5-min candle-ல இது தெரியுது: " + (", ".join(seen[:8]) if seen else "எந்த scanned symbol-லயும் இல்லை"))
+    return "\n\n".join(out)
+
+
 def lib_state():
     from krt import lib200 as L
     _lib_restore()
@@ -2644,6 +2843,10 @@ def worldtop_scan(t=None):
         traceback.print_exc()
     try:
         lib_scan(t0, lq)                               # v167 📚 200-strategy library (forward test + LIVE calls)
+    except Exception:
+        traceback.print_exc()
+    try:
+        s4_scan(t0)                                    # v176 🎯 Strategy 4 V2.0 Adaptive Price Action Sniper
     except Exception:
         traceback.print_exc()
     return W.STATE
@@ -4519,6 +4722,10 @@ def spider_state(force=False):
             inst.append({"symbol": r["symbol"], "side": side, "time": r["hm"], "why": f"🐋 {r.get('mult') or ''}× volume candle (proxy)"})
     except Exception:
         pass
+    for c in S4.get("calls") or []:                    # v176 🎯 Strategy 4 sniper calls join the web
+        if c.get("status") == "OPEN":
+            sig.append({"symbol": c["sym"], "side": c["side"], "src": f"Strategy 4 Sniper · {c['model']}", "time": c["time"], "kind": "call",
+                        "grade": "A" if c["score"] >= 90 else "B", "spread_pct": (c.get("opt") or {}).get("spread_pct"), "seg": "MCX" if c.get("mcx") else "STOCK"})
     for c in calls:
         if c.get("status") in CH.OPEN_ST and SP.evid_family(c.get("source_label") or c.get("source")) == "flow":
             inst.append({"symbol": c["symbol"], "side": c["side"], "time": c.get("time"), "why": f"{c.get('source_label') or c.get('source')} (OI / flow proxy)"})
@@ -5895,6 +6102,12 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"err": str(e)[:120], "rows": []}))
+        if self.path == "/api/s4":
+            try:
+                return self._send(200, _json(s4_state()))
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(500, _json({"ok": False, "msg": str(e)[:200]}))
         if self.path == "/api/spider":
             try:
                 return self._send(200, _json(spider_state()))
@@ -6235,6 +6448,13 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/jarvis/ask":                  # 🤖 answers from JARVIS's current scan (no lock, no API)
             from krt import jarvis as JV, jarvis_brain as JB
             q_ = d.get("q") or ""
+            try:
+                kb_ = jarvis_kb(q_)                        # v176 📖 knowledge: candlesticks · concepts · Strategy 4 · every strategy
+            except Exception:
+                traceback.print_exc()
+                kb_ = None
+            if kb_:
+                return self._send(200, _json({"ok": True, "answer": kb_}))
             return self._send(200, _json({"ok": True, "answer": JB.answer(q_, lambda x: JV.answer(x, now_ist()))}))
         if self.path == "/api/brain/ask":                   # 🧠 free, instant — reads Brain's live verdicts (no lock, no API)
             from krt import brain as BR

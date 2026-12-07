@@ -4032,11 +4032,44 @@ function jarvisHTML(s){
     ${Hs.length?simpleTbl(Hs.slice(0,60),[["Signal",r=>`<b>${esc(r.sid)}</b><div class="hint">${esc(r.date)} ${esc(r.time)}</div>`],["Contract",r=>`<b class="${r.side==="CE"?"up":"dn"}">${esc(r.symbol)} ${n2(r.strike)} ${r.side}</b><div class="hint">exp ${esc(r.expiry||"–")} · score ${r.orig.score}</div>`],
       ["Plan",r=>`zone ₹${n2(r.orig.zone[0])}–${n2(r.orig.zone[1])} · SL ₹${n2(r.orig.sl)}<div class="hint">T ${r.orig.targets.map(n2).join(" / ")}</div>`],["Entry",r=>r.entry_px!=null?`₹${n2(r.entry_px)} ${esc(r.entry_time)}`:"–"],
       ["Hits",r=>r.hits.map(esc).join(", ")||"–"],["Exit",r=>r.exit_px!=null?`₹${n2(r.exit_px)} ${esc(r.exit_time||"")}`:"–"],["Net",r=>r.net!=null?`<b class="${r.net>=0?"up":"dn"}">${rs(r.net)}</b>`:"–"],["Status",r=>`<b class="${stCol(r.status)}">${esc(r.status)}</b>${(r.versions||[]).length?`<div class="hint">${r.versions.map(v=>esc(v.time+" "+v.change)).join("<br>")}</div>`:""}`]]):'<div class="hint">No JARVIS call yet.</div>'}</div>
-   <div class="labbox"><h2>💬 Ask JARVIS</h2><div class="hint">Try: "Why did you select this call?" · "Is the entry still valid?" · "Why CE and not PE?" · "What changed in OI?" · "What is the invalidation price?" · "How much capital is at risk?"</div>
+   ${s4HTML(S4D)}
+   ${kbHTML()}
+   <div class="labbox"><h2>💬 Ask JARVIS</h2><div class="hint">Try: "hammer என்ன?" · "CHOCH na enna?" · "all strategies" · "strategy 4" · "Why did you select this call?" · "Is the entry still valid?" · "Why CE and not PE?" · "What changed in OI?" · "What is the invalidation price?" · "How much capital is at risk?"</div>
     <div style="display:flex;gap:6px;margin:6px 0"><input id="jvQ" style="flex:1" value="${esc(JV_Q)}" oninput="JV_Q=this.value" placeholder="Ask about any setup (add the stock name)…" onkeydown="if(event.key==='Enter')jvAsk()"><button class="pickbtn" onclick="jvAsk()">Ask</button></div>
     <div id="jvA">${JV_A?`<div class="cpbox" style="white-space:pre-wrap">${esc(JV_A)}</div>`:""}</div></div>
    <div class="hint">⚠ JARVIS combines the terminal's real data and rules; scores are quality ratings, not win probabilities. Paper only — no orders are placed.</div>`; }
 setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="jv"]'); if(b) b.addEventListener("click",()=>setTimeout(jvFetch,60)); },0);
+/* 🎯 v176 STRATEGY 4 V2.0 — KRT Adaptive Price Action Sniper (inside JARVIS) + 📖 JARVIS knowledge (candlesticks · concepts · strategies) */
+let S4D=null;
+const S4ST={"Entry Zone Active":"#f97316","Waiting for Confirmation":"#ca8a04","Setup Forming":"#2563eb","Entry Missed":"#64748b","Momentum Increasing":"#16a34a",
+  "Momentum Weakening":"#d97706","False Breakout Warning":"#dc2626","Target Achieved":"#16a34a","Target 1 — trail SL to entry":"#16a34a","Stoploss Triggered":"#dc2626"};
+function s4Card(c,call){ const o=c.opt||{}, T=(call?o.targets:c.targets)||[], col=S4ST[c.state]||"#475569";
+  return `<div class="rrow${c.state==="Entry Zone Active"&&call?" esring":""}" style="padding:6px;margin-top:5px;border:2px solid ${col}">
+   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><b class="${c.side==="CE"?"up":"dn"}">${esc(c.sym)} ${o.strike?n2(o.strike):""} ${esc(c.side)}</b>
+    <span><b style="background:${col};color:#fff;border-radius:6px;padding:0 7px;${c.state==="Entry Zone Active"?"animation:ocblink 1s infinite":""}">${esc(c.state)}</b> <b>${c.score}/100</b> <small>${esc(c.band||"")}</small></span></div>
+   <div style="font-size:12.5px">🧩 ${esc(c.m)} · ${esc(c.model)} · ${esc(c.regime||"")} · 🕒 ${esc(c.time||"")}</div>
+   <div class="hint">${esc(c.why||"")}${(c.candles||[]).length?` · 🕯 ${c.candles.map(x=>esc(x.name)).join(", ")}`:""}</div>
+   ${call?`<div style="font-size:12.5px">${esc(o.expiry||"")} · Δ ${o.delta??"–"} · θ ${o.theta??"–"} · IV ${o.iv??"–"}% · spread ${o.spread_pct??"–"}% · lot ${o.lot}<br>Entry ₹${n2(o.entry)} · SL <span class="dn">₹${n2(o.sl)}</span> · T ${T.map(n2).join(" / ")} · now ₹${n2(c.opt_ltp)} ${c.pnl!=null?`<b class="${c.pnl>=0?"up":"dn"}">${c.pnl>=0?"+":"−"}₹${n2(Math.abs(c.pnl))}</b>`:""}</div>
+     <div class="hint">underlying: entry ${n2(c.entry)} · SL ${n2(c.sl)} · T ${(c.targets||[]).map(n2).join(" / ")} · 1-lot risk ₹${n2((o.gate||{}).risk)} incl. costs · ${rrTxt(o.gate||{})}</div>
+     ${c.status==="OPEN"&&o.token?paperOpt({symbol:c.sym,side:c.side,strike:o.strike,expiry:o.expiry,contract:o.contract,token:o.token,exch:o.exch,lot:o.lot,ltp:o.entry,sl:o.sl,from_src:"🎯 Strategy 4",src_modules:["Strategy 4 Sniper"]}):`<b>${esc(c.status||"")}</b>`}`
+    :`<div class="hint">underlying entry ${n2(c.entry)} · SL ${n2(c.sl)} · T ${(c.targets||[]).map(n2).join(" / ")} · R:R ${c.rr2}${(c.reasons||[]).length?` · <span style="color:#fca5a5">${c.reasons.slice(0,2).map(esc).join(" · ")}</span>`:""}</div>`}
+   <details><summary class="hint" style="cursor:pointer">score parts</summary>${(c.parts||[]).map(p=>`<div class="hint">${p.got==null?"–":p.got}/${p.max} ${esc(p.k)} · ${esc(p.why)}</div>`).join("")}</details></div>`; }
+function s4HTML(D){ if(!D) return `<div class="labbox"><h2>🎯 Strategy 4 V2.0 — Adaptive Price Action Sniper</h2><div class="hint">loading…</div></div>`;
+  const B=D.bt||{}, R=D.record||{}, C=D.calls||[], W=D.watch||[];
+  return `<div class="labbox"><h2>🎯 Strategy 4 V2.0 — Adaptive Price Action Sniper <small class="hint">${esc(D.time||"")} · max 4 a day · paper only</small></h2>
+   <div class="hint">${esc(D.rule||"")}</div>
+   <div style="margin:4px 0">Today: <b>${C.length}</b> calls · record (all closed): ${R.n||0} · ${R.wins||0} wins · net <b class="${(R.net||0)>=0?"up":"dn"}">${(R.net||0)>=0?"+":"−"}₹${n2(Math.abs(R.net||0))}</b></div>
+   ${C.length?C.map(c=>s4Card(c,true)).join(""):`<div class="hint">⛔ No Trade — no setup passed every mandatory filter (quality over quantity).</div>`}
+   ${W.length?`<details style="margin-top:4px"><summary style="cursor:pointer;color:#fdba74">🔭 ${W.length} setups being watched (forming / waiting / missed)</summary>${W.map(c=>s4Card(c,false)).join("")}</details>`:""}
+   <details style="margin-top:4px"><summary style="cursor:pointer">📊 Backtest per entry model ${D.bt_day?`(${esc(D.bt_day)})`:D.bt_busy?"(running…)":"(runs after 3:20 PM on the cached frames)"}</summary>
+    ${Object.keys(B).length?`<table class="tbl" style="width:100%;font-size:12px"><tr><th>Model</th><th>Trades</th><th>Win</th><th>Exp R (after 0.1R cost)</th><th>PF</th><th>Max DD R</th><th>By regime</th></tr>${Object.entries(B).map(([k,v])=>`<tr><td><b>${esc(k)}</b> ${esc(v.model)}</td><td>${v.n}</td><td>${v.win??"–"}%</td><td class="${(v.exp_r||0)>=0?"up":"dn"}">${v.exp_r??"–"}</td><td>${v.pf??"–"}</td><td>${v.max_dd_r}</td><td><small>${Object.entries(v.by_regime||{}).map(([g,x])=>`${esc(g)} ${x.n}:${x.exp_r}R`).join(" · ")}</small></td></tr>`).join("")}</table><div class="hint">underlying-based (option history isn't stored) — a base rate on a few days of data, not proof</div>`:`<div class="hint">no backtest yet</div>`}</details></div>`; }
+function kbHTML(){ const C=(S4D&&S4D.candle_names)||[]; const ask=q=>`<button class="pickbtn" style="font-size:11.5px;margin:2px" onclick="JV_Q='${q.replace(/'/g,"")}';const i=document.getElementById('jvQ');if(i)i.value=JV_Q;jvAsk()">${esc(q)}</button>`;
+  return `<div class="labbox"><h2>📖 JARVIS knowledge <small class="hint">tap to ask · ${C.length} candlestick patterns · SMC / ICT · options Greeks · OI · indicators · risk · entry / exit · psychology · every terminal strategy</small></h2>
+   <div>${["all strategies","strategy 4","candlestick patterns"].map(ask).join("")}</div>
+   <details><summary style="cursor:pointer">🕯 candlestick patterns</summary>${C.map(n=>ask(n+" என்ன?")).join("")}</details>
+   <details><summary style="cursor:pointer">📘 concepts</summary>${["BOS என்ன?","CHOCH என்ன?","liquidity sweep என்ன?","order block என்ன?","FVG என்ன?","VWAP என்ன?","ADX என்ன?","ATR என்ன?","RSI என்ன?","bollinger squeeze என்ன?","fibonacci golden zone என்ன?","long buildup என்ன?","PCR என்ன?","delta என்ன?","theta என்ன?","IV crush என்ன?","spread என்ன?","risk reward என்ன?","trailing stop என்ன?","bull trap என்ன?","gap fill என்ன?","ORB என்ன?","relative strength என்ன?","footprint என்ன?","psychology என்ன?"].map(ask).join("")}</details></div>`; }
+async function s4Fetch(){ try{ const j=await (await fetch("/api/s4",{cache:"no-store"})).json(); if(j&&j.ok!==false) S4D=j; }catch(e){} }
+setTimeout(s4Fetch,3000); setInterval(()=>{ const p=$("p-jv"); if(p&&!p.hidden) s4Fetch(); },15000);
 /* 📦 v169 HOLDING (1–4 weeks · F&O stock options) — KRT Master Holding V1.0 + World-Class Holding V3.0 engines */
 let HDV=null, HDD=null;
 /* ───────── 🕸 v175 KRT SPIDER WEB AI — personal Tamil assistant for மனன் (proactive messages on real state changes + "ஸ்பைடர், …" questions).
@@ -4810,7 +4843,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v175";
+const APPV="v176";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

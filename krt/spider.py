@@ -64,7 +64,7 @@ EVENTS = [
 EVENT_NOTE = "dates from the official calendars (Fed, BLS, RBI) as published; check the source before trading — schedules can change"
 
 EVID = {  # evidence family per strategy keyword — strategies that share an input count ONCE
-    "structure": ("pattern", "breakout", "breakdown", "orb", "strong break", "smc", "ict", "choch", "sweep", "silver bullet", "dsk", "pa level"),
+    "structure": ("pattern", "breakout", "breakdown", "orb", "strong break", "smc", "ict", "choch", "sweep", "silver bullet", "dsk", "pa level", "strategy 4"),
     "flow": ("oi", "order flow", "footprint", "volume+oi", "big player", "gamma", "gex", "flow"),
     "momentum": ("momentum", "movers", "rising", "money machine", "jackpot", "profit machine", "all rounder", "big move"),
     "meanrev": ("vwap mean", "rsi", "fib", "mean reversion", "gamma unwind"),
