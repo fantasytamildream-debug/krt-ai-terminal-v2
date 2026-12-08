@@ -239,6 +239,7 @@ def proactive(prev, cur, now):
 
 # ─────────────────────────── "ஸ்பைடர், …" answers ───────────────────────────
 INTENTS = [
+    ("commodity", ("gold", "silver", "commodity", "crude", "mcx", "copper", "natural", "zinc", "கோல்டு", "தங்கம்", "சில்வர்", "வெள்ளி", "commidu", "comdatiy")),
     ("which_call", ("எந்த call", "entha call", "which call", "call sollu", "call சொல்லு", "எது எடுக்க", "edhu eduka", "high win", "silver", "நல்ல call")),
     ("market", ("market எப்படி", "மார்க்கெட் எப்படி", "market how", "market now", "market eppadi", "market epdi", "how is market")),
     ("best_ce", ("best ce", "பெஸ்ட் ce", "ce call", "top ce", "ce side")),
@@ -284,6 +285,11 @@ def answer(q, S):
         if x not in ("CE", "PE", "SL", "RBI", "FED", "CPI", "FII", "OI", "VWAP", "TOP", "BEST", "NSE"):
             sym = x
             break
+    if k == "commodity":
+        com = S.get("commodity") or []
+        if not com:
+            return f"{o}, commodity chart data இன்னும் வரல (MCX 9:00 AM–11:30 PM). கொஞ்சம் கழிச்சு கேளுங்க."
+        return f"{o}, commodity நிலைமை: " + " | ".join(c["line"] for c in com[:6]) + ". Chart confirm ஆன பக்கம் மட்டும், SL கண்டிப்பா."
     if k == "which_call":
         sil = [x for x in (S.get("silver") or []) if x.get("state") in ("ENTRY", "OK")]
         co = S.get("coach") or {}
@@ -422,7 +428,7 @@ def skills(table=None):
 PINNED = (("INDEX", "Support & resistance §3.14"), ("INDEX", "Price momentum §3.1"), (None, "ICT Silver Bullet + Index OI"),
           (None, "Top Movers + 5-min ORB"), (None, "Strong Break"), (None, "Index Jackpot"), (None, "Mannan Commodity"), (None, "Money Machine"))
 PIN_CONTAINS = ("mannan commodity",)          # v179: every combo that carries 👑 Mannan Commodity (dark-pink, 85 % in its own filter)
-ELITE_CFG = {"days": 30, "min_n": 3, "min_win": 65, "max_age": 90, "chase": 5.0}
+ELITE_CFG = {"days": 30, "min_n": 5, "min_win": 60, "max_age": 90, "chase": 3.0}
 _CLOSED_BAD = ("OPEN", "T1 HIT", "T2 HIT", "RUNNING", "LIVE", "VOID", None)
 
 
@@ -431,16 +437,17 @@ def _agg(pn):
     return {"n": len(pn), "wins": w, "win": round(w / len(pn) * 100) if pn else None, "net": round(sum(pn))}
 
 
-def is_pinned(kind, key):
+def is_pinned(kind, key, exact=False):
     bare = re.sub(r"^[^A-Za-z]*(V4\s*)?[^A-Za-z]*", "", str(key)).strip().lower()
-    return any((kind == "trident" and e and str(key).lower() == f"{e} · {nm}".lower()) or (kind == "calls" and e is None and bare == nm.lower())
-               for e, nm in PINNED) or (kind == "calls" and any(k in str(key).lower() for k in PIN_CONTAINS))
+    ex = any((kind == "trident" and e and str(key).lower() == f"{e} · {nm}".lower()) or (kind == "calls" and e is None and bare == nm.lower())
+             for e, nm in PINNED)
+    return ex if exact else (ex or (kind == "calls" and any(k in str(key).lower() for k in PIN_CONTAINS)))
 
 
 def _rec(elite, kind, key):
     k = f"{kind}|{key}"
     if k in elite:
-        return elite[k]
+        return None if elite[k].get("drop") else elite[k]
     if is_pinned(kind, key):
         return {"kind": kind, "key": key, "n": 0, "win": None, "net": 0, "pinned": True, "auto": False,
                 "why": "pinned by you — no closed call in the last 30 days yet"}
@@ -453,23 +460,35 @@ def elite_sources(calls, tri_log, day, cfg=ELITE_CFG):
     import datetime as _dt
     d0 = str(_dt.date.fromisoformat(str(day)[:10]) - _dt.timedelta(days=cfg["days"]))
     by = defaultdict(list)
-    for c in calls:
+    for c in sorted(calls, key=lambda c: (str(c.get("date", "")), str(c.get("time", "")))):
         if c.get("kind") == "PICK" or c.get("status") in _CLOSED_BAD or c.get("pnl_lot") is None or str(c.get("date", "")) < d0:
             continue
         by[("calls", str(c.get("source_label") or c.get("source")))].append(float(c["pnl_lot"]))
-    for c in tri_log or []:
+    for c in sorted(tri_log or [], key=lambda c: (str(c.get("date", "")), str(c.get("time", "")))):
         if c.get("status") in ("OPEN", None) or str(c.get("date", "")) < d0:
             continue
         by[("trident", f"{c.get('engine')} · {c.get('lead')}")].append(float(c.get("pnl") or 0))
     out = {}
     for (kind, key), pn in by.items():
         a = _agg(pn)
-        pin = is_pinned(kind, key)
-        auto = a["n"] >= cfg["min_n"] and (a["win"] or 0) >= cfg["min_win"] and a["net"] > 0
+        pos, neg = sum(x for x in pn if x > 0), -sum(x for x in pn if x < 0)
+        a["pf"] = round(pos / neg, 2) if neg > 0 else None
+        last = pn[-10:]
+        a["form"] = round(sum(1 for x in last if x > 0) / len(last) * 100) if last else None
+        exact = is_pinned(kind, key, exact=True)
+        pin = is_pinned(kind, key) and (exact or a["n"] >= 3)
+        # v180 self-update: a strategy that is LOSING now is dropped, even if you pinned it (it comes back when its record recovers)
+        weak = a["n"] >= 5 and ((a["win"] or 0) < 55 or a["net"] <= 0 or (a["form"] or 0) < 40)
+        auto = (a["n"] >= cfg["min_n"] and (a["win"] or 0) >= cfg["min_win"] and a["net"] > 0 and (a["pf"] is None or a["pf"] >= 1.3)
+                and (a["form"] or 0) >= 50)
+        if pin and weak:
+            out[f"{kind}|{key}"] = {"kind": kind, "key": key, **a, "pinned": True, "auto": False, "drop": True,
+                                    "why": f"❌ dropped — {a['n']} closed · win {a['win']}% · last 10 win {a['form']}% · net ₹{a['net']:,} (record below the line)"}
+            continue
         if auto or pin:
             out[f"{kind}|{key}"] = {"kind": kind, "key": key, **a, "pinned": pin, "auto": auto,
-                                    "why": (f"{a['n']} closed · win {a['win']}% · net ₹{a['net']:,}" + (" · ⚠ small sample" if a["n"] < 10 else "")
-                                            + ("" if auto else " · ⚠ pinned by you — record below the line now"))}
+                                    "why": (f"{a['n']} closed · win {a['win']}% · last 10 {a['form']}% · PF {a['pf'] or '–'} · net ₹{a['net']:,}" + (" · ⚠ small sample" if a["n"] < 10 else "")
+                                            + ("" if auto else " · 📌 pinned — not enough closed calls yet for the auto rule"))}
     return out
 
 
@@ -613,6 +632,9 @@ def pulse(cur, now, every=20):
         parts.append(" எடுக்க வேண்டாம்: " + " | ".join(avoid) + ".")
     if sil:
         parts.append(f" 🥈 high-win box-ல {sil} call — மேல பாருங்க.")
+    com = cur.get("commodity_lines") or []
+    if com:
+        parts.append(" 🛢 Commodity: " + " | ".join(com[:4 if not nse else 2]) + ".")
     if not good and not avoid:
         parts.append(" இப்ப entry zone-ல நல்ல call இல்லை — காத்திருக்கலாம், force பண்ண வேண்டாம். Breakout / pullback வந்தா உடனே சொல்றேன்.")
     exp_warn = cur.get("expiry_warn")
@@ -620,3 +642,83 @@ def pulse(cur, now, every=20):
         parts.append(" " + exp_warn)
     parts.append(" (paper / 1 lot · score win % இல்லை · முடிவு உங்களுடையது)")
     return [_msg("pulse", "".join(parts), "info", f"pulse|{now.date()}|{slot}")]
+
+
+
+# ═══════════════════════ v180 · 📊 CHART CHECK before every Spider call · commodity guidance · voice text ═══════════════════════
+def chart_check(df, side, now_day=None):
+    """5-min candles (closed bars) → 7 plain checks for the call side. CONFIRMED needs ≥ 5 of 7 incl. price on the right side of
+    VWAP and EMA-21; AGAINST when ≤ 2. Rules, not a prediction — it only says whether the chart agrees with the call right now."""
+    import numpy as np
+    if df is None or len(df) < 40:
+        return {"verdict": "NO DATA", "ok": 0, "n": 0, "checks": [], "text": "chart data இல்லை"}
+    d = df.tail(400)
+    C, H, L = d["close"].values.astype(float), d["high"].values.astype(float), d["low"].values.astype(float)
+    V = d["volume"].values.astype(float) if "volume" in d.columns else np.zeros(len(d))
+    e9 = d["close"].ewm(span=9).mean().values
+    e21 = d["close"].ewm(span=21).mean().values
+    day = d.index[-1].date()
+    td = d[[i.date() == day for i in d.index]]
+    if len(td) and td["volume"].sum() > 0:
+        tp = (td["high"] + td["low"] + td["close"]) / 3
+        vw = float((tp * td["volume"]).sum() / td["volume"].sum())
+    else:
+        vw = float(np.mean((H[-len(td):] + L[-len(td):] + C[-len(td):]) / 3)) if len(td) else float(C[-1])
+    dl = np.diff(C[-15:])
+    up, dn = dl[dl > 0].sum(), -dl[dl < 0].sum()
+    rsi = 100 - 100 / (1 + up / dn) if dn > 0 else 100.0
+    hh, ll = H[-15:-3].max(), L[-15:-3].min()
+    va = V[-21:-1].mean() if V[-21:-1].sum() > 0 else 0
+    vr = V[-3:].max() / va if va > 0 else None
+    c15 = d["close"].resample("15min").last().dropna()
+    t15 = c15.ewm(span=9).mean().iloc[-1] > c15.ewm(span=21).mean().iloc[-1] if len(c15) > 25 else None
+    bull = side == "CE"
+    ck = [("VWAP", (C[-1] > vw) if bull else (C[-1] < vw), f"price {'மேல' if C[-1] > vw else 'கீழ'} VWAP ₹{vw:,.2f}"),
+          ("EMA-21", (C[-1] > e21[-1]) if bull else (C[-1] < e21[-1]), f"EMA-21 ₹{e21[-1]:,.2f}"),
+          ("EMA 9/21", (e9[-1] > e21[-1]) if bull else (e9[-1] < e21[-1]), "EMA 9 " + ("மேல" if e9[-1] > e21[-1] else "கீழ") + " 21"),
+          ("RSI", (52 <= rsi <= 78) if bull else (22 <= rsi <= 48), f"RSI {rsi:.0f}"),
+          ("Breakout", (C[-1] > hh or C[-2] > hh) if bull else (C[-1] < ll or C[-2] < ll), f"12-candle {'high' if bull else 'low'} ₹{(hh if bull else ll):,.2f}"),
+          ("Volume", vr is None or vr >= 1.2, f"volume {vr:.1f}×" if vr else "volume –"),
+          ("15-min trend", t15 is None or (t15 if bull else not t15), "15-min " + ("UP" if t15 else "DOWN" if t15 is not None else "–"))]
+    ok = sum(1 for c in ck if c[1])
+    core = ck[0][1] and ck[1][1]
+    verdict = "CONFIRMED" if ok >= 5 and core else "AGAINST" if ok <= 2 else "WAIT"
+    good = [c[2] for c in ck if c[1]]
+    bad = [c[2] for c in ck if not c[1]]
+    txt = (f"chart {ok}/7 ✓ — " + ("breakout confirm ஆயிடுச்சு" if verdict == "CONFIRMED" else "chart எதிர் பக்கம்" if verdict == "AGAINST" else "இன்னும் முழு confirm இல்லை")
+           + (f" · ✓ {', '.join(good[:4])}" if good else "") + (f" · ✗ {', '.join(bad[:3])}" if bad else ""))
+    return {"verdict": verdict, "ok": ok, "n": 7, "checks": [[a, bool(b), c] for a, b, c in ck], "text": txt, "rsi": round(float(rsi)), "vwap": round(vw, 2),
+            "px": round(float(C[-1]), 2), "bar": str(d.index[-1])[:16]}
+
+
+def commodity_view(sym, df, ev_txt=None):
+    """one MCX line for the Spider: trend · where price sits · the level that matters · what to do (Tamil)."""
+    ce = chart_check(df, "CE")
+    pe = chart_check(df, "PE")
+    if ce["verdict"] == "NO DATA":
+        return None
+    d = df.tail(400)
+    day = d.index[-1].date()
+    td = d[[i.date() == day for i in d.index]]
+    hi, lo = float(td["high"].max()), float(td["low"].min())
+    px = ce["px"]
+    o = float(td["open"].iloc[0]) if len(td) else px
+    chg = (px / o - 1) * 100 if o else 0
+    if ce["ok"] >= 5 and ce["ok"] > pe["ok"]:
+        bias, do = "BULLISH", f"CE பக்கம் மட்டும் — ₹{ce['vwap']:,.2f} (VWAP) மேல இருக்கற வரை dip-ல entry, அதுக்கு கீழ close ஆனா exit"
+    elif pe["ok"] >= 5 and pe["ok"] > ce["ok"]:
+        bias, do = "BEARISH", f"PE பக்கம் மட்டும் — ₹{ce['vwap']:,.2f} (VWAP) கீழ இருக்கற வரை bounce-ல entry, அதுக்கு மேல close ஆனா exit"
+    else:
+        bias, do = "SIDEWAYS", f"range ₹{lo:,.2f}–₹{hi:,.2f} — இரண்டு பக்கமும் உடைச்சு 15-min close ஆன பிறகு தான் entry"
+    return {"sym": sym, "px": px, "chg": round(chg, 2), "hi": round(hi, 2), "lo": round(lo, 2), "bias": bias, "do": do, "ce": ce["ok"], "pe": pe["ok"],
+            "rsi": ce["rsi"], "vwap": ce["vwap"], "event": ev_txt,
+            "line": f"{sym} ₹{px:,.2f} ({chg:+.2f}%) · {bias} (CE {ce['ok']}/7 · PE {pe['ok']}/7 · RSI {ce['rsi']}) · இன்று ₹{lo:,.2f}–₹{hi:,.2f} → {do}"
+                    + (f" · {ev_txt}" if ev_txt and sym in ("GOLD", "GOLDM", "SILVER", "SILVERM", "COPPER", "ZINC", "CRUDEOIL") else "")}
+
+
+SAY = {"NIFTY": "நிஃப்டி", "BANKNIFTY": "பேங்க் நிஃப்டி", "FINNIFTY": "ஃபின் நிஃப்டி", "SENSEX": "சென்செக்ஸ்", "MIDCPNIFTY": "மிட்கேப் நிஃப்டி",
+       "INFY": "இன்ஃபோசிஸ்", "TCS": "டி.சி.எஸ்", "SBIN": "எஸ்.பி.ஐ", "HDFCBANK": "எச்.டி.எஃப்.சி பேங்க்", "ICICIBANK": "ஐ.சி.ஐ.சி.ஐ பேங்க்",
+       "RELIANCE": "ரிலையன்ஸ்", "CRUDEOIL": "க்ரூட் ஆயில்", "NATURALGAS": "நேச்சுரல் கேஸ்", "GOLD": "கோல்டு", "GOLDM": "கோல்டு மினி",
+       "SILVER": "சில்வர்", "SILVERM": "சில்வர் மினி", "COPPER": "காப்பர்", "ZINC": "ஜிங்க்", "ALUMINIUM": "அலுமினியம்", "LEAD": "லெட்",
+       "CE": "கால்", "PE": "புட்", "SL": "ஸ்டாப் லாஸ்", "T1": "டார்கெட் ஒன்", "T2": "டார்கெட் டூ", "T3": "டார்கெட் த்ரீ", "VWAP": "வி-வாப்",
+       "EMA": "இ.எம்.ஏ", "RSI": "ஆர்.எஸ்.ஐ", "OTM": "அவுட் ஆஃப் த மணி", "ATM": "அட் த மணி"}

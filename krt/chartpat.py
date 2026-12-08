@@ -576,18 +576,18 @@ def backtest(dfs, horizon=None):
                     e, st, tg = C[t], pl["stop"], pl["target"]
                     if (side == "CE" and not (st < e < tg)) or (side == "PE" and not (tg < e < st)):
                         continue
-                    out, r = "OPEN", None
+                    out, r, days = "OPEN", None, None
                     for k in range(t + 1, min(len(C), t + 1 + horizon)):
                         if (side == "CE" and L[k] <= st) or (side == "PE" and H[k] >= st):
-                            out, r = "STOP", -1.0
+                            out, r, days = "STOP", -1.0, k - t
                             break
                         if (side == "CE" and H[k] >= tg) or (side == "PE" and L[k] <= tg):
-                            out, r = "TARGET", abs(tg - e) / abs(e - st)
+                            out, r, days = "TARGET", abs(tg - e) / abs(e - st), k - t
                             break
                     if r is None:
                         k = min(len(C) - 1, t + horizon)
                         r = (C[k] - e) / (e - st)
-                    res[p["name"]].append({"sym": sym, "date": str(df.index[t].date()), "out": out, "r": round(float(r), 2)})
+                    res[p["name"]].append({"sym": sym, "date": str(df.index[t].date()), "out": out, "r": round(float(r), 2), "days": days})
                     last[side] = t
         except Exception:
             continue
@@ -596,5 +596,7 @@ def backtest(dfs, horizon=None):
         done = [x for x in v if x["out"] != "OPEN"]
         S[k] = {"n": len(v), "target": sum(1 for x in done if x["out"] == "TARGET"), "stop": sum(1 for x in done if x["out"] == "STOP"),
                 "win": round(sum(1 for x in done if x["out"] == "TARGET") / len(done) * 100) if done else None,
-                "avg_r": round(float(np.mean([x["r"] for x in v])), 2) if v else None, "horizon": horizon}
+                "avg_r": round(float(np.mean([x["r"] for x in v])), 2) if v else None, "horizon": horizon,
+                "days_t": int(np.median([x["days"] for x in v if x["out"] == "TARGET"])) if any(x["out"] == "TARGET" for x in v) else None,
+                "days_s": int(np.median([x["days"] for x in v if x["out"] == "STOP"])) if any(x["out"] == "STOP" for x in v) else None}
     return S

@@ -741,6 +741,11 @@ def news_loop():
                     ag_ = ANGEL
                 from krt.notify import both as _both
                 NR.run(ag_, load_inst(ROOT / "data" / "cache") if ag_ else {}, c["items"], now_ist(), _both, STATE.get("full"))
+                try:                                 # v180 📰 digest: every headline → stock · sector · plus / minus · commodity
+                    from krt.money import SECTOR as _SEC
+                    NEWS["digest"] = NR.digest(c["items"], fno, _SEC)
+                except Exception:
+                    traceback.print_exc()
             except Exception:
                 traceback.print_exc()
         except Exception as e:
@@ -770,7 +775,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v179"
+APP_VERSION = "v180"
 EVC = {"t": 0, "d": None}
 
 
@@ -5218,6 +5223,13 @@ def spider_state(force=False):
     elite = SPD.get("elite") or {}
     hm_ = t.strftime("%H:%M")
     silver = SP.silver_calls(calls, tri, elite, day, hm_)
+    for x in silver:                                  # v180: the 5-min chart must agree before a high-win call says ENTRY
+        if x["state"] in ("ENTRY", "OK"):
+            ck = spider_chart(x["symbol"], x["side"])
+            x["chart"] = ck.get("text")
+            if ck["verdict"] != "CONFIRMED":
+                x["state"] = "CHART_WAIT"
+                x["advice"] = f"⏳ chart இன்னும் confirm இல்லை ({ck.get('ok')}/7) — {x['advice']}"
     rows = []
     for c in calls:
         if c.get("status") in ("OPEN", "T1 HIT") and (c.get("exch") == "MCX" or mo):
@@ -5229,6 +5241,30 @@ def spider_state(force=False):
         if c.get("date") == day and c.get("status") == "OPEN" and mo:
             rows.append(dict(c, symbol=c.get("market"), rec=SP._rec(elite, "trident", f"{c.get('engine')} · {c.get('lead')}")))
     good, avoid = SP.coach_lines(rows)
+    # v180 🛢 commodity guidance — every MCX future the scan holds: trend · today range · VWAP · what to do
+    com = []
+    try:
+        inst_ = load_inst(ROOT / "data" / "cache")
+        mx = set((inst_.get("mcx_fut") or {}).keys())
+        evs = [e for e in (events or []) if any(k in str(e) for k in ("Gold", "Metals", "Crude", "Commod"))][:1]
+        ev_txt = f"⚠ {evs[0]['name']} {evs[0]['in_txt']} ({evs[0]['ist']} IST) — அந்த நேரத்துல gold / metals வேகமா ஆடும், fresh entry தவிர்க்கவும்" if evs else None
+        for sym_ in ("GOLD", "SILVER", "CRUDEOIL", "NATURALGAS", "COPPER", "ZINC", "GOLDM", "SILVERM"):
+            if sym_ in mx and sym_ in WT["frames"]:
+                v = SP.commodity_view(sym_, WT["frames"][sym_][1], ev_txt)
+                if v:
+                    com.append(v)
+    except Exception:
+        traceback.print_exc()
+    try:                                              # 📰 commodity headlines join the guidance
+        nd = {c["sym"]: c for c in ((NEWS.get("digest") or {}).get("commodities") or [])}
+        for c in com:
+            n_ = nd.get(c["sym"]) or nd.get(c["sym"].rstrip("M"))
+            if n_:
+                c["news"] = {"bias": n_["bias"], "head": n_["heads"][0]["title"] if n_["heads"] else None}
+                c["line"] += f" · 📰 news: {n_['bias']}" + (f" ('{n_['heads'][0]['title'][:70]}')" if n_["heads"] else "")
+    except Exception:
+        pass
+    cur["commodity_lines"] = [c["line"] for c in com]
     cur.update(coach_good=good, coach_avoid=avoid, silver_n=sum(1 for x in silver if x["state"] in ("ENTRY", "OK")))
     try:
         near = sorted({str(c.get("expiry"))[:10] for c in rows if c.get("expiry") and 0 <= (pd.Timestamp(str(c["expiry"])[:10]) - pd.Timestamp(day)).days <= 2})
@@ -5292,7 +5328,7 @@ def spider_state(force=False):
     lat = sorted(x for x in lat if x >= 0)
     out = {"time": t.strftime("%H:%M:%S"), "owner": SP.OWNER, "regime": C.get("regime"), "md": C.get("md"), "prot": C.get("prot"), "acts": acts,
            "no_trade": C.get("no_trade"), "nifty_pct": MARKET.get("nifty_pct") or 0, "crash": cr, "sectors_top": srt,
-           "silver": silver, "coach": {"good": good, "avoid": avoid}, "record": spider_record(d, allc, tri), "elite": sorted(elite.values(), key=lambda v: (not v["pinned"], -(v["win"] or 0))),
+           "silver": silver, "coach": {"good": good, "avoid": avoid}, "commodity": com, "record": spider_record(d, allc, tri), "elite": sorted(elite.values(), key=lambda v: (not v["pinned"], -(v["win"] or 0))),
            "cands": cands[:30], "lists": {"top_ce": ce, "top_pe": pe, "early": early[:12], "reversal": rev[:10], "inst": inst[:10], "holding": hold,
                                           "jackpot": jack[:10]},
            "events": events, "event_note": SP.EVENT_NOTE, "feed": list(reversed(feed)),
@@ -5346,7 +5382,32 @@ def _track_prem(items, hm):
 
 
 SUG = {"day": None, "list": [], "slot": None, "qt": 0}
-SUG_CFG = {"per_slot": 2, "day_max": 12, "min_score": 62, "min_score_elite": 45, "max_age": 45, "max_run": 5.0, "big_risk": 5000}
+SUG_CFG = {"per_slot": 2, "day_max": 8, "min_score": 65, "min_score_elite": 55, "max_age": 45, "max_run": 3.0, "big_risk": 0, "confirm_s": 290}
+# v180: big-lot fallback OFF (both BIG-LOT calls on 08-Dec lost) · premium must not have run > 3 % · 2-step confirmation + chart check
+
+
+SCK = {}
+
+
+def spider_chart(sym, side, ttl=60):
+    """v180 📊 chart check (5-min candles) for a call — cached 60 s per symbol / side."""
+    from krt import spider as SP
+    k = (sym, side)
+    hit = SCK.get(k)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    df = (WT["frames"].get(sym) or (0, None))[1]
+    if df is None or len(df) < 40:
+        try:
+            df = _wt_frame(sym, now_ist().tz_localize(None), load_inst(ROOT / "data" / "cache"))
+        except Exception:
+            df = None
+    try:
+        r = SP.chart_check(df, side)
+    except Exception as e:
+        r = {"verdict": "NO DATA", "ok": 0, "n": 0, "checks": [], "text": f"chart error {str(e)[:60]}"}
+    SCK[k] = (time.time(), r)
+    return r
 
 
 def spider_suggest(t, C, d):
@@ -5391,8 +5452,27 @@ def spider_suggest(t, C, d):
                 run = (float(x.get("ltp") or x["entry"]) / float(x["entry"]) - 1) * 100
             except Exception:
                 continue
-            if age > SUG_CFG["max_age"] or run > SUG_CFG["max_run"] or run < -8:
+            if age > SUG_CFG["max_age"] or run > SUG_CFG["max_run"] or run < -3:
                 SUG["why_none"]["late"] = SUG["why_none"].get("late", 0) + 1
+                continue
+            # v180: analyse TWICE before calling — seen once, re-checked ≥ 5 min later: premium held (≥ 98 % of the first look) and the
+            # 5-min chart CONFIRMS the side (VWAP · EMA-21 · EMA 9/21 · RSI · breakout · volume · 15-min trend, ≥ 5 of 7)
+            ck = spider_chart(x["symbol"], x["side"])
+            pend = SUG.setdefault("pend", {})
+            p0 = pend.get(x["id"])
+            ltp_now = float(x.get("ltp") or x["entry"])
+            if not p0:
+                pend[x["id"]] = {"t": time.time(), "ltp": ltp_now, "ck": ck["verdict"]}
+                SUG["why_none"]["1st look"] = SUG["why_none"].get("1st look", 0) + 1
+                continue
+            if time.time() - p0["t"] < SUG_CFG["confirm_s"]:
+                SUG["why_none"]["1st look"] = SUG["why_none"].get("1st look", 0) + 1
+                continue
+            if ltp_now < p0["ltp"] * 0.98:
+                SUG["why_none"]["premium fell"] = SUG["why_none"].get("premium fell", 0) + 1
+                continue
+            if ck["verdict"] != "CONFIRMED":
+                SUG["why_none"]["chart not confirmed"] = SUG["why_none"].get("chart not confirmed", 0) + 1
                 continue
             plan = None
             g, T, rp = SP.sug_plan(x["entry"], x["sl"], x["lot"], x["targets"], x.get("exch"), (calls_by.get(x["id"]) or {}).get("spread_pct"), x.get("expiry"), t)
@@ -5422,7 +5502,7 @@ def spider_suggest(t, C, d):
                 continue
             sg = {"id": f"{day}|{x['symbol']}|{x['side']}|{slot}", "date": day, "time": hm, "symbol": x["symbol"], "side": x["side"], "seg": x["seg"],
                   "source": x["source"], "score": x["score"]["score"], "agree": x.get("agree") or [], "call_time": x.get("time"), "elite": is_el,
-                  "why": [r for r in x["reasons"]][:3], **plan, "sl0": plan["sl"], "status": "OPEN", "ltp": plan["entry"], "pnl": 0, "hi": plan["entry"]}
+                  "why": [r for r in x["reasons"]][:3], "chart": ck.get("text"), "chart_ok": ck.get("ok"), **plan, "sl0": plan["sl"], "status": "OPEN", "ltp": plan["entry"], "pnl": 0, "hi": plan["entry"]}
             SUG["list"].append(sg)
             have.add((x["symbol"], x["side"]))
             SUG["n_slot"] = SUG.get("n_slot", 0) + 1
@@ -5430,7 +5510,7 @@ def spider_suggest(t, C, d):
             try:
                 from krt.notify import both as _nb
                 _nb(f"🕸 SUGGESTED (paper / small) · 🕒 {hm}\nBUY {sg['symbol']} {sg['strike']:g} {sg['side']} · Entry ₹{sg['entry']} · SL ₹{sg['sl']} · "
-                    f"T ₹{' / ₹'.join(str(v) for v in (sg['targets'] or [])[:3])}\n1-lot risk ₹{sg['risk']:,} · score {sg['score']} (quality, not win %) · {sg['source']}",
+                    f"T ₹{' / ₹'.join(str(v) for v in (sg['targets'] or [])[:3])}\n1-lot risk ₹{sg['risk']:,} · score {sg['score']} (quality, not win %) · {sg['source']}\n📊 {sg.get('chart') or ''}",
                     f"sug|{sg['id']}", False)
             except Exception:
                 pass
@@ -5451,10 +5531,10 @@ def spider_suggest(t, C, d):
     return {"today": list(reversed(SUG["list"])), "history": list(reversed(hist))[:60], "slot": SUG["slot"],
             "record": {"n": len(done), "wins": sum(1 for x in done if (x.get("pnl") or 0) > 0), "net": round(sum(x.get("pnl") or 0 for x in done))},
             "why_none": SUG.get("why_none") or {},
-            "rule": "every 5 min · open setup with score ≥ 65 (≥ 50 for 🥈 high-win strategies) · ≤ 45 min old · premium ≤ +5 % over entry · "
-                    "Risk Guardian ₹2,500 incl. costs · R:R ≥ 1.5 (targets re-planned to 1 R / 2 R / 3 R on the same chart stop when the strategy's T2 "
-                    "is too close) · further-OTM strike when 1 lot is too big · max 2 per 5 min, 10 a day · 🟠 SUGGESTED = paper / small — "
-                    "✅ ACTIONABLE (Chief) is the stricter one"}
+            "rule": "every 5 min · 2-step: seen once, re-checked ≥ 5 min later (premium held ≥ 98 % + 5-min chart CONFIRMED ≥ 5 of 7: VWAP · EMA-21 · "
+                    "EMA 9/21 · RSI · breakout · volume · 15-min trend) · score ≥ 65 (≥ 55 high-win strategy) · ≤ 45 min old · premium ≤ +3 % over entry · "
+                    "Risk Guardian ₹2,500 incl. costs · R:R ≥ 1.5 · further-OTM strike when 1 lot is too big · NO big-lot calls · max 2 per 5 min, 8 a day · "
+                    "🟠 SUGGESTED = paper / small — ✅ ACTIONABLE (Chief) is the stricter one"}
 
 
 def spider_tick():

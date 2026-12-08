@@ -136,4 +136,4 @@ def test_server_and_ui_wiring():
 
 
 def test_version():
-    assert 'APP_VERSION = "v17' in SRC
+    assert 'APP_VERSION = "v1' in SRC

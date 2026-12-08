@@ -67,4 +67,4 @@ def test_server_and_ui():
 
 
 def test_version():
-    assert 'APP_VERSION = "v17' in SRC
+    assert 'APP_VERSION = "v1' in SRC

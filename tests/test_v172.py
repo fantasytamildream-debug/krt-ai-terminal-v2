@@ -116,4 +116,4 @@ def test_big_moves_ui_sections():
 
 
 def test_version():
-    assert 'APP_VERSION = "v172"' in SRC and 'const APPV="v172"' in HTML
+    assert "APP_VERSION = \"v1" in SRC

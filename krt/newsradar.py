@@ -14,7 +14,8 @@ from .news import _get, match
 
 QUERIES = ["Sensex Nifty today why market", "stock market today Sensex Nifty rally", "Sensex Nifty fall today reason", "GIFT Nifty pre-market today",
            "NSE Q2 results net profit", "quarterly results profit jumps revenue NSE", "bags order worth crore", "wins order contract crore NSE",
-           "brokerage upgrade target price stock India", "downgrade target cut stock India", "block deal NSE shares", "results miss estimates profit falls"]
+           "brokerage upgrade target price stock India", "downgrade target cut stock India", "block deal NSE shares", "results miss estimates profit falls",
+           "gold price today MCX", "silver price today MCX", "crude oil price today", "natural gas price today", "copper price today", "US Fed rate dollar index gold"]
 # (pattern, weight, event) — regex, பெரிய எழுத்து வேற்றுமை இல்லை
 RULES = [
     (r"net profit (jumps|surges|soars|rises|up|grows|doubles)|profit (jumps|surges|soars|doubles)|pat (jumps|rises|up)", 3, "RESULTS"),
@@ -348,3 +349,71 @@ def run(ag, inst, news_items, now, send=None, full=None):
         except Exception as e:
             STATE["err"] = str(e)[:200]
     return STATE
+
+
+
+# ─────────────── v180 📰 NEWS DIGEST — every headline explained: who · what · plus / minus · sector · commodity ───────────────
+COMMO = {"GOLD": r"\bgold\b", "SILVER": r"\bsilver\b", "CRUDEOIL": r"crude|\boil prices?|brent|wti|opec", "NATURALGAS": r"natural gas|\bgas prices?|lng\b",
+         "COPPER": r"\bcopper\b", "ZINC": r"\bzinc\b"}
+CUP = r"(rises?|rose|jumps?|surges?|soars?|gains?|climbs?|rall(y|ies)|hits? (record|high)|up\b|higher|firm|spikes?)"
+CDN = r"(falls?|fell|drops?|slumps?|plunges?|tumbles?|slips?|declines?|down\b|lower|eases?|weak|crash)"
+EVN = {"RESULTS": "📊 Results", "ORDER": "📦 Order win", "BROKER": "🏦 Brokerage view", "CORP": "🏢 Corporate action", "DEAL": "🤝 Block / stake deal",
+       "REG": "⚖ Regulator / legal", "MARKET": "🌐 Market-wide"}
+
+
+def digest(news_items, fno, sector_map=None):
+    """→ {stocks: [{symbol, sector, score, n, impact, events, heads}], sectors: [{sector, score, n}], market: {score, heads},
+    commodities: [{sym, score, heads}], heads: [...]} — keyword scoring (no LLM), last CFG['hours'] hours."""
+    from collections import defaultdict
+    rows = collect(news_items, fno)
+    st = defaultdict(lambda: {"score": 0, "n": 0, "events": set(), "heads": []})
+    for r in rows:
+        if r["symbol"] in INDEXES:
+            continue
+        x = st[r["symbol"]]
+        x["score"] += r["score"]
+        x["n"] += 1
+        if r.get("event"):
+            x["events"].add(EVN.get(r["event"], r["event"]))
+        if len(x["heads"]) < 3:
+            x["heads"].append({"title": r["title"], "link": r.get("link"), "source": r.get("source"), "time": r.get("time"), "score": r["score"]})
+    sm = sector_map or {}
+    stocks = []
+    for sym, x in st.items():
+        sc = x["score"]
+        stocks.append({"symbol": sym, "sector": sm.get(sym, "–"), "score": sc, "n": x["n"], "events": sorted(x["events"]), "heads": x["heads"],
+                       "impact": "STRONG +" if sc >= 5 else "+" if sc > 0 else "STRONG −" if sc <= -5 else "−" if sc < 0 else "0",
+                       "what": ("CE பக்கம் watch — price level-ஐ volume-உடன் உடைச்சா மட்டும்" if sc >= 3 else "PE பக்கம் watch — support உடைஞ்சா மட்டும்" if sc <= -3
+                                else "சின்ன news — price confirm வேணும்")})
+    stocks.sort(key=lambda x: -abs(x["score"]))
+    secs = defaultdict(lambda: [0, 0])
+    for x in stocks:
+        if x["sector"] != "–":
+            secs[x["sector"]][0] += x["score"]
+            secs[x["sector"]][1] += 1
+    mk = [r for r in rows if r["symbol"] in INDEXES]
+    seen, mh = set(), []
+    for r in mk:
+        if r["title"] not in seen:
+            seen.add(r["title"])
+            mh.append({"title": r["title"], "link": r.get("link"), "source": r.get("source"), "time": r.get("time"), "score": r["score"]})
+    allt = [(i.get("title") or "", i.get("link"), i.get("source"), i.get("time")) for i in (news_items or [])]
+    allt += [(i.get("title") or "", i.get("link"), i.get("source"), i["dt"].strftime("%d-%m %I:%M %p") if i.get("dt") else "") for i in CACHE.get("q_items") or []]
+    com, cseen = [], set()
+    for sym, pat in COMMO.items():
+        sc, hs = 0, []
+        for t, l, src, tm in allt:
+            tl = t.lower()
+            if not re.search(pat, tl) or t in cseen:
+                continue
+            w = 1 if re.search(CUP, tl) else -1 if re.search(CDN, tl) else 0
+            sc += w
+            if len(hs) < 3:
+                hs.append({"title": t, "link": l, "source": src, "time": tm, "score": w})
+                cseen.add(t)
+        if hs:
+            com.append({"sym": sym, "score": sc, "bias": "UP news" if sc > 0 else "DOWN news" if sc < 0 else "mixed", "heads": hs})
+    return {"stocks": stocks[:40], "sectors": sorted([{"sector": k, "score": v[0], "n": v[1]} for k, v in secs.items()], key=lambda x: -abs(x["score"])),
+            "market": {"score": sum(r["score"] for r in mk[:20]), "heads": mh[:8]}, "commodities": com,
+            "time": time.strftime("%H:%M"), "note": "keyword scoring of headlines (results / orders / brokerage / deals / regulator / macro) — not an AI reading "
+                                                    "the article; news alone is never a call: price + volume must confirm"}

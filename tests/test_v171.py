@@ -107,4 +107,4 @@ def test_big_moves_live_switch_and_verdict():
 
 
 def test_version():
-    assert 'APP_VERSION = "v17' in SRC and 'const APPV="v17' in HTML
+    assert 'APP_VERSION = "v1' in SRC and 'const APPV="v1' in HTML

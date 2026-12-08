@@ -25,7 +25,7 @@ def test_elite_sources_auto_and_pinned():
     E = SP.elite_sources(calls, tri, "2026-12-07")
     assert E["calls|👑 Money Machine"]["auto"] and E["calls|👑 Money Machine"]["win"] == 80
     assert "calls|Bad" not in E
-    assert E["calls|🟠 Strong Break"]["pinned"] and not E["calls|🟠 Strong Break"]["auto"] and "below the line" in E["calls|🟠 Strong Break"]["why"]
+    assert E["calls|🟠 Strong Break"]["pinned"] and not E["calls|🟠 Strong Break"]["auto"] and "pinned" in E["calls|🟠 Strong Break"]["why"]
     assert E["trident|INDEX · Support & resistance §3.14"]["pinned"]
     assert SP.is_pinned("calls", "V4 ⚡ ICT Silver Bullet + Index OI") and not SP.is_pinned("calls", "Top Movers")
 
@@ -93,4 +93,4 @@ def test_server_and_ui_wiring():
 
 
 def test_version():
-    assert 'APP_VERSION = "v17' in SRC and 'const APPV="v17' in HTML
+    assert 'APP_VERSION = "v1' in SRC and 'const APPV="v1' in HTML

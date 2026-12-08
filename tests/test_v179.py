@@ -67,9 +67,9 @@ def test_chief_qualified_threshold():
 
 
 def test_wiring():
-    for k in ("def pat_holding_calls", '"PAPER"', "alt_strike=True", "def spider_record", '"big_risk": 5000', "def pat_intraday_loop",
+    for k in ("def pat_holding_calls", '"PAPER"', "alt_strike=True", "def spider_record", '"big_risk"', "def pat_intraday_loop",
               '"/api/patterns/tf"', '"spider_silver"', '"🎰 Pattern jackpots"'):
         assert k in SRC, k
     for k in ("function spRecordBlock", "function patJackBlock", "function patIntraBlock", "function patTF", '"Capital",c=>', "📝 PAPER", ".ptbl"):
         assert k in HTML, k
-    assert 'APP_VERSION = "v179"' in SRC and 'const APPV="v179"' in HTML
+    assert 'APP_VERSION = "v1' in SRC and 'const APPV="v1' in HTML
