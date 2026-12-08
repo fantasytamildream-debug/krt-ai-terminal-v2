@@ -494,6 +494,9 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
 .blinksell{animation:blinkSell 1.1s ease-in-out infinite}
 @keyframes blinkBuy{0%,100%{box-shadow:0 0 0 rgba(34,197,94,0)}50%{box-shadow:0 0 16px 3px rgba(34,197,94,.9)}}
 @keyframes blinkSell{0%,100%{box-shadow:0 0 0 rgba(239,68,68,0)}50%{box-shadow:0 0 16px 3px rgba(239,68,68,.9)}}
+
+/* v179 paper table: compact, P/L visible */
+.ptbl table{width:100%;font-size:13px}.ptbl td,.ptbl th{padding:5px 7px!important;white-space:nowrap}.ptbl td:nth-child(2),.ptbl th:nth-child(2){text-align:left!important}
 </style>
 <link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0b1220"><link rel="icon" href="/icon.svg">
 </head>
@@ -1847,16 +1850,20 @@ function paperHTML(f){
   const used=open.reduce((a,c)=>a+c.entry*c.lot*L(c),0), wins=done.filter(c=>pl(c)>0).length;
   const today=String((LAST_S||{}).now||"").slice(0,10), tpl=all.filter(c=>c.date===today).reduce((a,c)=>a+pl(c),0);
   const k=(t,v,cl)=>`<div class="kpi"><span>${t}</span><b class="${cl||''}">${v}</b></div>`;
-  const cols=[["Date / Time",c=>sDate(c.date,c.time)],["Call",c=>`<b class="${c.side==='CE'?'up':'dn'}">${esc(c.symbol+" "+c.strike+" "+c.side)}</b><div class="hint">${esc(c.from_src||"")} · ${esc(c.expiry||"")}</div>`],
-    ["Lots",c=>`${L(c)} × ${c.lot}`],["Entry",c=>n2(c.entry)],["LTP / Exit",c=>n2(c.exit??c.ltp)],["SL",c=>n2(c.sl)],["T1 / T2 / T3",c=>(c.targets||[]).map(n2).join(" / ")],
-    ["P/L",c=>`<b class="${pl(c)>=0?'up':'dn'}">₹${n2(pl(c))}</b>`],["Status",c=>`${statusCell(c)}${c.exit_time?`<div class="hint">${esc(String(c.exit_time).slice(5,16))}</div>`:""}`],
+  /* v179: P/L + capital right next to the call (was off-screen on the right) */
+  const capT=c=>Math.round((c.entry||0)*(c.lot||1)*L(c)), plPct=c=>c.entry?(((c.exit??c.ltp??c.entry)/c.entry-1)*100):0;
+  const cols=[["Date / Time",c=>`<span style="white-space:nowrap">${sDate(c.date,c.time)}</span>`],["Call",c=>`<div style="text-align:left;white-space:nowrap"><b class="${c.side==='CE'?'up':'dn'}">${esc(c.symbol+" "+c.strike+" "+c.side)}</b><div class="hint" style="white-space:normal;max-width:260px">${esc(c.from_src||"")} · ${esc(c.expiry||"")}</div></div>`],
+    ["P/L",c=>`<b class="${pl(c)>=0?'up':'dn'}" style="font-size:15px">${pl(c)>=0?"+":""}₹${n2(pl(c))}</b><div class="hint ${plPct(c)>=0?'up':'dn'}">${plPct(c)>=0?"+":""}${plPct(c).toFixed(1)}%</div>`],
+    ["Capital",c=>`₹${n2(capT(c))}<div class="hint">${cap?(capT(c)/cap*100).toFixed(1)+"% of capital":""}</div>`],
+    ["Lots",c=>`${L(c)} × ${c.lot}`],["Entry",c=>n2(c.entry)],["LTP / Exit",c=>n2(c.exit??c.ltp)],["SL",c=>n2(c.sl)],["T1 / T2 / T3",c=>`<span style="white-space:nowrap">${(c.targets||[]).map(n2).join(" / ")}</span>`],
+    ["Status",c=>`${statusCell(c)}${c.exit_time?`<div class="hint">${esc(String(c.exit_time).slice(5,16))}</div>`:""}`],
     ["",c=>OPEN_ST.includes(c.status)?`<button onclick="paperExit('${c.id}')">Exit</button> <button onclick="cancelPick('${c.id}')">✕</button>`:""]];
   return `<div class="gkhead" style="border-color:#38bdf8;background:linear-gradient(180deg,rgba(56,189,248,.14),rgba(56,189,248,.02))"><h2 style="color:#38bdf8">📝 PAPER TRADE — practice account</h2>
     <div class="hint">எந்த call / setup-லும் <b>📝 Paper</b> (அல்லது ✋ Pick) அழுத்தினா இங்கே வரும் — lot எண்ணிக்கை நீங்களே. Entry = அந்த நேர LTP · SL ≤ ₹2,500/lot · T1 ₹2K / T2 ₹4K / T3 ₹6K · T1 → SL entry–T1 நடு · T3 / SL / 3:20 auto exit · <b>Exit</b> button-ல் நீங்களே வெளியே வரலாம். உண்மையான order போகாது.</div>
     <div style="margin-top:8px">Capital ₹ <input type="number" value="${cap}" style="width:120px" onchange="capSet(this.value)"></div>
     <div class="kpis" style="margin-top:8px">${k("Capital",`₹${n2(cap)}`)}${k("Equity",`₹${n2(cap+realised+unreal)}`,(realised+unreal)>=0?'up':'dn')}${k("Realised",`₹${n2(realised)}`,realised>=0?'up':'dn')}${k("Open P/L",`₹${n2(unreal)}`,unreal>=0?'up':'dn')}${k("இன்று",`₹${n2(tpl)}`,tpl>=0?'up':'dn')}${k("Win",`${wins}/${done.length}${done.length?` (${Math.round(wins/done.length*100)}%)`:""}`)}${k("Margin used",`₹${n2(Math.round(used))}`)}${k("Return",`${cap?((realised+unreal)/cap*100).toFixed(1):0}%`,(realised+unreal)>=0?'up':'dn')}</div></div>
-   <h2 class="sec">🟢 Open positions (${open.length})</h2>${open.length?simpleTbl(open,cols,callCls):`<div class="empty">Open position இல்லை. Calls / Goki / Live Board / Best Setups-ல் 📝 Paper அழுத்துங்க.</div>`}
-   <h2 class="sec">📜 Trade history (${done.length})</h2>${done.length?simpleTbl(done,cols,callCls):`<div class="empty">இன்னும் முடிந்த paper trade இல்லை.</div>`}`;
+   <h2 class="sec">🟢 Open positions (${open.length}) <small class="hint">open P/L <b class="${unreal>=0?'up':'dn'}">₹${n2(unreal)}</b> · capital in use ₹${n2(Math.round(used))}</small></h2>${open.length?`<div class="ptbl">${simpleTbl(open,cols,callCls)}</div>`:`<div class="empty">Open position இல்லை. Calls / Goki / Live Board / Best Setups-ல் 📝 Paper அழுத்துங்க.</div>`}
+   <h2 class="sec">📜 Trade history (${done.length})</h2>${done.length?`<div class="ptbl">${simpleTbl(done,cols,callCls)}</div>`:`<div class="empty">இன்னும் முடிந்த paper trade இல்லை.</div>`}`;
 }
 function healthModHTML(f){
   const H=(f.tracking||{}).health||{}; if(!Object.keys(H).length) return "";
@@ -3364,7 +3371,7 @@ function lkHTML(R){ if(LKLOAD&&(!R||R.symbol!==LKLOAD.sym)) return `<div class="
    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="font-size:17px">${symIcon(R.symbol,22)}${esc(R.symbol)} <span>${n2(last)}</span></b><span class="hint">5-min · ${esc(R.time)} · regime <b>${esc(R.regime||"–")}</b>${R.regime_info?` · ADX ${R.regime_info.adx}`:""} · auto-refresh 30 s</span></div>
    ${advChart("lk",K,{key:R.symbol,sym:R.symbol,lines:lines.filter(l=>l&&l.v)})}
    ${paPanel(R.pa)}
-   ${R.pat&&(R.pat.best||R.pat.trend)?`<div style="margin-top:6px">${R.pat.best?`<div style="max-width:420px">${patCard(R.pat,"lk")}</div>`:""}${patDaily(R.pat)}</div>`:""}
+   ${R.pat&&(R.pat.best||R.pat.trend)?`<div style="margin-top:6px">${R.pat.best?`<div style="max-width:420px">${patCard(R.pat,"lk")}</div>`:""}${`<div id="xlk${esc(R.symbol)}c">${patDaily(R.pat,null,"xlk"+R.symbol)}</div>`}</div>`:""}
    ${anaH}
    ${R.jackpot&&b?`<div style="margin-top:6px;padding:8px;border-radius:10px;background:rgba(250,204,21,.14);border:2px solid #facc15">
       <b style="font-size:16px;color:#facc15">🎰 JACKPOT SETUP</b> <b style="color:${WTB[b.band]}">${esc(b.band)} · ${b.score}/100</b>
@@ -4219,8 +4226,19 @@ function sugCard(x){ const T=x.targets||[], col=SGC[x.status]||"#475569";
    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><b class="${x.side==="CE"?"up":"dn"}">🟠 BUY ${esc(x.symbol)} ${n2(x.strike)} ${esc(x.side)}</b>
     <span><small class="hint">${esc(x.date||"")} 🕒 ${esc(x.time||"")}</small> <b style="background:${col};color:#fff;border-radius:6px;padding:0 7px">${esc(x.status)}</b> ${x.pnl!=null?`<b class="${x.pnl>=0?"up":"dn"}">${x.pnl>=0?"+":"−"}₹${n2(Math.abs(x.pnl))}</b>`:""}</span></div>
    <div style="font-size:12.5px">${esc(x.expiry||"")} · Entry ₹${n2(x.entry)} · SL <span class="dn">₹${n2(x.sl)}</span> · T ${T.slice(0,3).map(n2).join(" / ")} · now ₹${n2(x.ltp)} · lot ${x.lot} · 1-lot risk ₹${n2(x.risk)}</div>
-   <div class="hint">${esc(x.source||"")} · score ${x.score} (quality, not win %) · ${esc(x.how||"")}${(x.agree||[]).length>1?` · ${x.agree.length} strategies agree`:""}</div>
+   <div class="hint">${esc(x.source||"")} · score ${x.score} (quality, not win %) · ${x.big?`<b class="dn">${esc(x.how||"")}</b>`:esc(x.how||"")}${(x.agree||[]).length>1?` · ${x.agree.length} strategies agree`:""}</div>
    ${x.status==="OPEN"&&x.token?`<div>${paperOpt({symbol:x.symbol,side:x.side,strike:x.strike,expiry:x.expiry,contract:x.contract,token:x.token,exch:x.exch,lot:x.lot,ltp:x.entry,sl:x.sl,from_src:"🕸 Spider suggest",src_modules:["Spider suggest"]})}</div>`:""}</div>`; }
+/* v179 🕸 SPIDER CALLS RECORD — every call Spider gave (🟠 suggested · 🥈 high-win · 🎰 pattern jackpot) with P/L and win ratio */
+function spRecordBlock(R,full){ if(!R) return ""; const a=R.all||{}, td=R.today||{}, F=R.fam||{}, rows=R.rows||[], OP=["OPEN","T1 HIT","T2 HIT","RUNNING","LIVE"];
+  const k=(t,v,c)=>`<div class="kpi"><span>${t}</span><b class="${c||""}">${v}</b></div>`;
+  return `<div style="margin:8px 0;padding:8px 10px;border-radius:12px;border:2px solid #38bdf8;background:rgba(56,189,248,.07)">
+   <b style="font-size:15px">🕸 Spider calls record <small class="hint">— Spider கொடுத்த எல்லா calls · 1 lot · tracked premium, not broker fills</small></b>
+   <div class="kpis" style="margin-top:5px">${k("இன்று",`${td.n||0} calls · ${td.closed?`${td.wins}/${td.closed} win`:"–"}`)}${k("இன்று P/L",`₹${n2((td.net||0)+(td.open_pl||0))}`,((td.net||0)+(td.open_pl||0))>=0?"up":"dn")}
+     ${k("Win ratio (45 days)",a.closed?`${a.win}% (${a.wins}/${a.closed})`:"–")}${k("Net closed",`₹${n2(a.net||0)}`,(a.net||0)>=0?"up":"dn")}${k("Open P/L",`₹${n2(a.open_pl||0)}`,(a.open_pl||0)>=0?"up":"dn")}</div>
+   <div class="hint" style="margin-top:3px">${Object.entries(F).map(([n,f])=>`${esc(n)}: ${f.closed?`<b>${f.win}%</b> win (${f.wins}/${f.closed}) · <span class="${f.net>=0?"up":"dn"}">₹${n2(f.net)}</span>`:"no closed call yet"}${f.n-f.closed?` · ${f.n-f.closed} open`:""}`).join(" &nbsp;|&nbsp; ")}</div>
+   ${rows.length?`<div class="ptbl" style="max-height:${full?520:230}px;overflow:auto;margin-top:5px"><table class="tbl" style="width:100%;font-size:12px"><tr><th>Date</th><th>Time</th><th>Type</th><th>Call</th><th>P/L 1 lot</th><th>Status</th><th>Entry</th><th>SL</th><th>Now / exit</th><th>From</th></tr>
+     ${rows.slice(0,full?80:12).map(r=>`<tr><td>${esc(String(r.date||"").slice(5))}</td><td>${esc(r.time||"")}</td><td>${esc(r.kind)}</td><td class="${r.side==="CE"?"up":"dn"}" style="text-align:left"><b>${esc(r.symbol)} ${r.strike!=null?n2(r.strike):""} ${esc(r.side)}</b>${r.big?' <small class="dn">BIG LOT</small>':""}</td>
+       <td><b class="${(r.pnl||0)>=0?"up":"dn"}">${r.pnl!=null?((r.pnl>=0?"+":"−")+"₹"+n2(Math.abs(r.pnl))):"–"}</b></td><td>${OP.includes(r.status)?`<b style="color:#38bdf8">${esc(r.status)}</b>`:esc(r.status||"")}</td><td>₹${n2(r.entry)}</td><td>₹${n2(r.sl)}</td><td>₹${n2(r.exit??r.ltp)}</td><td style="white-space:normal;max-width:220px" class="hint">${esc(r.source||"")}</td></tr>`).join("")}</table></div>`:`<div class="hint" style="margin-top:4px">இன்னும் Spider call இல்லை — வந்த உடனே இங்கே date · time · P/L-ஓட வரும்.</div>`}</div>`; }
 /* v178 🥈 HIGH-WIN SILVER BOX — calls from the strategies winning most in the live record (last 30 days) + the ones மனன் pinned. */
 function silverCard(x){ const T=x.targets||[], st=x.state, live=st==="ENTRY"||st==="OK", r=x.rec||{};
   return `<div class="rrow ${live?(x.side==="CE"?"blinkbuy":"blinksell"):""}" style="padding:7px;margin-top:6px;border:2px solid ${live?"#e5e7eb":"#64748b"};background:rgba(226,232,240,.06)">
@@ -4257,6 +4275,7 @@ function spRender(){ const el=$("spiderBox"); if(!el) return; const S=SPS||{}, R
     <span style="font-size:12px"><label><input type="checkbox" ${SPV.on?"checked":""} onchange="SPV.on=this.checked;spvSave()"> 🔊</label> ${sel("lang",[["ta","தமிழ்"],["en","English"]])} ${sel("mode",[["all","எல்லா முக்கிய updates"],["critical","Critical மட்டும்"],["silent","Silent"]])}</span></div>
    <div class="hint">${esc(R.txt||"")} · NIFTY ${S.nifty_pct!=null?(S.nifty_pct>=0?"+":"")+Number(S.nifty_pct).toFixed(2)+"%":"–"} · Top CE ${(L.top_ce||[]).length} · Top PE ${(L.top_pe||[]).length} · early ${(L.early||[]).length}${S.latency&&S.latency.data_age_s!=null?` · data ${S.latency.data_age_s}s`:""}</div>
    ${silverBlock(S,false)}
+   ${spRecordBlock(S.record,false)}
    ${spFeed(S.feed,4)||`<div class="hint" style="margin:4px 0">புது update இல்லை — market-ல உண்மையா ஏதாவது மாறினா உடனே சொல்றேன்.</div>`}
    ${sugBlock(S.sugg,false)}
    <div style="display:flex;gap:6px;margin-top:6px"><input id="spQ" placeholder="ஸ்பைடர்-கிட்ட கேளுங்க… (உதா: பெஸ்ட் CE call என்ன?)" onkeydown="if(event.key==='Enter')spAsk()" style="flex:1;min-width:0;padding:6px 9px;border-radius:9px;border:1px solid #475569;background:#0f172a;color:#e2e8f0">
@@ -4286,7 +4305,7 @@ function spCand(c){ const p=c.plan||{}, T=p.targets||[], g=c.gate||{}, r=c.recor
 function spList(t,arr,f){ return `<div style="flex:1 1 300px;min-width:0"><h4 style="margin:6px 0 2px">${t} <small class="hint">(${(arr||[]).length})</small></h4>${(arr||[]).length?arr.map(f).join(""):`<div class="hint">இப்போ தகுதியானது இல்லை</div>`}</div>`; }
 const spSimple=x=>`<div class="rrow" style="padding:5px;margin-top:4px;font-size:12.5px"><b class="${x.side==="CE"?"up":"dn"}">${esc(x.symbol)} ${esc(x.side||"")}</b> ${x.time?`<small class="hint">${esc(x.time)}</small>`:""} — ${esc(x.why||"")}</div>`;
 function spwHTML(S){ if(!S) return ""; const L=S.lists||{}, LT=S.latency||{}, RG=S.registry||{};
-  return `${silverBlock(S,true)}<div class="cpbox"><h3 style="margin:0">🕸 KRT Spider Web — master view <small class="hint">${esc(S.time||"")}</small></h3>
+  return `${silverBlock(S,true)}${spRecordBlock(S.record,true)}<div class="cpbox"><h3 style="margin:0">🕸 KRT Spider Web — master view <small class="hint">${esc(S.time||"")}</small></h3>
    <div class="hint">${esc(S.rule||"")}</div>
    <div class="hint">⏱ cycle ${LT.cycle_ms??"–"} ms · data age ${LT.data_age_s??"–"} s · signal→call ${LT.signal_to_call_s!=null?LT.signal_to_call_s+" s":"–"} · ${esc(LT.note||"")}</div>
    <div class="hint">🔗 registry: ${(RG.modules||[]).length} strategy modules seen in 30 days (new ones join automatically) · signals now: ${RG.signals_now||0} (calls ${(RG.kinds||{}).call||0} · alerts ${(RG.kinds||{}).alert||0} · watch ${(RG.kinds||{}).watch||0})</div>
@@ -4401,7 +4420,16 @@ function patPlanHTML(id,j){ if(!j.ok) return `<div style="color:#b91c1c;font-siz
     </div></div>
    <div class="hint" style="font-size:10.5px;margin-top:4px">${esc(j.rule||"")}</div></div>`; }
 /* daily chart with the pattern drawn + zoom / crosshair / auto BUY-SELL markers */
-function patDaily(a,p,id){ const D=a.daily||[]; if(D.length<20) return ""; p=p||a.best||{}; const pl=p.plan||{}, bull=(p.side||"CE")==="CE";
+/* v179 ⏱ timeframe switch on the pattern chart: 5m · 15m · 1h · 1D · 1W (same detectors, thresholds scaled for the candle size) */
+const PTFS={};
+function patTF(id,sym,tf){ const el=$(id+"c"); if(!el) return; el.innerHTML=`<div class="hint" style="padding:8px;color:#475569">⏳ ${esc(sym)} ${tf} candles எடுக்கறேன்…</div>`; PTFS[id]={sym,tf,n:0}; patTFPoll(id); }
+async function patTFPoll(id){ const st=PTFS[id], el=$(id+"c"); if(!st||!el) return;
+  try{ const j=await (await fetch(`/api/patterns/tf?sym=${encodeURIComponent(st.sym)}&tf=${st.tf}`,{cache:"no-store"})).json();
+    if(j.pending){ if(++st.n<25) setTimeout(()=>patTFPoll(id),1500); else el.innerHTML='<div class="hint">slow — try again</div>'; return; }
+    if(!j.ok){ el.innerHTML=`<div style="color:#b91c1c;font-size:12.5px;padding:6px">⚠ ${esc(j.msg||"no data")}</div>`; return; }
+    const x=PTO[id]||{}, A=j.a, p=(A.all||[]).find(q=>x.p&&q.name===x.p.name)||A.best||{};
+    el.innerHTML=patDaily(A,p,id,st.tf); }catch(e){ el.innerHTML=`<div class="hint">${esc(String(e))}</div>`; } }
+function patDaily(a,p,id,tf){ const D=a.daily||[]; if(D.length<20) return ""; p=p||a.best||{}; tf=tf||a.tf||"1D"; const intr=!["1D","1W"].includes(tf); const pl=p.plan||{}, bull=(p.side||"CE")==="CE";
   const marks=[]; if(p.status==="BREAKOUT"||p.status==="EXTENDED"){ const bi=D.length-1-((p.since||1)-1); if(bi>=0) marks.push({i:bi,side:bull?"BUY":"SELL",t:bull?"BREAKOUT BUY":"BREAKDOWN SELL"}); }
   if(p.kind==="box"&&p.breakout_i!=null&&p.breakout_i>=0&&!marks.length) marks.push({i:p.breakout_i,side:"BUY",t:"BREAKOUT"});
   const overlay=(x,y,off,bw,plotW)=>{ let g=""; const seg=(L,c,w,d)=>L&&L.length>1?`<polyline points="${L.map(q=>`${x(q[0]).toFixed(1)},${y(q[1]).toFixed(1)}`).join(" ")}" fill="none" stroke="${c}" stroke-width="${w}" ${d?`stroke-dasharray="${d}"`:""}/>`:"";
@@ -4414,8 +4442,33 @@ function patDaily(a,p,id){ const D=a.daily||[]; if(D.length<20) return ""; p=p||
     return g; };
   const lines=[{v:p.level,c:"#e2e8f0",t:bull?"Breakout":"Breakdown"},{v:pl.stop,c:"#ef4444",t:"Stop"},{v:pl.target,c:"#22c55e",t:"Target"}];
   if(a.trend&&bull) lines.push({v:a.trend.now,c:"#fb7185",t:"Trend res"});
-  return `<div style="background:#0b0b0b;border-radius:12px;padding:6px;margin-top:6px"><div style="color:#e5e7eb;font-size:13px"><b>${esc(a.sym)}</b> · NSE · 1D <b>${n2(D[D.length-1][4])}</b> <small style="color:#9ca3af">daily candles · ${esc(a.date||"")}</small></div>
-   ${advChart("pd"+(id||a.sym),D,{key:a.sym+p.name,daily:true,sym:a.sym,lines,overlay,marks,bars:170})}</div>`; }
+  const sym=a.sym, idq=id||("x"+sym), tfb=["5m","15m","1h","1D","1W"].map(t=>`<button onclick="patTF('${idq}','${esc(sym)}','${t}')" style="margin:1px;border:1px solid #475569;border-radius:8px;padding:1px 9px;font-weight:700;background:${t===tf?"#facc15":"transparent"};color:${t===tf?"#0f172a":"#e5e7eb"}">${t}</button>`).join("");
+  const others=(a.all||[]).filter(q=>q!==p).slice(0,4);
+  return `<div style="background:#0b0b0b;border-radius:12px;padding:6px;margin-top:6px"><div style="color:#e5e7eb;font-size:13px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><span><b>${esc(sym)}</b> · ${tf} <b>${n2(D[D.length-1][4])}</b> <small style="color:#9ca3af">${intr?"intraday":"daily"} candles · ${esc(String(D[D.length-1][0]))}</small></span><span>⏱ ${tfb}</span></div>
+   ${p.name?`<div style="color:${bull?"#4ade80":"#f87171"};font-size:12.5px;margin-top:2px"><b>${esc(p.name)}</b> · ${esc(p.status||"")} · level ₹${n2(p.level)} · stop ₹${n2(pl.stop)} · target ₹${n2(pl.target)} · R:R 1:${pl.rr??"–"} · shape ${p.score}</div>`:`<div class="hint" style="color:#9ca3af">no pattern on ${tf} right now — chart + auto BUY / SELL markers only</div>`}
+   ${others.length?`<div style="font-size:11.5px;color:#9ca3af">also on ${tf}: ${others.map(q=>`${esc(q.name)} (${esc(q.status)}${q.side==="PE"?" · PE":""})`).join(" · ")}</div>`:""}
+   ${advChart("pd"+idq,D,{key:sym+tf+(p.name||""),daily:!intr,sym,lines:p.name?lines:[],overlay:p.name?overlay:null,marks,bars:intr?120:170})}</div>`; }
+let PJF="ALL";
+function patJackBlock(J){ if(!J) return ""; const T=J.today||[], H=J.history||[], R=J.record||{};
+  const row=x=>`<tr${x.status==="OPEN"?' class="blinkbuy"':""}><td>${esc(String(x.date||"").slice(5))}</td><td>${esc(x.time||"")}</td><td style="text-align:left"><b class="${x.side==="CE"?"up":"dn"}">${x.side==="CE"?"🟢 BUY":"🔴 BUY"} ${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)}</b><div class="hint">${esc(x.pattern)} · ${esc(x.tf)} · level ₹${n2(x.level)} · shape ${x.score} · R:R ${x.rr} · vol ${x.vr??"–"}×</div></td>
+    <td>${x.entry?`₹${n2(x.entry)}`:"–"}</td><td class="dn">${x.sl0||x.sl?`₹${n2(x.sl0||x.sl)}`:"–"}</td><td>${(x.targets||[]).map(n2).join(" / ")||"–"}</td><td>${x.risk?`₹${n2(x.risk)}`:"–"}</td><td><b>${esc(x.status)}</b>${x.why?`<div class="hint">${esc(x.why)}</div>`:""}</td>
+    <td><b class="${(x.pnl||0)>=0?"up":"dn"}">${x.pnl!=null&&x.entry?(x.pnl>=0?"+":"−")+"₹"+n2(Math.abs(x.pnl)):"–"}</b></td>
+    <td>${x.status==="OPEN"&&x.token?paperOpt({symbol:x.symbol,side:x.side,strike:x.strike,expiry:x.expiry,contract:x.contract,token:x.token,exch:x.exch,lot:x.lot,ltp:x.ltp||x.entry,sl:x.sl,from_src:"🎰 Pattern jackpot",src_modules:["Pattern jackpot"]}):""}<button class="pickbtn" onclick="patChart('${esc(x.symbol)}')">📈</button></td></tr>`;
+  return `<div class="${T.some(x=>x.status==="OPEN")?"silverbox on":""}" style="margin:8px 0;padding:9px 11px;border-radius:12px;border:2px solid #f59e0b;background:linear-gradient(135deg,rgba(245,158,11,.16),rgba(15,23,42,.6))">
+   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><b style="font-size:16px;color:#fde68a">🎰 PATTERN JACKPOT ALERTS <small class="hint">5-min · 15-min · alert + strike + buy price · ${esc(J.time||"waiting for the first scan")}</small></b>
+    <small>today <b>${T.length}</b> · record ${R.n?`<b>${R.win}%</b> win (${R.wins}/${R.n}) · <span class="${R.net>=0?"up":"dn"}">₹${n2(R.net)}</span>`:"no closed jackpot yet"}</small></div>
+   ${T.length||H.length?`<div class="ptbl" style="max-height:420px;overflow:auto"><table class="tbl" style="width:100%;font-size:12px"><tr><th>Date</th><th>Time</th><th>Call</th><th>Buy price</th><th>SL</th><th>T1 / T2 / T3</th><th>1-lot risk</th><th>Status</th><th>P/L</th><th></th></tr>${[...T,...H].slice(0,50).map(row).join("")}</table></div>`
+     :`<div class="hint" style="margin-top:4px">இன்னும் jackpot இல்லை. Pattern trigger ஆன உடனே 🔔 + voice + phone alert, strike + buy price-ஓட இங்கே வரும்.</div>`}
+   <div class="hint" style="font-size:11px">${esc(J.rule||"")}</div></div>`; }
+function patIntraBlock(J){ const L=(J&&J.scan)||[]; if(!L.length) return `<div class="hint" style="margin:4px 0">⏱ intraday pattern scan: market நேரத்துல ஒவ்வொரு 5 நிமிஷமும் ஓடும் (World Top scan symbols).</div>`;
+  const f=L.filter(r=>PJF==="ALL"||r.tf===PJF||(PJF==="TRIG"&&r.status==="BREAKOUT"));
+  const b=(k,t)=>`<button onclick="PJF='${k}';$('p-pat').innerHTML=patternsHTML(PTD)" style="margin:2px;padding:2px 10px;border-radius:10px;border:1px solid #475569;background:${PJF===k?"#2563eb":"transparent"};color:#fff">${t}</button>`;
+  return `<details open style="margin:6px 0"><summary><b style="font-size:15px">⏱ Intraday patterns now (${L.length})</b> <small class="hint">5m / 15m · ${esc(J.time||"")} · click = chart</small></summary>
+   <div>${b("ALL","All")}${b("TRIG","🟢🔴 triggered")}${b("5m","5m")}${b("15m","15m")}</div>
+   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:5px;margin-top:4px;max-height:360px;overflow:auto">${f.slice(0,80).map(r=>{ const trig=r.status==="BREAKOUT", bull=r.side==="CE";
+     return `<div onclick="patChart('${esc(r.sym)}')" class="${r.jackpot?(bull?"blinkbuy":"blinksell"):""}" style="cursor:pointer;padding:5px 7px;border-radius:9px;border:2px solid ${trig?(bull?"#16a34a":"#dc2626"):"#334155"};background:rgba(15,23,42,.6);font-size:12px">
+      <b class="${bull?"up":"dn"}">${trig?(bull?"🟢 BUY":"🔴 SELL"):"🔵 forming"} ${esc(r.sym)}</b> <small>${esc(r.tf)}</small>${r.jackpot?' <b style="color:#fde68a">🎰 JACKPOT</b>':""}
+      <div>${esc(r.name)} · level ₹${n2(r.level)} · ${r.dist>=0?"+":""}${r.dist}% · shape ${r.score} · R:R ${r.rr??"–"}</div><div class="hint">SL ₹${n2(r.stop)} · target ₹${n2(r.target)} · vol ${r.vr??"–"}× · bar ${esc(String(r.bar).slice(11))}${r.agree?"":" · ⚠ against daily trend"}</div></div>`; }).join("")}</div></details>`; }
 function patItems(P){ const out=[]; (P.list||[]).forEach(a=>(a.all&&a.all.length?a.all:[a.best]).forEach(p=>{ if(p) out.push({a,p}); })); return out; }
 function patternsHTML(P){ if(!P) return ""; const BT=P.bt||{}, all=patItems(P);
   const f=x=>{ const p=x.p; if(PTF==="ALL") return true; if(PTF==="BUY") return patSig(p)==="BUY"; if(PTF==="SELL") return patSig(p)==="SELL";
@@ -4429,12 +4482,17 @@ function patternsHTML(P){ if(!P) return ""; const BT=P.bt||{}, all=patItems(P);
   return `<div class="cpbox"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;align-items:center"><h3 style="margin:0">📐 KRT Pattern Scanner — F&O stocks <small class="hint">${esc(P.time||(P.busy?"scanning…":"loading… (first scan ~3 min after a restart)"))} · ${(P.list||[]).length} stocks · ${all.length} patterns${P.src?` · data: ${esc(P.src)}`:""}</small></h3>
      <span>${nb?`<b class="blinkbuy" style="background:#16a34a;color:#fff;border-radius:10px;padding:3px 10px">🟢 ${nb} BUY</b>`:""} ${ns?`<b class="blinksell" style="background:#dc2626;color:#fff;border-radius:10px;padding:3px 10px">🔴 ${ns} SELL</b>`:""}</span></div>
    <div class="hint">${esc(P.rule||"")}</div>
+   <div id="pjbox">${patJackBlock(P.jackpot)}${patIntraBlock(P.jackpot)}</div>
+   <h4 style="margin:8px 0 2px">📅 Daily patterns <small class="hint">(card-ல 📈 Open on chart → ⏱ 5m / 15m / 1h / 1D / 1W மாத்தலாம்)</small></h4>
    ${Object.keys(BT).length?`<details style="margin:4px 0"><summary class="hint" style="cursor:pointer">📊 Walk-forward base rate per pattern (${Object.keys(BT).length})</summary>${Object.entries(BT).map(([k,v])=>`<div class="hint" style="font-size:12px"><b>${esc(PTOLD[k]||k)}</b> ${v.n} triggers · target first ${v.win??"–"}% · avg ${v.avg_r??"–"}R</div>`).join("")}<div class="hint" style="font-size:11px">avg R below 0 = the pattern alone lost money in the past. Patterns help timing; they are not an edge by themselves.</div></details>`:""}
    <div>${btn("ALL",`🎯 All Setups (${all.length})`,"#facc15")}${btn("BUY",`🟢 Buy (${nb})`,"#16a34a")}${btn("SELL",`🔴 Sell (${ns})`,"#dc2626")}${btn("BREAKOUT",`↗ Breakout (${cnt(x=>x.p.status==="BREAKOUT")})`)}${btn("PULLBACK",`↻ Pullback (${cnt(x=>x.p.pullback)})`)}${btn("REVERSAL",`⇄ Reversal (${cnt(x=>["dbot","dtop","hs","ihs"].includes(x.p.kind))})`)}${btn("FORMING",`🔵 Forming (${cnt(x=>x.p.status==="FORMING")})`)}${btn("EXTENDED",`🟠 Extended (${cnt(x=>x.p.status==="EXTENDED")})`)}</div>
    <div style="margin-top:2px">${names.map(nm=>btn("N:"+nm,`${PTICON[nm]||"•"} ${esc(nm)} (${cnt(x=>x.p.name===nm)})`,"#7c3aed")).join("")}</div>
    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:10px">${L.slice(0,60).map((x,i)=>patCard(x.a,i,x.p)).join("")||'<div class="cempty">no pattern in this filter right now</div>'}</div></div>`; }
 async function patFetch(){ try{ const j=await (await fetch("/api/patterns",{cache:"no-store"})).json(); PTD=j; $("p-pat").innerHTML=patternsHTML(j); }catch(e){ $("p-pat").innerHTML=`<div class="cempty">Patterns: ${esc(String(e))}</div>`; } }
 setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="pat"]'); if(b) b.addEventListener("click",()=>setTimeout(patFetch,60)); },0);
+/* v179: jackpot + intraday boxes refresh every 60 s while the Patterns tab is open (cards / open charts are left alone) */
+setInterval(async()=>{ const box=$("pjbox"), pg=$("p-pat"); if(!box||!pg||pg.offsetParent===null) return;
+  try{ const j=await (await fetch("/api/patterns",{cache:"no-store"})).json(); if(PTD) PTD.jackpot=j.jackpot; box.innerHTML=patJackBlock(j.jackpot)+patIntraBlock(j.jackpot); }catch(e){} },60000);
 /* ───────── 🧭 v173 V3 CHIEF TRADER — one decision layer on top of every strategy. Risk Manager veto · 100-pt score · qualified strategy ·
    fresh entry · daily protection. Shows the ACTIONABLE call (0–3 a day) or the exact NO-TRADE reason. Never places orders. ───────── */
 let CHD=null, CHV=null;
@@ -4482,9 +4540,11 @@ function v3HTML(A){ if(!A||!A.groups) return `<div class="cempty">no audit</div>
    <div class="nsub">⚠ <b>Oversized:</b> ${A.oversize.n} calls had worst-entry risk &gt; ₹2,500 — together <b class="${A.oversize.gross>=0?"up":"dn"}">₹${n2(A.oversize.gross)}</b> gross. V3 Risk Manager now vetoes these (MCX too). · <b>Repeats:</b> ${A.dups} calls repeated the same symbol + side on the same day.</div>
    <h4>Daily P/L after costs</h4><div style="display:flex;align-items:center;gap:2px;height:120px">${D.map(d=>`<div title="${d.date} gross ${d.gross} · net ${d.net}" style="flex:1;display:flex;flex-direction:column;justify-content:center;height:120px"><div style="height:${Math.abs(d.net)/mx*55}px;background:${d.net>=0?"#16a34a":"#dc2626"};${d.net>=0?"margin-bottom:auto;margin-top:"+(60-Math.abs(d.net)/mx*55)+"px":"margin-top:60px"}"></div></div>`).join("")}</div>
    <h4>🧭 V3 Chief ACTIONABLE calls (strict) — ${(A.chief_calls||[]).length}</h4>
-   ${(A.chief_calls||[]).length?`<table class="tbl" style="width:100%;font-size:12px"><tr><th>Date</th><th>Time</th><th>Call</th><th>Entry / SL</th><th>Score</th><th>Risk</th></tr>${A.chief_calls.map(c=>`<tr><td>${esc(c.date)}</td><td>${esc(c.time)}</td><td class="${c.side==="CE"?"up":"dn"}">${esc(c.symbol)} ${n2(c.strike)} ${esc(c.side)}</td><td>₹${n2(c.entry)} / ₹${n2(c.sl)}</td><td>${c.score}</td><td>₹${n2(c.risk)}</td></tr>`).join("")}</table>`:`<div class="hint">none yet — the strict layer has not found a call that passes everything.</div>`}
+   ${(A.chief_calls||[]).length?`<table class="tbl" style="width:100%;font-size:12px"><tr><th>Date</th><th>Time</th><th>Call</th><th>Entry / SL</th><th>Score</th><th>Risk</th></tr>${A.chief_calls.map(c=>`<tr><td>${esc(c.date)}</td><td>${esc(c.time)}</td><td class="${c.side==="CE"?"up":"dn"}">${esc(c.symbol)} ${n2(c.strike)} ${esc(c.side)}</td><td>₹${n2(c.entry)} / ₹${n2(c.sl)}</td><td>${c.score}</td><td>₹${n2(c.risk)}</td></tr>`).join("")}</table>`:`<div class="hint">none yet — the strict layer has not found a call that passes everything (v179: qualified strategies need score ≥ 75, and a further-OTM strike is used when the original lot is too big).</div>`}
    <h4>🟠 Spider SUGGESTED calls (every 5 min) — date · time · result</h4>
    ${(A.sugg||[]).length?`<table class="tbl" style="width:100%;font-size:12px"><tr><th>Date</th><th>Time</th><th>Call</th><th>Entry / SL / T1</th><th>Risk</th><th>Status</th><th>P/L 1 lot</th><th>From</th></tr>${A.sugg.map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.time)}</td><td class="${x.side==="CE"?"up":"dn"}">${esc(x.symbol)} ${n2(x.strike)} ${esc(x.side)}</td><td>₹${n2(x.entry)} / ₹${n2(x.sl)} / ₹${n2((x.targets||[])[0])}</td><td>₹${n2(x.risk)}</td><td><b>${esc(x.status)}</b></td><td class="${(x.pnl||0)>=0?"up":"dn"}">${x.pnl!=null?(x.pnl>=0?"+":"−")+"₹"+n2(Math.abs(x.pnl)):"–"}</td><td><small>${esc(x.source||"")}</small></td></tr>`).join("")}</table>`:`<div class="hint">no suggestion yet — they start in the next market session (every 5 min).</div>`}
+   <h4>🎰 Pattern JACKPOT calls (5m / 15m) — date · time · result</h4>
+   ${(A.jackpots||[]).length?`<table class="tbl" style="width:100%;font-size:12px"><tr><th>Date</th><th>Time</th><th>Pattern</th><th>Call</th><th>Entry / SL</th><th>Status</th><th>P/L 1 lot</th></tr>${A.jackpots.map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.time)}</td><td>${esc(x.pattern)} · ${esc(x.tf)}</td><td class="${x.side==="CE"?"up":"dn"}">${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)}</td><td>${x.entry?`₹${n2(x.entry)} / ₹${n2(x.sl0||x.sl)}`:esc(x.why||"")}</td><td><b>${esc(x.status)}</b></td><td class="${(x.pnl||0)>=0?"up":"dn"}">${x.pnl!=null?(x.pnl>=0?"+":"−")+"₹"+n2(Math.abs(x.pnl)):"–"}</td></tr>`).join("")}</table>`:`<div class="hint">no pattern jackpot yet.</div>`}
    <h4>📚 Strategy table (stable ids, after costs)</h4>
    <table class="tbl" style="width:100%;font-size:11.5px"><tr><th>Strategy id</th><th>Family</th><th>All</th><th>Last 10</th><th>Last 30</th><th>PF</th><th>Exp ₹/call</th><th>Avg R</th><th>Max DD</th><th>L-streak</th><th>V3</th></tr>
    ${(A.table||[]).map(r=>{ const a=r.all||{}, f=v=>v&&v.n?`<span class="${(v.net||0)>=0?"up":"dn"}">${v.net>=0?"+":"−"}₹${n2(Math.abs(v.net))}</span> <small>(${v.n})</small>`:"–";
@@ -4508,8 +4568,8 @@ function hdVoice(j){ const C=(j&&j.calls||[]).filter(c=>c.status==="OPEN"), ks=C
 function wtAge(t){ const m=String(t||"").match(/(\d{1,2}):(\d{2}):\d{2}/); if(!m) return ""; const [h,mi]=nowHM().split(":").map(Number); const age=(h*60+mi)-(+m[1]*60+ +m[2]);
   return age>=0&&age<600?`<b style="color:${age>3?"#f87171":"#4ade80"}">${age>3?`⚠ last scan ${age} min ago`:"● live"}</b> · `:""; }
 function holdingHTML(D){ if(!D) return ""; const P=D.picks||[], Wt=D.watch||[], C=D.calls||[], E=D.engines||[], R=D.record||{};
-  const stc=s=>s==="LIVE"?"#166534":s==="TRIAL"?"#a16207":"#475569";
-  const engB=p=>`<b style="background:${stc(p.engine_status)};color:#fff;border-radius:6px;padding:0 6px;font-size:11px">${p.engine_status==="LIVE"?"✅ engine proven":p.engine_status==="TRIAL"?"🟠 engine trial":"🧪 engine not proven"}</b>`;
+  const stc=s=>s==="LIVE"?"#166534":s==="TRIAL"?"#a16207":s==="PAPER"?"#0e7490":"#475569";
+  const engB=p=>`<b style="background:${stc(p.engine_status)};color:#fff;border-radius:6px;padding:0 6px;font-size:11px">${p.engine_status==="LIVE"?"✅ engine proven":p.engine_status==="TRIAL"?"🟠 engine trial":p.engine_status==="PAPER"?"📝 PAPER — score ≥ 85 subset positive, small sample":"🧪 engine not proven"}</b>`;
   const bt=b=>b&&b.trades?`backtest ${b.trades} trades · ${b.win_pct}% win · ${b.exp_r>0?"+":""}${b.exp_r}R/trade${b.pf?` · PF ${b.pf}`:""}`:"no backtest trades yet";
   const optL=p=>{ const o=p.opt; if(!o) return `<div class="hint" style="color:#fbbf24">option: ${esc(p.opt_why||"checked when it fires")}</div>`;
     return `<div style="margin-top:3px;padding:5px 8px;border-radius:8px;background:rgba(15,23,42,.6)">🎯 <b>BUY ${esc(p.symbol)} ${n2(o.strike)} ${esc(p.side)}</b> (${esc(o.pick)}) · exp <b>${esc(o.expiry)}</b> · lot ${o.lot}<br>LTP / entry <b>₹${n2(o.entry)}</b> · <span class="dn">SL ₹${n2(o.sl)}</span> · <span class="up">T1 ₹${n2(o.t1)} · T2 ₹${n2(o.t2)} · T3 ₹${n2(o.t3)}</span><br>1-lot risk <b>₹${n2(o.risk_lot)}</b>${o.spread!=null?` · spread ${o.spread}%`:""}${o.risk_ok===false?` <b style="color:#fbbf24">⚠ over ₹2,500 — too big for your rule (skip or wait for a lower premium)</b>`:""}</div>`; };
@@ -4527,7 +4587,7 @@ function holdingHTML(D){ if(!D) return ""; const P=D.picks||[], Wt=D.watch||[], 
    <div class="hint">KRT Master Holding V1.0 (weekly trend → daily EMA → momentum → setup A breakout / B pullback / C smart-money · over-extension guard) + V3.0 engines: Minervini VCP · EMA pullback + RS · Darvas · Bollinger squeeze · Weinstein · Donchian · momentum ignition. Daily candles only, completed candles only. Score = setup quality, not a win %. Win % only from the backtest.</div>
    <div style="margin:6px 0;padding:6px 10px;border-radius:10px;background:rgba(245,158,11,.12)"><b>Track record (holding calls):</b> ${R.closed||0} closed · ${R.wins||0} wins · net ${R.net_r>0?"+":""}${R.net_r||0}R · max 3 new calls a day · one lot · risk ≤ ₹2,500</div>
    ${jack.length?`<div style="margin:6px 0"><b style="color:#fb923c;font-size:16px">💰 Holding jackpot alerts</b>${jack.map(c=>card(c,true)).join("")}</div>`:""}
-   <h3 style="margin:8px 0 4px">📢 Daily holding calls <small class="hint">fired · score ≥ 85 · engine proven or trial · option fits ₹2,500</small></h3>
+   <h3 style="margin:8px 0 4px">📢 Daily holding calls <small class="hint">fired · score ≥ 85 · engine proven / trial / 📝 PAPER (score ≥ 85 subset positive) · or 📐 a daily pattern that just triggered (shape ≥ 90, R:R ≥ 2) · option fits ₹2,500</small></h3>
    ${C.length?`<div class="tbl"><table class="num"><tr><th>Date</th><th>Call</th><th>Engine</th><th>Entry</th><th>SL</th><th>T1/T2/T3</th><th>Now</th><th>Status</th></tr>${C.map(c=>{ const o=c.opt||{}; return `<tr><td>${esc(c.date)}<br><small>${esc(c.called||"")}</small></td><td><b class="${c.side==="CE"?"up":"dn"}">${esc(c.symbol)} ${n2(o.strike)} ${esc(c.side)}</b><br><small>exp ${esc(o.expiry||"")}</small>${c.jackpot?" 💰":""}</td><td><small>${esc(c.name)}</small></td><td>₹${n2(o.entry)}<br><small>${esc(c.symbol)} ${n2(c.close)}</small></td><td>₹${n2(o.sl)}<br><small>${n2(c.ul_sl)}</small></td><td>₹${n2(o.t1)} / ${n2(o.t2)} / ${n2(o.t3)}</td><td>${c.opt_ltp!=null?`₹${n2(c.opt_ltp)} <b class="${c.opt_pnl>=0?"up":"dn"}">${c.opt_pnl>=0?"+":""}₹${n2(c.opt_pnl)}</b>`:"–"}<br><small>${esc(c.symbol)} ${n2(c.ul_now)} · day ${c.days||0}/20</small></td><td><b>${esc(c.status)}</b>${c.result!=null?` ${c.result>0?"+":""}${c.result}R`:""}</td></tr>`; }).join("")}</table></div>`:`<div class="hint">No holding call yet — calls come only when an engine is proven/trial in the backtest AND today's setup fires with score ≥ 85.</div>`}
    <h3 style="margin:10px 0 4px">⭐ Top picks today <small class="hint">fired · score ≥ 85 · engine proven or trial in the backtest (one card per stock; CE+PE conflicts dropped)</small></h3>
    ${P.length?`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:7px">${P.map(p=>card(p,p.score>=90&&p.engine_status==="LIVE")).join("")}</div>`:`<div class="hint">No stock passes today with a proven / trial engine — waiting is part of the method.</div>`}
@@ -5083,7 +5143,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v178";
+const APPV="v179";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

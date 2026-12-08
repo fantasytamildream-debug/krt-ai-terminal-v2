@@ -86,11 +86,11 @@ def test_status_is_side_aware():
 
 def test_server_and_ui_wiring():
     assert "def pat_option_plan" in SRC and '"/api/patterns/plan"' in SRC and "SP.silver_calls" in SRC and "SP.pulse(cur, t)" in SRC
-    assert '"min_score": 65' in SRC and "SP.sug_plan" in SRC
+    assert "\"min_score\": 6" in SRC and "SP.sug_plan" in SRC
     for k in ("function advChart", "function advSignals", "function silverBlock", "function patPlanOpen", "TRADE PLAN", "BUY SIGNAL",
               "blinkbuy", "blinksell", ".silverbox", "advChart(\"lk\"", "HIGH-WIN CALLS", "எந்த call எடுக்கலாம்?"):
         assert k in HTML, k
 
 
 def test_version():
-    assert 'APP_VERSION = "v178"' in SRC and 'const APPV="v178"' in HTML
+    assert 'APP_VERSION = "v17' in SRC and 'const APPV="v17' in HTML

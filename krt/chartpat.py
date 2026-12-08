@@ -223,6 +223,7 @@ def double_bottom(df, upto=None, top=False):
             if not (10 <= b - a <= 110):
                 continue
             va, vb = A[a], A[b]
+            s_ = PCFG.get("s", 1.0)
             if abs(va - vb) / min(va, vb) > PCFG["eq"]:
                 continue
             ext = max(va, vb) if top else min(va, vb)
@@ -231,17 +232,17 @@ def double_bottom(df, upto=None, top=False):
             if h < PCFG["min_h"]:
                 continue
             pre = C[max(0, a - 25):a]
-            if not len(pre) or (top and pre.min() > va * 0.94) or (not top and pre.max() < va * 1.06):
+            if not len(pre) or (top and pre.min() > va * (1 - 0.06 * s_)) or (not top and pre.max() < va * (1 + 0.06 * s_)):
                 continue                                   # a reversal needs a prior move INTO the first top / bottom
             after = C[b + 1:n + 1]
-            if len(after) and ((top and after.max() > ext * 1.02) or (not top and after.min() < ext * 0.98)):
+            if len(after) and ((top and after.max() > ext * (1 + 0.02 * s_)) or (not top and after.min() < ext * (1 - 0.02 * s_))):
                 continue                                   # broke the extreme → pattern invalid
-            if n - b > 45 or b - a < 15 or h < 0.08:
+            if n - b > 45 or b - a < 15 or h < 0.08 * s_:
                 continue                                   # old / too tight → not a live pattern
             trig = [i for i in range(b + 1, n + 1) if (C[i] < neck if top else C[i] > neck)]
             if trig and n - trig[0] > 15:
                 continue                                   # triggered long ago → stale
-            sc = 55 + 15 * (1 - abs(va - vb) / min(va, vb) / PCFG["eq"]) + min(15, h * 100) + min(10, (b - a) / 6)
+            sc = 55 + 15 * (1 - abs(va - vb) / min(va, vb) / PCFG["eq"]) + min(15, h * 100 / s_) + min(10, (b - a) / 6)
             if best is None or sc > best[0]:
                 best = (sc, a, b, neck, ext)
     if not best:
@@ -266,6 +267,7 @@ def head_shoulders(df, upto=None, inverse=False):
     if n < 60:
         return None
     A = L if inverse else H
+    s_ = PCFG.get("s", 1.0)
     piv = _pivots(A, n, PCFG["k"], PCFG["back"], "l" if inverse else "h")
     best = None
     for j in range(len(piv) - 1, 1, -1):
@@ -274,11 +276,11 @@ def head_shoulders(df, upto=None, inverse=False):
             continue
         a_ls, a_hd, a_rs = A[ls], A[hd], A[rs]
         if inverse:
-            if not (a_hd < min(a_ls, a_rs) * 0.97):
+            if not (a_hd < min(a_ls, a_rs) * (1 - 0.03 * s_)):
                 continue
-        elif not (a_hd > max(a_ls, a_rs) * 1.03):
+        elif not (a_hd > max(a_ls, a_rs) * (1 + 0.03 * s_)):
             continue
-        if abs(a_ls - a_rs) / a_hd > 0.06:
+        if abs(a_ls - a_rs) / a_hd > max(0.008, 0.06 * s_):
             continue
         if inverse:
             t1 = ls + int(np.argmax(H[ls:hd + 1]))
@@ -294,18 +296,18 @@ def head_shoulders(df, upto=None, inverse=False):
         neck_now = y2 + sl_ * (n - t2)
         neck_hd = y1 + sl_ * (hd - t1)
         hgt = abs(a_hd - neck_hd)
-        if hgt / neck_hd < 0.05 or neck_now <= 0:
+        if hgt / neck_hd < 0.05 * s_ or neck_now <= 0:
             continue
         pre = C[max(0, ls - 30):ls]
-        if not len(pre) or (not inverse and pre.min() > a_ls * 0.93) or (inverse and pre.max() < a_ls * 1.07):
+        if not len(pre) or (not inverse and pre.min() > a_ls * (1 - 0.07 * s_)) or (inverse and pre.max() < a_ls * (1 + 0.07 * s_)):
             continue
         after = C[rs + 1:n + 1]
-        if len(after) and ((not inverse and after.max() > a_rs * 1.01) or (inverse and after.min() < a_rs * 0.99)):
+        if len(after) and ((not inverse and after.max() > a_rs * (1 + 0.01 * s_)) or (inverse and after.min() < a_rs * (1 - 0.01 * s_))):
             continue
         trig = [i for i in range(rs + 1, n + 1) if (C[i] > y2 + sl_ * (i - t2) if inverse else C[i] < y2 + sl_ * (i - t2))]
         if trig and n - trig[0] > 15:
             continue
-        sc = 60 + 15 * (1 - abs(a_ls - a_rs) / a_hd / 0.06) + min(15, hgt / neck_hd * 150) + (5 if abs(sl_) / neck_hd < 0.002 else 0)
+        sc = 60 + 15 * (1 - abs(a_ls - a_rs) / a_hd / max(0.008, 0.06 * s_)) + min(15, hgt / neck_hd * 150 / s_) + (5 if abs(sl_) / neck_hd < 0.002 * s_ else 0)
         best = (sc, ls, hd, rs, t1, t2, y1, y2, neck_now, hgt)
         break
     if not best:
@@ -347,7 +349,8 @@ def triangle(df, upto=None):
         upn, lon = mh * n + bh, ml * n + bl
         if not (lo0 < up0 and lon < upn * 1.002) or (upn - lon) > (up0 - lo0) * 0.85:
             continue
-        inside = np.mean([(L[i] >= (ml * i + bl) * 0.985) and (H[i] <= (mh * i + bh) * 1.015) for i in range(x0, n)])
+        tol = 0.015 * PCFG.get("s", 1.0)
+        inside = np.mean([(L[i] >= (ml * i + bl) * (1 - tol)) and (H[i] <= (mh * i + bh) * (1 + tol)) for i in range(x0, n)])
         if inside < 0.85:
             continue
         f = PCFG["flat"]
@@ -361,7 +364,7 @@ def triangle(df, upto=None):
         else:
             continue
         hgt = up0 - lo0
-        if hgt / px < 0.04:
+        if hgt / px < 0.04 * PCFG.get("s", 1.0):
             continue
         sc = 55 + 20 * inside + min(15, (len(hp) + len(lp)) * 2.5) + min(10, W / 8)
         if best is None or sc > best[0]:
@@ -394,7 +397,7 @@ def flag(df, upto=None):
                 if (H[e] - seg_l.min()) / pole > 0.5:
                     continue
                 lvl = float(max(H[e], seg_h.max()))
-                sc = 55 + min(20, up * 100) + 15 * (1 - (H[e] - seg_l.min()) / pole / 0.5) + min(10, len(seg_h))
+                sc = 55 + min(20, up * 100 / PCFG.get("s", 1.0)) + 15 * (1 - (H[e] - seg_l.min()) / pole / 0.5) + min(10, len(seg_h))
                 if best is None or sc > best[0]:
                     best = (sc, "Bull flag", "CE", s, e, lvl, float(seg_l.min()) * 0.995, lvl + pole, float(L[s]), float(H[e]))
             elif dn >= PCFG["pole"] and L[e] <= L[s:n].min() * 1.001:
@@ -402,7 +405,7 @@ def flag(df, upto=None):
                 if (seg_h.max() - L[e]) / pole > 0.5:
                     continue
                 lvl = float(min(L[e], seg_l.min()))
-                sc = 55 + min(20, dn * 100) + 15 * (1 - (seg_h.max() - L[e]) / pole / 0.5) + min(10, len(seg_h))
+                sc = 55 + min(20, dn * 100 / PCFG.get("s", 1.0)) + 15 * (1 - (seg_h.max() - L[e]) / pole / 0.5) + min(10, len(seg_h))
                 if best is None or sc > best[0]:
                     best = (sc, "Bear flag", "PE", s, e, lvl, float(seg_h.max()) * 1.005, lvl - pole, float(H[s]), float(L[e]))
     if not best:
@@ -453,8 +456,36 @@ def _py(x):
     return x
 
 
-def analyze(df, sym=None):
-    """→ {"best": pattern or None, "all": [...], "ctx", "trend"} for one stock (daily OHLCV, oldest → newest)."""
+TF_SCALE = {"5m": 0.15, "15m": 0.22, "1h": 0.35, "1D": 1.0, "1W": 1.8}
+_TFL = __import__("threading").RLock()
+_BASE = (dict(CFG), dict(PCFG))
+
+
+def analyze(df, sym=None, tf="1D"):
+    """any timeframe: the same detectors with every %-threshold scaled for the candle size (5m 0.15× · 15m 0.22× · 1h 0.35× · 1W 1.8×)."""
+    s_ = TF_SCALE.get(tf, 1.0)
+    if s_ == 1.0:
+        return _analyze(df, sym)
+    with _TFL:
+        c0, p0 = _BASE
+        CFG.update(depth_lo=c0["depth_lo"] * s_, depth_hi=c0["depth_hi"] * s_, rim_tol=c0["rim_tol"] * s_, box_w=c0["box_w"] * s_,
+                   touch=c0["touch"] * s_)
+        PCFG.update(eq=p0["eq"] * s_, min_h=p0["min_h"] * s_, flat=p0["flat"] * s_, pole=p0["pole"] * s_, s=s_)
+        try:
+            a = _analyze(df, sym)
+        finally:
+            CFG.update(c0)
+            PCFG.clear()
+            PCFG.update(p0)
+    if a:
+        a["tf"] = tf
+        for p in a["all"]:
+            p["chips"] = [c for c in p.get("chips") or [] if "52-week" not in c] + [f"⏱ {tf}"]
+    return a
+
+
+def _analyze(df, sym=None):
+    """→ {"best": pattern or None, "all": [...], "ctx", "trend"} for one stock (OHLCV, oldest → newest)."""
     if df is None or len(df) < 80:
         return None
     df = df[~df.index.duplicated()].sort_index()
@@ -501,8 +532,8 @@ def analyze(df, sym=None):
         tr = dict(tr, a=tr["a"] - off, b=tr["b"] - off)
     return _py({"sym": sym, "best": out[0] if out else None, "all": out, "ctx": ctx, "trend": tr, "close": round(float(df["close"].iloc[-1]), 2),
             "date": str(df.index[-1].date()),
-            "daily": [[str(t.date()), round(float(r.open), 2), round(float(r.high), 2), round(float(r.low), 2), round(float(r.close), 2),
-                       float(getattr(r, "volume", 0) or 0)] for t, r in K.iterrows()]})
+            "daily": [[(str(t.date()) if (t.hour, t.minute) == (0, 0) else t.strftime("%Y-%m-%d %H:%M")), round(float(r.open), 2), round(float(r.high), 2),
+                       round(float(r.low), 2), round(float(r.close), 2), float(getattr(r, "volume", 0) or 0), str(t.date())] for t, r in K.iterrows()]})
 
 
 def backtest(dfs, horizon=None):

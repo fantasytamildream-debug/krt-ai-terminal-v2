@@ -420,7 +420,8 @@ def skills(table=None):
 # The owner asked: calls from the strategies that are winning most in the LIVE record must never be missed → a silver box at the top
 # of KRT Spider with an alert. "High-win" is measured from the real closed calls (last 30 days, 1 lot) — small samples are shown as such.
 PINNED = (("INDEX", "Support & resistance §3.14"), ("INDEX", "Price momentum §3.1"), (None, "ICT Silver Bullet + Index OI"),
-          (None, "Top Movers + 5-min ORB"), (None, "Strong Break"), (None, "Index Jackpot"))
+          (None, "Top Movers + 5-min ORB"), (None, "Strong Break"), (None, "Index Jackpot"), (None, "Mannan Commodity"), (None, "Money Machine"))
+PIN_CONTAINS = ("mannan commodity",)          # v179: every combo that carries 👑 Mannan Commodity (dark-pink, 85 % in its own filter)
 ELITE_CFG = {"days": 30, "min_n": 3, "min_win": 65, "max_age": 90, "chase": 5.0}
 _CLOSED_BAD = ("OPEN", "T1 HIT", "T2 HIT", "RUNNING", "LIVE", "VOID", None)
 
@@ -433,7 +434,7 @@ def _agg(pn):
 def is_pinned(kind, key):
     bare = re.sub(r"^[^A-Za-z]*(V4\s*)?[^A-Za-z]*", "", str(key)).strip().lower()
     return any((kind == "trident" and e and str(key).lower() == f"{e} · {nm}".lower()) or (kind == "calls" and e is None and bare == nm.lower())
-               for e, nm in PINNED)
+               for e, nm in PINNED) or (kind == "calls" and any(k in str(key).lower() for k in PIN_CONTAINS))
 
 
 def _rec(elite, kind, key):
@@ -544,7 +545,7 @@ def silver_calls(calls, tri_log, elite, day, now_hm, cfg=ELITE_CFG):
                     "strike": c.get("strike"), "side": c.get("side"), "expiry": c.get("expiry"), "time": c.get("time"), "entry": c.get("entry"),
                     "sl": c.get("sl"), "targets": c.get("targets"), "ltp": c.get("ltp"), "lot": c.get("lot"), "risk": risk, "status": c.get("status"),
                     "pnl": c.get("pnl"), "exch": c.get("exch"), "token": c.get("token"), "contract": c.get("contract"), "state": s, "advice": txt, "age": age(c.get("time")), "rec": rec})
-    out.sort(key=lambda x: (x["state"] not in ("ENTRY", "OK"), -(x["rec"].get("win") or 0), str(x["time"])), reverse=False)
+    out.sort(key=lambda x: (x["state"] not in ("ENTRY", "OK"), "mannan commodity" not in str(x["source"]).lower(), -(x["rec"].get("win") or 0), str(x["time"])))
     return out
 
 

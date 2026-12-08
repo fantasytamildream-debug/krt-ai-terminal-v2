@@ -27,6 +27,7 @@ CFG = {
     "max_spread": 3.0,         # % of premium
     "day_trades": 3, "open_max": 1, "day_loss": 5000, "sl_streak": 2,
     "score_yellow": 80, "score_elite": 90, "score_watch": 70,
+    "score_qual": 75,          # v179: a strategy QUALIFIED on its own after-cost record needs score ≥ 75 (others 80)
     "q_n": 15, "q_pf": 1.2, "q_days": 30,     # strategy qualification (30 days, after costs)
     "fresh_min": 15,
     "stale_sec": 90,
@@ -389,8 +390,9 @@ def decide(today_calls, acts, ctx, now, calls_by_id):
             R.append(f"premium already {run:+.1f}% over entry (allowed +{CFG['entry_tol'] * 100:.0f}%)")
         if not st.get("qualified"):
             R.append(st.get("why") or "strategy has no record yet — paper only")
-        if sc["score"] < CFG["score_yellow"]:
-            R.append(f"score {sc['score']} < {CFG['score_yellow']} ({sc['band']})")
+        thr = CFG["score_qual"] if st.get("qualified") else CFG["score_yellow"]
+        if sc["score"] < thr:
+            R.append(f"score {sc['score']} < {thr} ({sc['band']})")
         if c.get("shadow"):
             R.append("hidden by the module filter (shadow)")
         if seg(c) == "INDEX" and (ctx.get("regime") or {}).get("code") == "CHOPPY":

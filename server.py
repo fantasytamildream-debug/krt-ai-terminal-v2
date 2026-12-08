@@ -8,6 +8,7 @@ try:                                              # v140: glibc gives every thre
     _ct.CDLL("libc.so.6").mallopt(-8, 2)           # M_ARENA_MAX = 2
 except Exception:
     pass
+import numpy as np
 import pandas as pd
 
 from krt.config import ROOT
@@ -769,7 +770,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v178"
+APP_VERSION = "v179"
 EVC = {"t": 0, "d": None}
 
 
@@ -2052,6 +2053,9 @@ def holding_run(t):
     for p_ in picks:
         st = cl.get(f"{p_['engine']}|{p_['side']}") or {}
         p_["engine_status"] = st.get("status", "TESTING")
+        hs_ = st.get("hi_score") or {}
+        if p_["engine_status"] == "TESTING" and (hs_.get("trades") or 0) >= 10 and (hs_.get("exp_r") or 0) > 0:
+            p_["engine_status"] = "PAPER"       # v179: whole engine loses, but its score ≥ 85 subset made money (small sample) → paper calls
         p_["bt"] = st.get("all")
         p_["bt_hi"] = st.get("hi_score")
         p_["tier"] = ("ELITE" if p_["score"] >= H.CFG["elite"] else "HIGH" if p_["score"] >= H.CFG["high"] else "WATCH")
@@ -2067,8 +2071,8 @@ def holding_run(t):
         p_["engine_why"] = (cl.get(f"{p_['engine']}|{p_['side']}") or {}).get("why")
     fired = [p_ for p_ in P if p_["fired"] and p_["score"] >= H.CFG["high"]]
     # v170: a 100/100 card from an engine that LOSES in its backtest is not a pick (1 Dec: ADANIENT Darvas 100/100 → engine −0.41R/trade)
-    top = [p_ for p_ in fired if p_["engine_status"] in ("LIVE", "TRIAL")]
-    top.sort(key=lambda x: (x["engine_status"] != "LIVE", -x["score"]))
+    top = [p_ for p_ in fired if p_["engine_status"] in ("LIVE", "TRIAL", "PAPER")]
+    top.sort(key=lambda x: ({"LIVE": 0, "TRIAL": 1}.get(x["engine_status"], 2), -x["score"]))
     unproven = sorted([p_ for p_ in fired if p_ not in top], key=lambda x: -x["score"])[:20]
     watch = [p_ for p_ in P if not p_["fired"] or p_["score"] < H.CFG["high"]][:30]
     HD.update(picks=top[:12], unproven=unproven, watch=watch, time=real_hms(), day=sess)
@@ -2077,7 +2081,7 @@ def holding_run(t):
     have = {(c["symbol"], c["date"]) for c in HD["calls"]}
     today_n = sum(1 for c in HD["calls"] if c["date"] == sess)
     for p_ in top[:8]:
-        if today_n >= H.CFG["cap"] or (p_["symbol"], sess) in have or p_["engine_status"] not in ("LIVE", "TRIAL") or not p_.get("opt") \
+        if today_n >= H.CFG["cap"] or (p_["symbol"], sess) in have or p_["engine_status"] not in ("LIVE", "TRIAL", "PAPER") or not p_.get("opt") \
                 or not p_["opt"].get("risk_ok", True):
             continue
         c = dict(p_, date=sess, called=t.strftime("%d %b %H:%M"), status="OPEN", result=None, days=0,
@@ -2204,6 +2208,43 @@ def chartpat_run(t):
         except Exception:
             traceback.print_exc()
     PT.update(day=sess, list=rows[:120], time=now_ist().strftime("%Y-%m-%d %H:%M"))
+    try:
+        pat_holding_calls(rows, sess)
+    except Exception:
+        traceback.print_exc()
+
+
+def pat_holding_calls(rows, sess, cap=2):
+    """v179 📐 → 📦: a DAILY pattern that has just triggered (daily close beyond the level, ≤ 3 % away, shape ≥ 90, R:R ≥ 2) with a 1-lot
+    option inside ₹2,500 becomes a holding call (max 2 a day, PAPER tier — the pattern base rate is shown, it is not proven)."""
+    have = {(c["symbol"], c["date"]) for c in HD["calls"]}
+    n = sum(1 for c in HD["calls"] if c["date"] == sess and c.get("engine") == "pattern")
+    for a in rows[:40]:
+        b = a.get("best") or {}
+        o = a.get("opt")
+        if n >= cap or (a["sym"], sess) in have or b.get("status") != "BREAKOUT" or not (0 <= (b.get("dist") or 99) <= 3):
+            continue
+        if (b.get("score") or 0) < 90 or ((b.get("plan") or {}).get("rr") or 0) < 2 or not o or not o.get("risk_ok", False):
+            continue
+        side = b.get("side") or "CE"
+        c0, st = float(a["close"]), float(b["plan"]["stop"])
+        R = abs(c0 - st) or 1
+        sg = 1 if side == "CE" else -1
+        bt = ((PT.get("bt") or {}).get(b["name"]) or {})
+        c = {"symbol": a["sym"], "engine": "pattern", "name": f"📐 {b['name']} (daily)", "side": side, "score": b["score"], "fired": True,
+             "engine_status": "PAPER", "engine_why": f"pattern base rate: {bt.get('n', '–')} past triggers · target first {bt.get('win', '–')}% · avg {bt.get('avg_r', '–')}R",
+             "close": round(c0, 2), "ul_sl": round(st, 2), "ul_t1": round(c0 + sg * R, 2), "ul_t2": round(c0 + sg * 2 * R, 2),
+             "ul_t3": round(float(b["plan"]["target"]), 2), "hold": "1–4 weeks", "opt": o, "date": sess, "called": now_ist().strftime("%d %b %H:%M"),
+             "status": "OPEN", "result": None, "days": 0, "jackpot": False}
+        HD["calls"].insert(0, c)
+        have.add((a["sym"], sess))
+        n += 1
+        try:
+            from krt.notify import both as _nb
+            _nb(f"📦 HOLDING CALL (📐 pattern · PAPER) · {b['name']}\nBUY {a['sym']} {o['strike']:g} {side} · exp {o['expiry']} · Entry ₹{o['entry']} · SL ₹{o['sl']} · "
+                f"T ₹{o['t1']} / ₹{o['t2']}\n{a['sym']} {c0} · stop {st} · target {b['plan']['target']}", f"hold|{a['sym']}|{sess}", True)
+        except Exception:
+            pass
 
 
 PPLAN = {}
@@ -2279,8 +2320,213 @@ def pat_option_plan(sym, side, spot, stop, target, level=None, status=None, expi
                                                  "₹2,500 1-lot risk · paper first — not a promise"}
 
 
+# ───────────── v179 ⏱ INTRADAY PATTERNS (5m · 15m) + 🎰 PATTERN JACKPOT alerts ─────────────
+PJ = {"t": 0, "qt": 0, "busy": False, "list": [], "day": None, "scan": [], "time": None, "n": 0}
+PJ_CFG = {"score": 85, "rr": 2.0, "dist": 1.5, "since": 2, "vol": 1.5, "day_max": 12, "every": 300}
+_AGG = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+
+
+def _rs(df, rule):
+    d = df.copy()
+    if "volume" not in d.columns:
+        d["volume"] = 0.0
+    return d.resample(rule, origin="start_day", offset="15min").agg(_AGG).dropna()
+
+
+def pat_intraday_scan():
+    """every 5 min: the same pattern detectors on the 5-min and 15-min candles of every symbol the World Top scan already holds
+    (F&O stocks · indices · MCX). 🎰 JACKPOT = pattern TRIGGERED in the last 2 candles · ≤ 1.5 % past the level · shape ≥ 85 ·
+    R:R ≥ 2 · trigger volume ≥ 1.5× the 20-candle average (when volume exists) · not against the daily EMA-20 side → alert + option."""
+    from krt import chartpat as CP, spider as SP
+    from krt.calls import STORE as _S, CALLS_LOCK as _CL
+    t = now_ist()
+    day, hm = str(t.date()), t.strftime("%H:%M")
+    d = _S.load()
+    if PJ["day"] != day:
+        PJ.update(day=day, list=[x for x in (d.get("pat_jackpot") or []) if x.get("date") == day])
+    inst = load_inst(ROOT / "data" / "cache")
+    mcxs = set((inst.get("mcx_fut") or {}).keys())
+    mo = market_open(t)
+    rows, new = [], []
+    have = {x["id"] for x in PJ["list"]}
+    for sym, (ts_, df5) in list(WT["frames"].items()):
+        if df5 is None or len(df5) < 100:
+            continue
+        mcx = sym in mcxs
+        if not (mo or (mcx and "09:00" <= hm <= "23:30")):
+            continue
+        dly = None
+        try:
+            dd = _wt_daily(sym) if not (mcx or sym in WT_IDX) else None
+            if dd is not None and len(dd) > 25:
+                dly = float(dd["close"].ewm(span=20).mean().iloc[-1])
+        except Exception:
+            dly = None
+        for tf, rule in (("5m", None), ("15m", "15min")):
+            try:
+                df = df5.copy() if rule is None else _rs(df5, rule)
+                if "volume" not in df.columns:
+                    df["volume"] = 0.0
+                if len(df) < 80:
+                    continue
+                a = CP.analyze(df.astype("float64"), sym, tf)
+            except Exception:
+                continue
+            if not a:
+                continue
+            for p in a["all"]:
+                if p["status"] not in ("BREAKOUT", "FORMING") or (p["status"] == "FORMING" and p["dist"] < -1.0):
+                    continue
+                side = p.get("side") or "CE"
+                v = df["volume"].values
+                k = int(p.get("since") or 1)
+                avg = float(np.mean(v[-21 - k:-k])) if len(v) > 25 else 0
+                vr = round(float(np.max(v[-k:])) / avg, 2) if avg > 0 else None
+                px = float(df["close"].iloc[-1])
+                agree = dly is None or (px >= dly if side == "CE" else px <= dly)
+                jack = (p["status"] == "BREAKOUT" and k <= PJ_CFG["since"] and 0 <= p["dist"] <= PJ_CFG["dist"] and p["score"] >= PJ_CFG["score"]
+                        and (p["plan"].get("rr") or 0) >= PJ_CFG["rr"] and (vr is None or vr >= PJ_CFG["vol"]) and agree)
+                r = {"sym": sym, "tf": tf, "name": p["name"], "side": side, "status": p["status"], "dist": p["dist"], "score": p["score"],
+                     "level": p["level"], "stop": p["plan"]["stop"], "target": p["plan"]["target"], "rr": p["plan"].get("rr"), "since": p.get("since"),
+                     "vr": vr, "agree": agree, "jackpot": jack, "bar": str(df.index[-1])[:16], "px": round(px, 2), "mcx": mcx}
+                rows.append(r)
+                jid = f"{day}|{sym}|{side}|{p['name']}"
+                if jack and jid not in have and len(PJ["list"]) + len(new) < PJ_CFG["day_max"]:
+                    new.append((jid, r))
+                    have.add(jid)
+    rows.sort(key=lambda r: (not r["jackpot"], r["status"] != "BREAKOUT", -r["score"]))
+    PJ.update(scan=rows[:150], time=hm, t=time.time())
+    for jid, r in new:
+        o = None
+        try:
+            o = fit_option(r["sym"], r["side"], r["px"], r["stop"], r["mcx"])
+        except Exception:
+            traceback.print_exc()
+        x = {"id": jid, "date": day, "time": hm, "symbol": r["sym"], "tf": r["tf"], "pattern": r["name"], "side": r["side"], "spot": r["px"],
+             "level": r["level"], "ul_stop": r["stop"], "ul_target": r["target"], "score": r["score"], "rr": r["rr"], "vr": r["vr"],
+             "seg": "MCX" if r["mcx"] else ("INDEX" if r["sym"] in WT_IDX else "STOCK"), "status": "NO OPTION"}
+        if o and o[2] and not o[3]:
+            st, q, plan, bad, otm = o
+            x.update(strike=st.get("strike"), expiry=st.get("expiry"), contract=st.get("contract"), token=str(st.get("token")), exch=st.get("exch"),
+                     lot=st.get("lot"), entry=plan["entry"], sl=plan["sl"], sl0=plan["sl"], targets=plan["targets"], risk=plan["risk_lot"],
+                     status="OPEN", ltp=plan["entry"], pnl=0, hi=plan["entry"], otm=otm)
+        else:
+            x["why"] = (o and o[3]) or "no live option quote"
+        PJ["list"].append(x)
+        txt = (f"🎰 PATTERN JACKPOT · 🕒 {hm} · {x['symbol']} {x['pattern']} ({x['tf']}) {'BREAKOUT' if x['side'] == 'CE' else 'BREAKDOWN'} at ₹{x['level']}"
+               + (f"\nBUY {x['symbol']} {x['strike']:g} {x['side']} ({x['expiry']}) · Entry ₹{x['entry']} · SL ₹{x['sl']} · T ₹{' / ₹'.join(str(v) for v in x['targets'])}"
+                  f" · 1-lot risk ₹{x['risk']:,}" if x["status"] == "OPEN" else f"\noption: {x.get('why')}")
+               + f"\nshape {x['score']} · R:R {x['rr']} · volume {x['vr'] or '–'}× · paper first — pattern base rates are not a promise")
+        try:
+            from krt.notify import both as _nb
+            _nb(txt, f"pj|{jid}", True)
+        except Exception:
+            pass
+        SPD.setdefault("ext", []).append(SP._msg("jackpot", txt.replace("\n", " · "), "critical", f"pj|{jid}"))
+    ch = bool(new)
+    ch = _track_prem(PJ["list"], hm) or ch
+    if ch:
+        try:
+            with _CL:
+                d["pat_jackpot"] = [x for x in (d.get("pat_jackpot") or []) if x.get("date") != day and x.get("date", "") >= str((t - pd.Timedelta(days=45)).date())] + PJ["list"]
+                _S.dirty = True
+        except Exception:
+            traceback.print_exc()
+
+
+def pat_intraday_loop():
+    time.sleep(120)
+    while True:
+        try:
+            t = now_ist()
+            hm = t.strftime("%H:%M")
+            if t.weekday() < 5 and "09:15" <= hm <= "23:30":
+                if time.time() - PJ["t"] > PJ_CFG["every"] and not PJ["busy"]:
+                    PJ["busy"] = True
+                    try:
+                        pat_intraday_scan()
+                    finally:
+                        PJ["busy"] = False
+                elif time.time() - PJ["qt"] > 30 and any(x.get("status") in ("OPEN", "T1 HIT") for x in PJ["list"]):
+                    PJ["qt"] = time.time()
+                    if _track_prem(PJ["list"], hm):
+                        from krt.calls import STORE as _S, CALLS_LOCK as _CL
+                        with _CL:
+                            dd = _S.load()
+                            dd["pat_jackpot"] = [x for x in (dd.get("pat_jackpot") or []) if x.get("date") != PJ["day"]] + PJ["list"]
+                            _S.dirty = True
+        except Exception:
+            traceback.print_exc()
+        time.sleep(30)
+
+
+PTF = {}
+
+
+def pat_tf(sym, tf):
+    """⏱ one stock / index / MCX on 5m · 15m · 1h · 1D · 1W with the same pattern detectors (threshold scaled for the candle size)."""
+    from krt import chartpat as CP, fullscan as _FS
+    sym = re.sub(r"[^A-Z0-9&\-]", "", str(sym or "").upper())
+    inst = load_inst(ROOT / "data" / "cache")
+    t = now_ist()
+    t0 = t.tz_localize(None)
+    mcx = sym in (inst.get("mcx_fut") or {})
+    ex, tok = ("MCX", inst["mcx_fut"][sym][0]) if mcx else (__import__("krt.instruments", fromlist=["INDEX_SPOT"]).INDEX_SPOT.get(sym) or ("NSE", (inst.get("eq") or {}).get(sym)))
+    df = None
+    if tf in ("5m", "15m"):
+        df = WT["frames"].get(sym, (0, None))[1]
+        if (df is None or len(df) < 100) and angel_configured() and tok:
+            df = get_angel().candles(ex, tok, "FIVE_MINUTE", t0 - pd.Timedelta(days=8 if tf == "5m" else 20), t0)
+        if df is not None and tf == "15m":
+            df = _rs(df, "15min")
+    elif tf == "1h":
+        if angel_configured() and tok:
+            df = get_angel().candles(ex, tok, "ONE_HOUR", t0 - pd.Timedelta(days=60), t0)
+    else:
+        df = HD["daily"].get(sym)
+        if df is None:
+            b = (_FS.C.get("bars") or {}).get(sym)
+            if b and len(b.get("c") or []) > 60:
+                df = pd.DataFrame({"open": b["o"], "high": b["h"], "low": b["l"], "close": b["c"], "volume": b.get("v") or [0] * len(b["c"])},
+                                  index=pd.to_datetime(b["t"]))
+        if (df is None or len(df) < 200) and angel_configured() and tok:
+            try:
+                df = get_angel().candles(ex, tok, "ONE_DAY", t0 - pd.Timedelta(days=520 if tf == "1W" else 400), t0)
+            except Exception:
+                pass
+        if df is not None and tf == "1W":
+            df = df.resample("W-FRI").agg({k: v for k, v in _AGG.items() if k in df.columns}).dropna()
+    if df is None or not len(df):
+        return {"ok": False, "msg": f"no {tf} candles for {sym}"}
+    df = df[~df.index.duplicated()].sort_index().astype("float64")
+    if "volume" not in df.columns:
+        df["volume"] = 0.0
+    a = CP.analyze(df, sym, tf) if len(df) >= 80 else None
+    if not a:
+        K = df.tail(260)
+        a = {"sym": sym, "best": None, "all": [], "close": round(float(df["close"].iloc[-1]), 2), "date": str(df.index[-1])[:16],
+             "daily": [[(str(i.date()) if (i.hour, i.minute) == (0, 0) else i.strftime("%Y-%m-%d %H:%M")), round(float(r.open), 2), round(float(r.high), 2),
+                        round(float(r.low), 2), round(float(r.close), 2), float(r.volume or 0), str(i.date())] for i, r in K.iterrows()]}
+    return {"ok": True, "sym": sym, "tf": tf, "a": a, "n": len(df)}
+
+
+def pat_jackpot_state():
+    from krt.calls import STORE as _S
+    d = _S.load()
+    day = str(now_ist().date())
+    hist = [x for x in (d.get("pat_jackpot") or []) if x.get("date") != day][-60:]
+    allx = hist + PJ["list"]
+    done = [x for x in allx if x.get("status") not in ("OPEN", "T1 HIT", "NO OPTION") and x.get("pnl") is not None]
+    w = sum(1 for x in done if (x.get("pnl") or 0) > 0)
+    return {"today": list(reversed(PJ["list"])), "history": list(reversed(hist))[:40], "scan": PJ["scan"][:120], "time": PJ["time"],
+            "record": {"n": len(done), "wins": w, "win": round(w / len(done) * 100) if done else None, "net": round(sum(x.get("pnl") or 0 for x in done))},
+            "rule": "every 5 min on 5-min + 15-min candles of every symbol in the World Top scan · 🎰 JACKPOT = triggered in the last 2 candles · ≤ 1.5 % past "
+                    "the level · shape ≥ 85 · R:R ≥ 2 · trigger volume ≥ 1.5× (if volume exists) · same side as the daily EMA-20 · option on the same "
+                    "chart stop (further OTM if 1 lot > ₹2,500) · max 12 a day · paper first"}
+
+
 def patterns_state():
-    return {"day": PT["day"], "time": PT["time"], "list": PT["list"], "bt": PT["bt"], "busy": PT["busy"], "src": PT.get("src"),
+    return {"day": PT["day"], "time": PT["time"], "list": PT["list"], "bt": PT["bt"], "busy": PT["busy"], "src": PT.get("src"), "jackpot": pat_jackpot_state(),
             "rule": "daily candles · Cup & Handle · Range box · Double bottom / top · Head & Shoulders / inverse · Ascending / Descending / "
                     "Symmetrical triangle · Bull / Bear flag — found from swing points with data up to today only · 🟢 BUY = daily CLOSE above the "
                     "level (CE) · 🔴 SELL = daily CLOSE below the level (PE) · stop / target = measured move · base rate = same rules on past "
@@ -4725,11 +4971,27 @@ def chief_state(force=False):
     for x in cands[:8]:
         if not x["ok"] and x["reasons"] and all(r.startswith(("planned risk", "R:R")) for r in x["reasons"]):
             x["alt"] = _chief_alt(by_id.get(x["id"]) or x)
+    # v179: everything passed except the 1-lot size / R:R of the ORIGINAL strike → take the further-OTM strike on the same chart stop
+    if not new and prot["ok"] and not ctx["fail_closed"]:
+        from krt import spider as _SPc
+        for x in cands[:8]:
+            a_ = x.get("alt")
+            if x["taken"] or not a_ or not a_.get("token") or not x["reasons"] or not all(r.startswith(("planned risk", "R:R")) for r in x["reasons"]):
+                continue
+            if any(a.get("symbol") == x["symbol"] for a in acts):
+                continue
+            g2, T2, rp2 = _SPc.sug_plan(a_["entry"], a_["sl"], a_["lot"], a_.get("targets"), a_.get("exch"), None, a_.get("expiry"), t)
+            if g2 and g2["ok"]:
+                new = dict(x, strike=a_["strike"], entry=a_["entry"], sl=a_["sl"], targets=T2, lot=a_["lot"], token=a_["token"], exch=a_["exch"],
+                           expiry=a_["expiry"], contract=a_.get("contract"), gate=g2, alt_strike=True)
+                break
     if new:
         a = {k: new.get(k) for k in ("id", "symbol", "strike", "side", "seg", "sid", "source", "entry", "sl", "targets", "lot", "token", "exch",
                                       "expiry", "contract", "agree")}
         a.update(date=day, time=t.strftime("%H:%M"), call_time=new.get("time"), risk=new["gate"]["risk"], rr2=new["gate"]["rr2"],
                  score=new["score"]["score"], regime=reg.get("code"))
+        if new.get("alt_strike"):
+            a.update(alt=True, status="OPEN", ltp=a["entry"], pnl=0, hi=a["entry"], sl0=a["sl"])
         try:
             with _CL:
                 d.setdefault("chief", []).append(a)
@@ -4742,9 +5004,20 @@ def chief_state(force=False):
         except Exception:
             traceback.print_exc()
         prot = CH.protection(acts, by_id)
+    altA = [a for a in acts if a.get("alt")]
+    if altA and time.time() - CHF.get("qt", 0) > 25:
+        CHF["qt"] = time.time()
+        if _track_prem(altA, t.strftime("%H:%M")):
+            try:
+                with _CL:
+                    _S.dirty = True
+            except Exception:
+                pass
     rows = []
     for a in acts:
         c = by_id.get(a["id"]) or {}
+        if a.get("alt"):                                   # own strike → own premium tracking
+            c = {"status": a.get("status"), "ltp": a.get("ltp"), "pnl_lot": a.get("pnl")}
         rows.append(dict(a, status=c.get("status") or "OPEN", ltp=c.get("ltp"), pnl_lot=c.get("pnl_lot"),
                          entry_state=entry_state(a.get("entry"), a.get("sl"), c.get("ltp"), (a.get("targets") or [None])[0], c.get("status") or "OPEN",
                                                  a.get("call_time"), t)))
@@ -4761,13 +5034,16 @@ def chief_state(force=False):
                f"no call passed every check — {len(cands)} looked at" if cands else "no open call from any strategy right now")
     hist = [x for x in (d.get("chief") or []) if x.get("date") != day][-40:]
     for x in hist:
+        if x.get("alt"):
+            x["pnl_lot"] = x.get("pnl")
+            continue
         c = by_id.get(x["id"]) or {}
         x["status"], x["pnl_lot"] = c.get("status"), c.get("pnl_lot")
     out = {"time": t.strftime("%H:%M:%S"), "regime": reg, "md": md, "data_age": None if age is None else round(age), "prot": prot,
            "cfg": {k: CH.CFG[k] for k in ("max_risk", "entry_tol", "min_rr", "day_trades", "open_max", "day_loss", "sl_streak", "score_yellow")},
            "actionable": rows, "cands": cands[:25], "no_trade": why, "reject_top": sorted(rs.items(), key=lambda kv: -kv[1])[:6], "history": list(reversed(hist))[:30],
            "qualified": sorted([k for k, v in table.items() if v["qualified"]]),
-           "rule": "Actionable = Risk Manager pass (worst-entry risk incl. costs ≤ ₹2,500 · R:R ≥ 1.5 to T2 · valid plan) · score ≥ 80 · strategy "
+           "rule": "Actionable = Risk Manager pass (worst-entry risk incl. costs ≤ ₹2,500 · R:R ≥ 1.5 to T2 · valid plan — a further-OTM strike on the same chart stop when the original lot is too big) · score ≥ 75 (qualified) · strategy "
                    "qualified after costs (30 d: ≥ 15 closed · PF ≥ 1.2 · positive) · fresh ≤ 15 min, premium ≤ +2 % · max 3 a day, 1 open, ₹5,000 day loss, 2 SL stop"}
     CHF.update(t=time.time(), d=out)
     return out
@@ -4804,6 +5080,42 @@ def _spider_events(t):
                         "in_txt": "இன்னும் 1 மணி நேரத்துல" if 0 <= h <= 1.5 else "இன்னைக்கு" if 0 <= h <= 12 else "நாளைக்கு" if 0 <= h <= 36 else f"{int(h // 24)} நாளில்",
                         "bucket": "1h" if 0 <= h <= 1.5 else "12h" if 0 <= h <= 12 else "36h" if 0 <= h <= 36 else None})
     return out
+
+
+def spider_record(d, allc, tri):
+    """v179 🕸 one box with EVERY call Spider gave: 🟠 suggestions + 🥈 high-win box calls + 🎰 pattern jackpots — date · time · entry ·
+    exit · P/L (1 lot) · result, and the win ratio of each family. Simulated from tracked LTP, not broker fills."""
+    by_id = {c.get("id"): c for c in allc}
+    tri_by = {c.get("id"): c for c in tri or []}
+    rows = []
+    for x in d.get("spider_sugg") or []:
+        rows.append({"kind": "🟠 Suggested", "date": x.get("date"), "time": x.get("time"), "symbol": x.get("symbol"), "strike": x.get("strike"), "side": x.get("side"),
+                     "entry": x.get("entry"), "sl": x.get("sl0") or x.get("sl"), "ltp": x.get("ltp"), "exit": x.get("exit"), "status": x.get("status"),
+                     "pnl": x.get("pnl"), "source": x.get("source"), "big": x.get("big")})
+    for r in d.get("spider_silver") or []:
+        c = by_id.get(r.get("id")) if r.get("src") == "calls" else tri_by.get(r.get("id"))
+        if not c:
+            continue
+        rows.append({"kind": "🥈 High-win", "date": r.get("date"), "time": r.get("time"), "symbol": r.get("symbol"), "strike": r.get("strike"), "side": r.get("side"),
+                     "entry": r.get("entry"), "sl": r.get("sl0"), "ltp": c.get("ltp"), "exit": c.get("exit"), "status": c.get("status"),
+                     "pnl": c.get("pnl_lot") if r.get("src") == "calls" else c.get("pnl"), "source": r.get("source")})
+    for x in d.get("pat_jackpot") or []:
+        if x.get("status") == "NO OPTION":
+            continue
+        rows.append({"kind": "🎰 Pattern jackpot", "date": x.get("date"), "time": x.get("time"), "symbol": x.get("symbol"), "strike": x.get("strike"),
+                     "side": x.get("side"), "entry": x.get("entry"), "sl": x.get("sl0"), "ltp": x.get("ltp"), "exit": x.get("exit"), "status": x.get("status"),
+                     "pnl": x.get("pnl"), "source": f"{x.get('pattern')} · {x.get('tf')}"})
+    rows.sort(key=lambda r: (str(r.get("date")), str(r.get("time"))), reverse=True)
+    openS = ("OPEN", "T1 HIT", "T2 HIT", "RUNNING", "LIVE")
+
+    def agg(L):
+        done = [r for r in L if r.get("status") not in openS and r.get("pnl") is not None]
+        w = sum(1 for r in done if (r.get("pnl") or 0) > 0)
+        return {"n": len(L), "closed": len(done), "wins": w, "win": round(w / len(done) * 100) if done else None,
+                "net": round(sum(r.get("pnl") or 0 for r in done)), "open_pl": round(sum(r.get("pnl") or 0 for r in L if r.get("status") in openS))}
+    day = str(now_ist().date())
+    fam = {k: agg([r for r in rows if r["kind"] == k]) for k in ("🟠 Suggested", "🥈 High-win", "🎰 Pattern jackpot")}
+    return {"rows": rows[:80], "all": agg(rows), "today": agg([r for r in rows if r.get("date") == day]), "fam": fam}
 
 
 def spider_state(force=False):
@@ -4924,8 +5236,22 @@ def spider_state(force=False):
             cur["expiry_warn"] = f"⚠ expiry {', '.join(near)} — 2 நாளுக்குள்ள; theta வேகமா குறையும். Hold பண்றதுன்னா next expiry strike பாருங்க."
     except Exception:
         pass
+    # v179: remember every high-win call the box showed → Spider calls record (date · time · result · win %)
+    try:
+        seen = {(r.get("src"), r.get("id")) for r in (d.get("spider_silver") or [])}
+        add = [{"src": x["src"], "id": x["id"], "date": day, "time": x.get("time"), "shown": hm_, "symbol": x["symbol"], "strike": x.get("strike"),
+                "side": x["side"], "entry": x.get("entry"), "sl": x.get("sl"), "sl0": x.get("sl"), "lot": x.get("lot"), "source": x.get("source"),
+                "exch": x.get("exch")}
+               for x in silver if x["state"] in ("ENTRY", "OK") and (x["src"], x["id"]) not in seen]
+        if add:
+            with _CL:
+                d["spider_silver"] = [r for r in (d.get("spider_silver") or []) if r.get("date", "") >= str((t - pd.Timedelta(days=45)).date())] + add
+                _S.dirty = True
+    except Exception:
+        traceback.print_exc()
     prev = SPD["prev"]
     msgs = SP.proactive(prev, cur, t) if prev else []
+    msgs += SPD.pop("ext", []) or []
     if prev:
         msgs += SP.pulse(cur, t)
         for x in silver:
@@ -4966,7 +5292,7 @@ def spider_state(force=False):
     lat = sorted(x for x in lat if x >= 0)
     out = {"time": t.strftime("%H:%M:%S"), "owner": SP.OWNER, "regime": C.get("regime"), "md": C.get("md"), "prot": C.get("prot"), "acts": acts,
            "no_trade": C.get("no_trade"), "nifty_pct": MARKET.get("nifty_pct") or 0, "crash": cr, "sectors_top": srt,
-           "silver": silver, "coach": {"good": good, "avoid": avoid}, "elite": sorted(elite.values(), key=lambda v: (not v["pinned"], -(v["win"] or 0))),
+           "silver": silver, "coach": {"good": good, "avoid": avoid}, "record": spider_record(d, allc, tri), "elite": sorted(elite.values(), key=lambda v: (not v["pinned"], -(v["win"] or 0))),
            "cands": cands[:30], "lists": {"top_ce": ce, "top_pe": pe, "early": early[:12], "reversal": rev[:10], "inst": inst[:10], "holding": hold,
                                           "jackpot": jack[:10]},
            "events": events, "event_note": SP.EVENT_NOTE, "feed": list(reversed(feed)),
@@ -4985,8 +5311,42 @@ def spider_state(force=False):
     return out
 
 
+def _track_prem(items, hm):
+    """v179 shared option-premium tracker (Spider suggestions · Chief alt-strike calls · pattern jackpots): SL · T1 (SL → entry) · T2 · 15:20 NSE exit."""
+    opn = [x for x in items if x.get("status") in ("OPEN", "T1 HIT") and x.get("token")]
+    if not opn:
+        return False
+    try:
+        q = opt_quotes([(x.get("exch"), str(x["token"])) for x in opn])
+    except Exception:
+        q = {}
+    ch = False
+    for x in opn:
+        lt = (q.get(str(x["token"])) or {}).get("ltp")
+        if not lt:
+            continue
+        x["ltp"] = lt
+        x["hi"] = max(x.get("hi") or lt, lt)
+        T = x.get("targets") or []
+        x["pnl"] = round((lt - float(x["entry"])) * float(x.get("lot") or 1))
+        st0 = x["status"]
+        if lt <= float(x["sl"]):
+            x["status"], x["exit"] = ("SL HIT" if st0 == "OPEN" else "T1 then SL→entry"), lt
+        elif len(T) > 1 and lt >= T[1]:
+            x["status"], x["exit"] = "T2 HIT", lt
+        elif T and lt >= T[0] and st0 == "OPEN":
+            x["status"] = "T1 HIT"
+            x["sl"] = x["entry"]
+        elif (x.get("exch") or "") != "MCX" and x.get("seg") != "MCX" and hm >= "15:20":
+            x["status"], x["exit"] = "EXIT 15:20", lt
+        if x["status"] != st0:
+            x["closed"] = hm
+            ch = True
+    return ch
+
+
 SUG = {"day": None, "list": [], "slot": None, "qt": 0}
-SUG_CFG = {"per_slot": 2, "day_max": 10, "min_score": 65, "min_score_elite": 50, "max_age": 45, "max_run": 5.0}
+SUG_CFG = {"per_slot": 2, "day_max": 12, "min_score": 62, "min_score_elite": 45, "max_age": 45, "max_run": 5.0, "big_risk": 5000}
 
 
 def spider_suggest(t, C, d):
@@ -5048,14 +5408,21 @@ def spider_suggest(t, C, d):
                                 "exch": a["exch"], "expiry": a["expiry"], "contract": a.get("contract"), "risk": g2["risk"], "rr2": g2["rr2"],
                                 "replanned": rp2, "how": f"{a.get('otm')} strike(s) OTM — same chart stop"}
                 if not plan:
-                    SUG["why_none"]["risk"] = SUG["why_none"].get("risk", 0) + 1
+                    # v179: no cheaper strike yet → after 2 min fall back to the ORIGINAL strike if 1 lot risks ≤ ₹5,000 (marked BIG LOT, your call)
+                    w0 = SUG.setdefault("wait", {}).setdefault(x["id"], time.time())
+                    if time.time() - w0 > 120 and g["risk"] <= SUG_CFG["big_risk"] and (is_el or x["score"]["score"] >= 70):
+                        plan = {"strike": x["strike"], "entry": x["entry"], "sl": x["sl"], "targets": T, "lot": x["lot"], "token": x["token"],
+                                "exch": x["exch"], "expiry": x["expiry"], "contract": x.get("contract"), "risk": g["risk"], "rr2": g["rr2"],
+                                "replanned": rp, "big": True, "how": f"⚠ BIG LOT — 1-lot risk ₹{g['risk']:,} is above ₹2,500 (no cheaper strike found)"}
+                    else:
+                        SUG["why_none"]["risk"] = SUG["why_none"].get("risk", 0) + 1
             else:
                 SUG["why_none"]["plan"] = SUG["why_none"].get("plan", 0) + 1
             if not plan:
                 continue
             sg = {"id": f"{day}|{x['symbol']}|{x['side']}|{slot}", "date": day, "time": hm, "symbol": x["symbol"], "side": x["side"], "seg": x["seg"],
                   "source": x["source"], "score": x["score"]["score"], "agree": x.get("agree") or [], "call_time": x.get("time"), "elite": is_el,
-                  "why": [r for r in x["reasons"]][:3], **plan, "status": "OPEN", "ltp": plan["entry"], "pnl": 0, "hi": plan["entry"]}
+                  "why": [r for r in x["reasons"]][:3], **plan, "sl0": plan["sl"], "status": "OPEN", "ltp": plan["entry"], "pnl": 0, "hi": plan["entry"]}
             SUG["list"].append(sg)
             have.add((x["symbol"], x["side"]))
             SUG["n_slot"] = SUG.get("n_slot", 0) + 1
@@ -5068,34 +5435,9 @@ def spider_suggest(t, C, d):
             except Exception:
                 pass
     # live tracking on the option premium
-    opn = [x for x in SUG["list"] if x["status"] in ("OPEN", "T1 HIT")]
-    if opn and time.time() - SUG["qt"] > 25:
+    if time.time() - SUG["qt"] > 25:
         SUG["qt"] = time.time()
-        try:
-            q = opt_quotes([(x["exch"], x["token"]) for x in opn])
-        except Exception:
-            q = {}
-        for x in opn:
-            lt = (q.get(str(x["token"])) or {}).get("ltp")
-            if not lt:
-                continue
-            x["ltp"] = lt
-            x["hi"] = max(x.get("hi") or lt, lt)
-            T = x.get("targets") or []
-            x["pnl"] = round((lt - x["entry"]) * float(x["lot"] or 1))
-            st0 = x["status"]
-            if lt <= x["sl"]:
-                x["status"], x["exit"] = ("SL HIT" if st0 == "OPEN" else "T1 then SL→entry"), lt
-            elif len(T) > 1 and lt >= T[1]:
-                x["status"], x["exit"] = "T2 HIT", lt
-            elif T and lt >= T[0] and st0 == "OPEN":
-                x["status"] = "T1 HIT"
-                x["sl"] = x["entry"]                               # protect: stop to entry after T1
-            elif x["seg"] != "MCX" and hm >= "15:20":
-                x["status"], x["exit"] = "EXIT 15:20", lt
-            if x["status"] != st0:
-                x["closed"] = hm
-                changed = True
+        changed = _track_prem(SUG["list"], hm) or changed
     if changed:
         try:
             with _CL:
@@ -5142,6 +5484,30 @@ def v3_audit():
     A["challengers"] = CH.challenger_report(calls, d.get("chief_approved") or {})
     A["sugg"] = list(reversed(d.get("spider_sugg") or []))[:80]            # v177 🕸 suggested calls with date + time + result
     A["chief_calls"] = list(reversed(d.get("chief") or []))[:40]
+    # v179: every call family that Spider / Chief / Patterns GAVE you, scored the same way (1 lot, after costs)
+    d0 = str((now_ist() - pd.Timedelta(days=30)).date())
+
+    def _ps(rows):
+        out = []
+        for x in rows:
+            if x.get("date", "") < d0 or x.get("status") in ("OPEN", "T1 HIT", None, "NO OPTION") or x.get("pnl") is None and x.get("pnl_lot") is None:
+                continue
+            out.append({"entry": x.get("entry"), "sl": x.get("sl0") or x.get("sl"), "lot": x.get("lot"), "exch": x.get("exch"), "exit": x.get("exit") or x.get("ltp"),
+                        "pnl_lot": x.get("pnl") if x.get("pnl") is not None else x.get("pnl_lot")})
+        return CH.stats(out)
+    by_id = {c.get("id"): c for c in calls}
+    chief_rows = [dict(x, pnl_lot=(x.get("pnl") if x.get("alt") else (by_id.get(x.get("id")) or {}).get("pnl_lot")),
+                       status=(x.get("status") if x.get("alt") else (by_id.get(x.get("id")) or {}).get("status"))) for x in (d.get("chief") or [])]
+    sil = []
+    for r in d.get("spider_silver") or []:
+        c = by_id.get(r.get("id")) if r.get("src") == "calls" else next((y for y in (d.get("trident") or []) if y.get("id") == r.get("id")), None)
+        if c:
+            sil.append(dict(r, status=c.get("status"), pnl=c.get("pnl_lot") if r.get("src") == "calls" else c.get("pnl"), exit=c.get("exit"), lot=c.get("lot")))
+    A["groups"]["🧭 V3 Chief actionable"] = _ps(chief_rows)
+    A["groups"]["🕸 Spider suggested"] = _ps(d.get("spider_sugg") or [])
+    A["groups"]["🥈 High-win (silver) calls"] = _ps(sil)
+    A["groups"]["🎰 Pattern jackpots"] = _ps(d.get("pat_jackpot") or [])
+    A["jackpots"] = list(reversed(d.get("pat_jackpot") or []))[:40]
     A["time"] = now_ist().strftime("%Y-%m-%d %H:%M")
     CHF["aud"] = (time.time(), A)
     return A
@@ -6433,6 +6799,27 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 return self._send(500, _json({"ok": False, "msg": str(e)[:200]}))
+        if self.path.startswith("/api/patterns/tf"):
+            from urllib.parse import urlparse, parse_qs
+            qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            key = f"{qs.get('sym')}|{qs.get('tf')}"
+            hit = PTF.get(key)
+            if hit and hit.get("res") is not None and time.time() - hit["t"] < 90:
+                return self._send(200, _json(hit["res"]))
+            if not hit or hit.get("res") is not None or time.time() - hit["t"] > 60:
+                PTF[key] = {"t": time.time(), "res": None}
+
+                def _bgt(k_=key, q_=dict(qs)):
+                    try:
+                        r_ = pat_tf(q_.get("sym"), q_.get("tf") or "1D")
+                    except Exception as e:
+                        r_ = {"ok": False, "msg": str(e)[:160]}
+                    PTF[k_] = {"t": time.time(), "res": r_}
+                    if len(PTF) > 120:
+                        for kk in list(PTF)[:60]:
+                            PTF.pop(kk, None)
+                threading.Thread(target=_bgt, name="pat-tf", daemon=True).start()
+            return self._send(200, _json({"ok": True, "pending": True}))
         if self.path.startswith("/api/patterns/plan"):
             from urllib.parse import urlparse, parse_qs
             qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -6980,6 +7367,7 @@ if __name__ == "__main__":
     threading.Thread(target=trident_loop, daemon=True, name="trident").start()
     threading.Thread(target=worldtop_loop, daemon=True, name="worldtop").start()
     threading.Thread(target=holding_loop, daemon=True, name="holding").start()
+    threading.Thread(target=pat_intraday_loop, daemon=True, name="pat-intraday").start()
     threading.Thread(target=strike_watch_loop, daemon=True, name="strikewatch").start()
     try:
         from krt import predict as _PRD
