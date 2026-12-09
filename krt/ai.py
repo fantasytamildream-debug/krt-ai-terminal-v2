@@ -225,7 +225,11 @@ def optimize(calls, min_n=8):
         mods[m]["retired"] = RETIRED.get(m)
         mods[m]["upgrade"] = UPGRADES.get(m)
         mods[m]["pink"] = pink_tier(mods[m], PREC.get(m))
-    STATE["opt"] = {"mods": mods, "blocks": blocks, "pink_cfg": PINK}
+    try:
+        doc = loss_doctor(by, mods, blocks)
+    except Exception:
+        doc = []
+    STATE["opt"] = {"mods": mods, "blocks": blocks, "pink_cfg": PINK, "doctor": doc}
     STATE["pink_rec"] = {k: v[-PINK["prob_look"]:] for k, v in PREC.items()}
     return STATE["opt"]
 
@@ -462,3 +466,80 @@ def trade_journal(calls):
     return {"all": stats(done), "d7": stats([c for c in done if str(c.get("date")) >= last7]),
             "today": stats([c for c in done if str(c.get("date")) == str(today)]),
             "chart": stats([c for c in done if c.get("kind") == "CHART"]), "modules": mods[:25], "curve": curve}
+
+
+
+# ═══════════════ v185 🩺 LOSS DOCTOR — WHY a losing module loses, in plain Tamil, + the fix + what the fix would have saved ═══════════════
+def _hm(t):
+    try:
+        t = str(t).strip()
+        if len(t) > 8 and " " in t:                      # "2026-12-01 20:05[:ss]" → time part
+            t = t.split(" ")[-1]
+        h, m = t[:5].split(":")
+        return int(h) * 60 + int(m)
+    except Exception:
+        return None
+
+
+def loss_doctor(by, mods, blocks, min_n=15):
+    """every module that loses after charges (≥ 15 closed): test 8 known loss causes on its own calls and rank them by the rupees they
+    cost — charges · stop-outs within 15 min · T1-then-SL give-backs · gaps through the stop · a bad hour band · against-trend side ·
+    avg loss ≫ avg win · a feature bucket the optimizer found. Each cause gets a fix; the 'without it' line replays the same calls with
+    that cause removed (in-sample — a hint, not a promise). The learned-filter part is applied automatically by the optimizer."""
+    out = []
+    for m, L in by.items():
+        mm = mods.get(m) or {}
+        if mm.get("n", 0) < min_n or mm.get("net", 0) >= 0:
+            continue
+        nets = [net_of(c) for c in L]
+        tot = sum(nets)
+        causes = []
+
+        def cause(key, title, rows, fix):
+            if len(rows) < 3:
+                return
+            lost = sum(net_of(c) for c in rows)
+            if lost >= 0:
+                return
+            causes.append({"key": key, "title": title, "n": len(rows), "lost": round(lost), "fix": fix,
+                           "without": round(tot - lost), "share": round(lost / tot * 100) if tot < 0 else None})
+        gross = sum(c.get("pnl_lot") or 0 for c in L)
+        chg = sum(charges(c) for c in L)
+        if gross > 0 > tot or chg > abs(gross) * 0.5:
+            causes.append({"key": "charges", "title": f"charges ₹{round(chg):,} — gross ₹{round(gross):,} ஆனா charges-க்கு அப்புறம் நஷ்டம்", "n": len(L),
+                           "lost": -round(chg), "fix": "சின்ன premium / சின்ன target calls வேண்டாம் — T1 ≥ ₹1,500 / lot மட்டும்; ஒரு நாள்ல calls எண்ணிக்கை குறைக்கணும்",
+                           "without": round(tot + chg), "share": None})
+        fast = [c for c in L if str(c.get("status", "")).startswith("SL") and _hm(c.get("time")) is not None and _hm(c.get("exit_time")) is not None
+                and (len(str(c.get("exit_time"))) <= 8 or str(c.get("exit_time"))[:10] == str(c.get("date")))
+                and 0 <= _hm(c.get("exit_time")) - _hm(c.get("time")) <= 15]
+        cause("fast_sl", "entry எடுத்த 15 நிமிஷத்துக்குள்ள SL — late / chase entries", fast,
+              "chart confirm (5-min close) + premium entry-ஐ விட +3%-க்கு மேல ஓடியிருந்தா skip")
+        give = [c for c in L if "then SL" in str(c.get("status", "")) or (str(c.get("status", "")).startswith("TRAIL") and (c.get("pnl_lot") or 0) <= 0)]
+        cause("giveback", "T1 அடிச்சும் லாபத்தை திருப்பி கொடுத்தது", give, "T1-ல பாதி book + SL entry-க்கு — trail tighter")
+        gap = [c for c in L if c.get("exit") and c.get("sl") and str(c.get("status", "")).startswith("SL") and float(c["exit"]) < float(c["sl"]) * 0.97]
+        cause("gap", "SL-ஐ தாண்டி gap-ல exit (planned stop-ஐ விட அதிக நஷ்டம்)", gap,
+              "low-liquidity / far-OTM strikes வேண்டாம்; MCX news நேரம் (8–9 PM US data) fresh entry வேண்டாம்")
+        bands = {"09:15–10:00": (555, 600), "10:00–12:00": (600, 720), "12:00–14:00": (720, 840), "14:00–15:30": (840, 930), "MCX 15:30–19:00": (930, 1140),
+                 "MCX 19:00–23:30": (1140, 1410)}
+        for bn, (a0, a1) in bands.items():
+            rows = [c for c in L if _hm(c.get("time")) is not None and a0 <= _hm(c.get("time")) < a1]
+            if len(rows) >= 6 and sum(net_of(c) for c in rows) / len(rows) < -300:
+                cause("hour", f"{bn} நேரத்துல வந்த calls நஷ்டம்", rows, f"{bn} நேரத்துல இந்த module-ஓட calls block")
+        against = [c for c in L if (feat_of_call(c) or {}).get("trend") in ("against", "AGAINST", "down") and c.get("side") == "CE"
+                   or (feat_of_call(c) or {}).get("trend") in ("against", "AGAINST", "up") and c.get("side") == "PE"]
+        cause("trend", "market trend-க்கு எதிர் பக்கம் எடுத்த calls", against, "market direction-ஓட ஒத்துப்போகும் side மட்டும் (NIFTY / commodity trend filter)")
+        wins = [x for x in nets if x > 0]
+        loss = [x for x in nets if x < 0]
+        if wins and loss and abs(sum(loss) / len(loss)) > 1.5 * (sum(wins) / len(wins)):
+            causes.append({"key": "rr", "title": f"சராசரி நஷ்டம் ₹{abs(round(sum(loss) / len(loss))):,} > சராசரி லாபம் ₹{round(sum(wins) / len(wins)):,} × 1.5 — SL ரொம்ப தூரம் / target ரொம்ப கிட்ட",
+                           "n": len(loss), "lost": round(sum(loss) + len(loss) * 1.5 * (sum(wins) / len(wins))), "fix": "R:R ≥ 1.5 இல்லாத plan வேண்டாம் (target 2R) · 1-lot risk ≤ ₹2,500", "without": None, "share": None})
+        for b in [b for b in blocks if b["module"] == m][:3]:
+            causes.append({"key": "bucket", "title": f"{b['k']} = {b['v']} ஆன calls: {b['n']} calls · win {b['win']}% · ₹{b['exp']:,}/call", "n": b["n"],
+                           "lost": b["exp"] * b["n"], "fix": "✅ learned filter — இந்த condition-ல இனி call வராது (தானா apply ஆச்சு)", "without": None, "share": None})
+        causes.sort(key=lambda c: c["lost"])
+        af = mm.get("after_filters") or {}
+        out.append({"module": m, "n": mm["n"], "win": mm["win"], "net": mm["net"], "causes": causes[:5],
+                    "after": af, "verdict": ("✅ filters-க்கு அப்புறம் லாபம் (சமீபத்திய calls)" if (af.get("exp") or -1) > 0 else
+                                             "⛔ filters போட்டும் நஷ்டம் — இந்த module-ஐ paper-ல மட்டும் வெச்சிருங்க")})
+    out.sort(key=lambda r: r["net"])
+    return out

@@ -2142,9 +2142,24 @@ function optimHTML(f){
   const rate=r=>r.n<12?"?":Math.max(1,Math.min(10,Math.round(5+r.exp/250+(r.win-45)/10)));
   const PC=O.pink_cfg||{light:75,dark:80,min_n:5,proven_n:20}, nP=M.filter(r=>r.pink).length;
   return top+`<div class="hint" style="margin:8px 0;padding:8px 10px;border:1px solid var(--pink);border-radius:10px;background:rgba(249,168,212,.08)">🩷 <b>PINK v2 rule:</b> win ≥${PC.light}% + <b>min ${PC.min_n} calls</b> + Wilson lower bound ≥${Math.round((PC.lb_light||.55)*100)}% = <span class="pinktag">🩷 PINK</span> · ${PC.proven_n}+ calls, ≥${PC.dark}%, lower bound ≥${Math.round((PC.lb_dark||.62)*100)}% = <span class="pinktag dark">🩷🩷 DARK PINK</span> · charges சேர்த்து லாபம் கட்டாயம் · கடைசி ${PC.prob_look||6} pink calls-ல் ${PC.prob_loss||4}+ நஷ்டம் = pink நிறுத்தம் · market திசை எதிர் / trend நாளில் mean-reversion = pink இல்லை. இந்த module-ன் call stock / index / commodity எதுல வந்தாலும் pink alert + voice + Telegram/WhatsApp. இப்போ pink modules: <b>${nP}</b>.</div>`
+   +doctorHTML(O.doctor||[])
    +`<h3 class="sec">📊 Module ratings (charges சேர்த்து · live)</h3>`+simpleTbl(M,[["Module",r=>`<b>${esc(r.k)}</b>`],["🩷",r=>r.pink?pinkTag(r.pink):""],["Calls",r=>r.n],["Win %",r=>r.win+"%"],["Gross",r=>`₹${n2(r.gross)}`],["Net",r=>`<b class="${r.net>=0?'up':'dn'}">₹${n2(r.net)}</b>`],["Avg / call",r=>`<b class="${r.exp>=0?'up':'dn'}">₹${n2(r.exp)}</b>`],["Filters பிறகு",r=>r.after_filters&&r.after_filters.exp!=null?`<b class="${r.after_filters.exp>=0?'up':'dn'}">₹${n2(r.after_filters.exp)}</b> · ${r.after_filters.win}% <span class="hint">(${r.after_filters.n})</span>`:"–"],["Rating",r=>`<b>${rate(r.after_filters&&r.after_filters.exp!=null?{...r,exp:r.after_filters.exp,win:r.after_filters.win}:r)}/10</b>`],["Status",r=>r.retired?`<span class="hint">🗄 ${esc(r.retired)}</span>`:r.paused?'<b class="dn">⏸ AUTO-PAUSED</b>':'<span class="up">ACTIVE</span>'],["Upgrade",r=>r.upgrade?`<span class="hint">🔧 ${esc(r.upgrade)}</span>`:""]],r=>r.retired?"":r.paused?"slrow":r.pink?(r.pink.tier==="dark"?"pink2row":"pinkrow"):r.exp>0?"uprow":"")
    +`<h3 class="sec">✂ Learned filters (${(O.blocks||[]).length}) — இந்த condition-ல் இனி call இல்லை</h3>`
    +((O.blocks||[]).length?simpleTbl(O.blocks,[["Module",b=>esc(b.module)],["Condition",b=>`<b>${esc(b.k)} = ${esc(b.v)}</b>`],["Calls",b=>b.n],["Win %",b=>b.win+"%"],["Avg / call",b=>`<b class="dn">₹${n2(b.exp)}</b>`]]):`<div class="hint">இன்னும் போதுமான data இல்லை (bucket-க்கு ≥12 calls வேணும்).</div>`);
+}
+/* v185 🩺 LOSS DOCTOR — ஒவ்வொரு நஷ்ட module-க்கும் காரணம் + fix + அந்த காரணம் இல்லாம இருந்தா net */
+function doctorHTML(D){
+  const head=`<h3 class="sec">🩺 LOSS DOCTOR — நஷ்டம் ஏன்? எப்படி சரி பண்றது? (${D.length} modules)</h3>
+   <div class="hint">ஒவ்வொரு நஷ்ட module-ஓட calls-ஐயும் 8 காரணங்களுக்கு check பண்ணும் (charges · 15 நிமிஷ SL · T1-க்கு அப்புறம் give-back · SL gap · நேரம் · trend எதிர் · நஷ்டம் ≫ லாபம் · learned bucket) → அதிக ₹ இழந்த காரணம் முதல்ல. <b>"இது இல்லாம"</b> = அதே calls-ல அந்த காரணம் உள்ள calls-ஐ எடுக்காம இருந்தா net (பழைய data மேல கணக்கு — future-க்கு guarantee இல்லை). ✅ learned filter / ⏸ auto-pause தானா apply ஆகும்; மத்ததெல்லாம் upgrade suggestions.</div>`;
+  if(!D.length) return head+`<div class="hint">≥15 calls உள்ள நஷ்ட module இல்லை 👍</div>`;
+  return head+`<div class="earlygrid">${D.map(r=>`<div class="earlycard" style="border-color:${r.after&&r.after.exp>0?'#22c55e':'#ef4444'}">
+    <div class="ctop"><b style="font-size:15px">${esc(r.module)}</b><span class="cb-stat dn">₹${n2(r.net)}</span></div>
+    <div class="hint">${r.n} calls · win ${r.win}%${r.after&&r.after.exp!=null?` · filters பிறகு <b class="${r.after.exp>=0?'up':'dn'}">₹${n2(r.after.exp)}/call</b> (${r.after.n})`:""}</div>
+    ${(r.causes||[]).map((c,i)=>`<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:rgba(239,68,68,.07)">
+      <div><b>${i+1}. ${esc(c.title)}</b></div>
+      <div class="hint">${c.n} calls · இழப்பு <b class="dn">₹${n2(c.lost)}</b>${c.without!=null?` · இது இல்லாம net <b class="${c.without>=0?'up':'dn'}">₹${n2(c.without)}</b>`:""}</div>
+      <div>🔧 <b>${esc(c.fix)}</b></div></div>`).join("")}
+    <div style="margin-top:6px;font-weight:800">${esc(r.verdict)}</div></div>`).join("")}</div>`;
 }
 /* ===== 🟠 STRONG BREAK ===== */
 let STROWS=[];
@@ -3250,7 +3265,15 @@ function advSignals(K,o){ const n=K.length; if(n<30) return {list:[],stats:{n:0}
       if(hit===3){ res="T3"; break; } }
     if(res==="OPEN"&&hit) res="T"+hit+" (open)";
     L.push({i,side,e:+e.toFixed(2),sl:+sl.toFixed(2),T,why,res,hit,strong:strength>=4,str:strength}); }
-  const done=L.filter(s=>s.res!=="OPEN"); return {list:L,e9,e21,vw,stats:{n:done.length,t1:done.filter(s=>s.hit>=1).length,sl:done.filter(s=>/^SL/.test(s.res)).length}}; }
+  /* v185 🩷 institutional volume: bars ≥ 2× the 20-bar average volume = big-player prints; 4+ such bars inside a tight range = ACCUMULATION
+     (closes in the upper half) or DISTRIBUTION (lower half) — a volume footprint proxy, not order-book data */
+  const big=K.map((k,i)=>va[i]>0&&(k[5]||0)>=va[i]*2);
+  const Z=[]; for(let i=8;i<n;i++){ const w=K.slice(i-7,i+1), bw_=big.slice(i-7,i+1).filter(Boolean).length; if(bw_<4) continue;
+    const hi=Math.max(...w.map(q=>q[2])), lo=Math.min(...w.map(q=>q[3])), atr=K.slice(Math.max(0,i-27),i-7).reduce((a,q)=>a+(q[2]-q[3]),0)/20||((hi-lo)/4);
+    if(hi-lo>atr*3.2) continue; const pos=(w.reduce((a,q)=>a+q[4],0)/w.length-lo)/((hi-lo)||1);
+    const z={i0:i-7,i1:i,lo,hi,kind:pos>=0.5?"ACCUMULATION":"DISTRIBUTION"}; const last=Z[Z.length-1];
+    if(last&&z.i0<=last.i1+1&&last.kind===z.kind){ last.i1=i; last.lo=Math.min(last.lo,lo); last.hi=Math.max(last.hi,hi); } else Z.push(z); }
+  const done=L.filter(s=>s.res!=="OPEN"); return {list:L,e9,e21,vw,big,zones:Z,stats:{n:done.length,t1:done.filter(s=>s.hit>=1).length,sl:done.filter(s=>/^SL/.test(s.res)).length}}; }
 function advBreaks(P){ if(P._br&&P._brn===P.n) return P._br; const K=P.K, out=[];
   (P.o.lines||[]).forEach(l=>{ if(!l||l.v==null||!l.t||/VWAP|POC|ENTRY|^T\d|Stop|Target|SL/.test(l.t)) return; let ev=null;
     for(let i=Math.max(1,K.length-200);i<K.length;i++){ const a=K[i-1][4], c=K[i][4];
@@ -3339,11 +3362,15 @@ function advSvg(id){ const P=ADV[id]; if(!P||!P.K.length) return '<div class="hi
     g+=`<rect x="${x0.toFixed(1)}" y="${y(Math.min(hi,Math.max(s.e,tg))).toFixed(1)}" width="${(x1-x0).toFixed(1)}" height="${Math.abs(y(Math.max(lo,Math.min(hi,tg)))-y(s.e)).toFixed(1)}" fill="rgba(34,197,94,.13)" stroke="rgba(34,197,94,.45)"/>`;
     s.T.forEach(t=>{ if(inR(t)) g+=`<line x1="${x0.toFixed(1)}" x2="${plotW}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" stroke="#22c55e" stroke-dasharray="5 4"/>`; });
     if(inR(s.e)) g+=`<line x1="${x0.toFixed(1)}" x2="${plotW}" y1="${y(s.e).toFixed(1)}" y2="${y(s.e).toFixed(1)}" stroke="#60a5fa" stroke-width="1.5"/>`; }
+  /* v185 🩷 accumulation / distribution zones */
+  if(P.show) (S.zones||[]).forEach(z=>{ if(z.i1<off||z.i0>=P.v1) return; const x0=x(Math.max(z.i0,off))-bw/2, x1=x(Math.min(z.i1,P.v1-1))+bw/2, acc=z.kind==="ACCUMULATION";
+    g+=`<rect x="${x0.toFixed(1)}" y="${y(Math.min(hi,z.hi)).toFixed(1)}" width="${(x1-x0).toFixed(1)}" height="${Math.max(4,y(Math.max(lo,z.lo))-y(Math.min(hi,z.hi))).toFixed(1)}" fill="${acc?"rgba(249,168,212,.20)":"rgba(251,113,133,.16)"}" stroke="${acc?"#f9a8d4":"#fb7185"}" stroke-dasharray="4 3"/>`
+      +`<text x="${(x0+3).toFixed(1)}" y="${(y(Math.min(hi,z.hi))-4).toFixed(1)}" font-size="10.5" font-weight="800" fill="${acc?"#f9a8d4":"#fb7185"}">🩷 ${z.kind}</text>`; });
   /* candles + volume */
   const vmax=Math.max(...K.map(k=>k[5]||0))||1;
   K.forEach((k,j)=>{ const i=j+off, up=k[4]>=k[1], c=up?"#22c55e":"#ef4444";
     g+=`<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${y(k[2]).toFixed(1)}" y2="${y(k[3]).toFixed(1)}" stroke="${c}"/><rect x="${(x(i)-bw*0.36).toFixed(1)}" y="${y(Math.max(k[1],k[4])).toFixed(1)}" width="${Math.max(1,bw*0.72).toFixed(1)}" height="${Math.max(1,Math.abs(y(k[1])-y(k[4]))).toFixed(1)}" fill="${c}"/>`
-      +`<rect x="${(x(i)-bw*0.36).toFixed(1)}" y="${(H-(k[5]||0)/vmax*VH).toFixed(1)}" width="${Math.max(1,bw*0.72).toFixed(1)}" height="${((k[5]||0)/vmax*VH).toFixed(1)}" fill="${up?"rgba(34,197,94,.35)":"rgba(239,68,68,.35)"}"/>`; });
+      +`<rect x="${(x(i)-bw*0.36).toFixed(1)}" y="${(H-(k[5]||0)/vmax*VH).toFixed(1)}" width="${Math.max(1,bw*0.72).toFixed(1)}" height="${((k[5]||0)/vmax*VH).toFixed(1)}" fill="${(S.big||[])[i]?"#f9a8d4":(up?"rgba(34,197,94,.35)":"rgba(239,68,68,.35)")}"/>`; });
   /* markers */
   (o.marks||[]).forEach(m=>{ if(m.i<off||m.i>=P.v1) return; const k=P.K[m.i], buy=m.side!=="SELL"; const yy=buy?y(k[3])+16:y(k[2])-16;
     g+=`<g><polygon points="${x(m.i)},${(buy?yy-10:yy+10).toFixed(1)} ${x(m.i)-7},${yy.toFixed(1)} ${x(m.i)+7},${yy.toFixed(1)}" fill="${buy?"#22c55e":"#ef4444"}"/><text x="${x(m.i)}" y="${(buy?yy+12:yy-4).toFixed(1)}" font-size="10.5" font-weight="800" fill="${buy?"#4ade80":"#f87171"}" text-anchor="middle">${esc(m.t||(buy?"BUY":"SELL"))}</text></g>`; });
@@ -3380,7 +3407,7 @@ function advFoot(id){ const P=ADV[id]; if(!P) return ""; const S=P.sig||{}, L=S.
      <div class="hint">${esc(s.why)} · ${s.i>=P.n-3?"⚡ fresh — "+(s.side==="BUY"?"CE":"PE")+" side; confirm on the next candle close":"older signal — "+(P.n-1-s.i)+" candles ago, don't chase"}</div></div>`:`<div class="hint" style="margin-top:4px">no auto BUY / SELL marker on this data yet.</div>`;
   const BR=advBreaks(P).slice().sort((a,b)=>b.i-a.i);
   const brH=BR.length?`<div style="margin-top:4px;font-size:12.5px">📍 <b>Level breaks:</b> ${BR.slice(0,5).map(b=>`<span class="${b.up?"up":"dn"}" style="white-space:nowrap">${esc(b.lbl)}</span>`).join(" · ")}</div>`:"";
-  return sig+brH+`<div class="hint" style="font-size:11.5px;margin-top:2px">🟢🔴 auto markers on this chart: ${st.n||0} finished · reached T1 before SL ${st.t1||0}${st.n?` (${Math.round((st.t1||0)/st.n*100)}%)`:""} · SL first ${st.sl||0} · rules: EMA 9 / 21 cross on the VWAP side with volume, or a 12-bar range break with 1.5× volume · STRONG = ≥ 4 of 5 checks (EMA 9/21 · VWAP side · volume 1.5× · 12-bar break · RSI zone) · SL = last-5-candle ${"low / high"} · T = 1R / 2R / 3R${o.daily?"":" · exits at day end"}. Few signals = small sample — a replay, not a promise. ${o.daily?"":"<span style='color:#a78bfa'>━ VWAP</span> "}<span style="color:#f59e0b">━ EMA 9</span> <span style="color:#38bdf8">━ EMA 21</span></div>`; }
+  return sig+brH+`<div class="hint" style="font-size:11.5px;margin-top:2px">🟢🔴 auto markers on this chart: ${st.n||0} finished · reached T1 before SL ${st.t1||0}${st.n?` (${Math.round((st.t1||0)/st.n*100)}%)`:""} · SL first ${st.sl||0} · rules: EMA 9 / 21 cross on the VWAP side with volume, or a 12-bar range break with 1.5× volume · STRONG = ≥ 4 of 5 checks (EMA 9/21 · VWAP side · volume 1.5× · 12-bar break · RSI zone) · SL = last-5-candle ${"low / high"} · T = 1R / 2R / 3R${o.daily?"":" · exits at day end"}. Few signals = small sample — a replay, not a promise. <span style="color:#f9a8d4">▮ baby-pink volume = ≥ 2× avg (big player / institutional print) · 🩷 zone = 4+ such bars in a tight range → ACCUMULATION (closes high) / DISTRIBUTION (closes low) — volume proxy</span> ${o.daily?"":"<span style='color:#a78bfa'>━ VWAP</span> "}<span style="color:#f59e0b">━ EMA 9</span> <span style="color:#38bdf8">━ EMA 21</span></div>`; }
 
 function lkSVG(K,L){ if(!K||K.length<3) return ""; const W=780,H=260,pad=6,RM=88; const hi=Math.max(...K.map(k=>k[2]),...L.filter(x=>x.v).map(x=>x.v)), lo=Math.min(...K.map(k=>k[3]),...L.filter(x=>x.v).map(x=>x.v));
   const y=v=>pad+(hi-v)/((hi-lo)||1)*(H-2*pad), bw=(W-RM)/K.length;
@@ -4592,6 +4619,7 @@ function patJackBlock(J){ if(!J) return ""; const T=J.today||[], H=J.history||[]
    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><b style="font-size:16px;color:#fde68a">🎰 PATTERN JACKPOT ALERTS <small class="hint">5-min · 15-min · alert + strike + buy price · ${esc(J.time||"waiting for the first scan")}</small></b>
     <small>today <b>${T.length}</b> · today P/L <b class="${T.reduce((a,x)=>a+(x.entry?(x.pnl||0):0),0)>=0?"up":"dn"}">₹${n2(T.reduce((a,x)=>a+(x.entry?(x.pnl||0):0),0))}</b> · record ${R.n?`<b>${R.win}%</b> win (${R.wins}/${R.n}) · <span class="${R.net>=0?"up":"dn"}">₹${n2(R.net)}</span>`:"no closed jackpot yet"}</small></div>
    ${J.paused?`<div style="margin:4px 0;padding:4px 8px;border-radius:8px;background:#7f1d1d;color:#fff;font-weight:700">⛔ ${esc(J.paused)}</div>`:""}
+   ${(J.ready||[]).length?`<div style="margin:5px 0;padding:6px 8px;border-radius:10px;border:2px dashed #facc15;background:rgba(250,204,21,.08)"><b style="color:#fde68a">⏳ GET READY — break ஆகறதுக்கு முன்னாடியே</b>${J.ready.map(r=>`<div style="font-size:12.5px;margin-top:3px;cursor:pointer" onclick="patChart('${esc(r.sym)}')">🕒 ${esc(r.time)} · <b class="${r.side==="CE"?"up":"dn"}">${esc(r.sym)}</b> ${esc(r.name)} (${esc(r.tf)}) → 5-min candle <b>₹${n2(r.level)}</b> ${r.side==="CE"?"மேல":"கீழ"} close ஆனா <b>${r.side}</b> buy · SL ₹${n2(r.stop)} · target ₹${n2(r.target)} <span class="hint">${esc(r.chart||"")}</span></div>`).join("")}</div>`:""}
    ${T.length||H.length?`<div class="ptbl" style="max-height:420px;overflow:auto"><table class="tbl" style="width:100%;font-size:12px"><tr><th>Date</th><th>Time</th><th>P/L 1 lot</th><th>Status</th><th>Buy → now</th><th>Call</th><th>SL</th><th>T1 / T2 / T3</th><th>1-lot risk</th><th></th></tr>${[...T,...H].slice(0,50).map(row).join("")}</table></div>`
      :`<div class="hint" style="margin-top:4px">இன்னும் jackpot இல்லை. Pattern trigger ஆன உடனே 🔔 + voice + phone alert, strike + buy price-ஓட இங்கே வரும்.</div>`}
    <div class="hint" style="font-size:11px">${esc(J.rule||"")}</div></div>`; }
@@ -4605,6 +4633,7 @@ function patIntraBlock(J){ const L=(J&&J.scan)||[]; if(!L.length) return `<div c
      const pid="pi"+L.indexOf(r); PTO[pid]={a:{sym:r.sym,close:r.px},p:{name:r.name,side:r.side,status:r.status,level:r.level,plan:{stop:r.stop,target:r.target,rr:r.rr}},near:true,tf:r.tf,opt:r.opt};
      return `<div onclick="patIntraOpen('${pid}')" class="${r.jackpot?(bull?"blinkbuy":"blinksell"):""}" style="cursor:pointer;padding:5px 7px;border-radius:9px;border:2px solid ${trig?(bull?"#16a34a":"#dc2626"):"#334155"};background:rgba(15,23,42,.6);font-size:12px">
       ${trig?`<div style="margin:-1px -3px 4px;padding:3px 6px;border-radius:7px;font-weight:900;font-size:14px;color:#fff;background:${bull?"#16a34a":"#dc2626"}">${bull?"▲ BUY CE":"▼ BUY PE"} ${esc(r.sym)}${r.opt&&r.opt.strike?` ${n2(r.opt.strike)} ${bull?"CE":"PE"} @ ₹${n2(r.opt.ltp||r.opt.entry)}`:""}</div>`:""}
+      ${r.ready&&!trig?`<div style="margin:-1px -3px 4px;padding:3px 6px;border-radius:7px;font-weight:900;color:#0f172a;background:#facc15">⏳ GET READY — ${bull?"close above":"close below"} ₹${n2(r.level)}</div>`:""}
       <b class="${bull?"up":"dn"}">${trig?(bull?"🟢 BUY":"🔴 SELL"):"🔵 forming"} ${esc(r.sym)}</b> <small>${esc(r.tf)}</small>${r.jackpot?' <b style="color:#fde68a">🎰 JACKPOT</b>':""}
       ${r.opt&&r.opt.strike?`<div style="font-size:12px;color:#fde68a">🎯 ${esc(r.sym)} ${n2(r.opt.strike)} ${bull?"CE":"PE"} (${esc(String(r.opt.expiry||""))}) · buy ₹${n2(r.opt.entry)} · SL ₹${n2(r.opt.sl)} · T ₹${(r.opt.targets||[]).slice(0,2).map(n2).join(" / ")} · lot ${r.opt.lot} · risk ₹${n2(r.opt.risk)}${r.opt.bad?` <span class="dn">⚠ ${esc(r.opt.bad)}</span>`:""}</div>`:""}
       <div>${esc(r.name)} · level ₹${n2(r.level)} · ${r.dist>=0?"+":""}${r.dist}% · shape ${r.score} · R:R ${r.rr??"–"}</div><div class="hint">SL ₹${n2(r.stop)} · target ₹${n2(r.target)} · vol ${r.vr??"–"}× · bar ${esc(String(r.bar).slice(11))}${r.agree?"":" · ⚠ against daily trend"}</div></div>`; }).join("")}</div></details>`; }
@@ -4738,7 +4767,7 @@ function holdingHTML(D){ if(!D) return ""; const P=D.picks||[], Wt=D.watch||[], 
    <div class="hint">KRT Master Holding V1.0 (weekly trend → daily EMA → momentum → setup A breakout / B pullback / C smart-money · over-extension guard) + V3.0 engines: Minervini VCP · EMA pullback + RS · Darvas · Bollinger squeeze · Weinstein · Donchian · momentum ignition. Daily candles only, completed candles only. Score = setup quality, not a win %. Win % only from the backtest.</div>
    <div style="margin:6px 0;padding:6px 10px;border-radius:10px;background:rgba(245,158,11,.12)"><b>Track record (holding calls):</b> ${R.closed||0} closed · ${R.wins||0} wins · net ${R.net_r>0?"+":""}${R.net_r||0}R · max 3 new calls a day · one lot · risk ≤ ₹2,500</div>
    ${jack.length?`<div style="margin:6px 0"><b style="color:#fb923c;font-size:16px">💰 Holding jackpot alerts</b>${jack.map(c=>card(c,true)).join("")}</div>`:""}
-   <h3 style="margin:8px 0 4px">📢 Daily holding calls <small class="hint">fired · score ≥ 85 · engine proven / trial / 📝 PAPER (score ≥ 85 subset positive) · or 📐 a daily pattern that just triggered (shape ≥ 90, R:R ≥ 2) · option fits ₹2,500</small></h3>
+   <h3 style="margin:8px 0 4px">📢 Daily holding calls <small class="hint">fired · score ≥ 85 (≥ 80 for proven / trial / 📝 PAPER engines) · 📝 PAPER = engine loses overall but its score ≥ 85 trades made money · or 📐 a daily pattern that just triggered (shape ≥ 85, R:R ≥ 1.8) · option fits ₹2,500 · last scan is saved, so it shows instantly after a restart</small></h3>
    ${C.length?`<div class="tbl"><table class="num"><tr><th>Date</th><th>Call</th><th>Engine</th><th>Entry</th><th>SL</th><th>T1/T2/T3</th><th>Now</th><th>Status</th></tr>${C.map(c=>{ const o=c.opt||{}; return `<tr><td>${esc(c.date)}<br><small>${esc(c.called||"")}</small></td><td><b class="${c.side==="CE"?"up":"dn"}">${esc(c.symbol)} ${n2(o.strike)} ${esc(c.side)}</b><br><small>exp ${esc(o.expiry||"")}</small>${c.jackpot?" 💰":""}</td><td><small>${esc(c.name)}</small></td><td>₹${n2(o.entry)}<br><small>${esc(c.symbol)} ${n2(c.close)}</small></td><td>₹${n2(o.sl)}<br><small>${n2(c.ul_sl)}</small></td><td>₹${n2(o.t1)} / ${n2(o.t2)} / ${n2(o.t3)}</td><td>${c.opt_ltp!=null?`₹${n2(c.opt_ltp)} <b class="${c.opt_pnl>=0?"up":"dn"}">${c.opt_pnl>=0?"+":""}₹${n2(c.opt_pnl)}</b>`:"–"}<br><small>${esc(c.symbol)} ${n2(c.ul_now)} · day ${c.days||0}/20</small></td><td><b>${esc(c.status)}</b>${c.result!=null?` ${c.result>0?"+":""}${c.result}R`:""}</td></tr>`; }).join("")}</table></div>`:`<div class="hint">No holding call yet — calls come only when an engine is proven/trial in the backtest AND today's setup fires with score ≥ 85.</div>`}
    <h3 style="margin:10px 0 4px">⭐ Top picks today <small class="hint">fired · score ≥ 85 · engine proven or trial in the backtest (one card per stock; CE+PE conflicts dropped)</small></h3>
    ${P.length?`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:7px">${P.map(p=>card(p,p.score>=90&&p.engine_status==="LIVE")).join("")}</div>`:`<div class="hint">No stock passes today with a proven / trial engine — waiting is part of the method.</div>`}
@@ -5294,7 +5323,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v184";
+const APPV="v185";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

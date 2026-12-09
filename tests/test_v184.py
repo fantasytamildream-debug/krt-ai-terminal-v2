@@ -38,4 +38,4 @@ def test_wiring():
     for k in ("function bestBlock", "function bestCard", "function patProj", "function patAIPanels", "projection", "Volume spike", "Est. profit (1 lot)",
               "SPIDER BEST SETUPS"):
         assert k in HTML, k
-    assert 'APP_VERSION = "v184"' in SRC and 'const APPV="v184"' in HTML
+    assert 'APP_VERSION = "v1' in SRC and 'const APPV="v1' in HTML

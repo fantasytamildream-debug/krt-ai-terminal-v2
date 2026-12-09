@@ -775,7 +775,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v184"
+APP_VERSION = "v185"
 EVC = {"t": 0, "d": None}
 
 
@@ -1925,7 +1925,12 @@ def _hd_load():
         pass
     try:
         from krt.calls import STORE as _S
-        HD["calls"] = list(_S.load().get("holding") or [])
+        dd_ = _S.load()
+        HD["calls"] = list(dd_.get("holding") or [])
+        sn = dd_.get("holding_snap") or {}
+        if sn and not HD.get("bt"):             # v185: last scan shows INSTANTLY after a restart (no 20-min empty page)
+            HD.update(bt=sn.get("bt") or {}, picks=sn.get("picks") or [], unproven=sn.get("unproven") or [], watch=sn.get("watch") or [],
+                      time=(sn.get("time") or "") + " (saved)", day=sn.get("day"))
     except Exception:
         pass
 
@@ -2075,13 +2080,22 @@ def holding_run(t):
     P = [p_ for p_ in P if len(syms[p_["symbol"]]) == 1]     # stock with CE AND PE signals = conflicted → dropped
     for p_ in P:
         p_["engine_why"] = (cl.get(f"{p_['engine']}|{p_['side']}") or {}).get("why")
-    fired = [p_ for p_ in P if p_["fired"] and p_["score"] >= H.CFG["high"]]
+    fired = [p_ for p_ in P if p_["fired"] and (p_["score"] >= H.CFG["high"] or (p_["score"] >= 80 and p_["engine_status"] in ("LIVE", "TRIAL", "PAPER")))]
     # v170: a 100/100 card from an engine that LOSES in its backtest is not a pick (1 Dec: ADANIENT Darvas 100/100 → engine −0.41R/trade)
     top = [p_ for p_ in fired if p_["engine_status"] in ("LIVE", "TRIAL", "PAPER")]
     top.sort(key=lambda x: ({"LIVE": 0, "TRIAL": 1}.get(x["engine_status"], 2), -x["score"]))
     unproven = sorted([p_ for p_ in fired if p_ not in top], key=lambda x: -x["score"])[:20]
     watch = [p_ for p_ in P if not p_["fired"] or p_["score"] < H.CFG["high"]][:30]
     HD.update(picks=top[:12], unproven=unproven, watch=watch, time=real_hms(), day=sess)
+    try:
+        from krt.calls import STORE as _Sx, CALLS_LOCK as _CLx
+        slim = lambda L: [{k: v for k, v in p_.items() if k not in ("F", "feat", "df", "spark")} for p_ in L]
+        with _CLx:
+            _Sx.load()["holding_snap"] = {"bt": HD["bt"], "picks": slim(top[:12]), "unproven": slim(unproven[:20]), "watch": slim(watch[:30]),
+                                          "time": HD["time"], "day": sess}
+            _Sx.dirty = True
+    except Exception:
+        traceback.print_exc()
     holding_fit(sess)
     # daily calls (max 3 per session): fired · score ≥ 85 · engine LIVE / TRIAL · option risk OK
     have = {(c["symbol"], c["date"]) for c in HD["calls"]}
@@ -2228,9 +2242,9 @@ def pat_holding_calls(rows, sess, cap=2):
     for a in rows[:40]:
         b = a.get("best") or {}
         o = a.get("opt")
-        if n >= cap or (a["sym"], sess) in have or b.get("status") != "BREAKOUT" or not (0 <= (b.get("dist") or 99) <= 3):
+        if n >= cap or (a["sym"], sess) in have or b.get("status") != "BREAKOUT" or not (0 <= (b.get("dist") or 99) <= 4):
             continue
-        if (b.get("score") or 0) < 90 or ((b.get("plan") or {}).get("rr") or 0) < 2 or not o or not o.get("risk_ok", False):
+        if (b.get("score") or 0) < 85 or ((b.get("plan") or {}).get("rr") or 0) < 1.8 or not o or not o.get("risk_ok", False):
             continue
         side = b.get("side") or "CE"
         c0, st = float(a["close"]), float(b["plan"]["stop"])
@@ -2411,7 +2425,35 @@ def pat_intraday_scan():
                 if jack and jid not in have and len(PJ["list"]) + len(new) < PJ_CFG["day_max"]:
                     new.append((jid, r))
                     have.add(jid)
-    rows.sort(key=lambda r: (not r["jackpot"], r["status"] != "BREAKOUT", -r["score"]))
+    # v185 ⏳ GET READY — tell it BEFORE the break: a pattern within 0.35 % of its level, shape ≥ 85, R:R ≥ 2, daily trend agrees and the
+    # 5-min chart already leans that way (≥ 4 of 7) → "if a 5-min candle CLOSES beyond ₹level → buy" with the option, once per pattern a day
+    ready = PJ.setdefault("ready", {})
+    if PJ.get("ready_day") != day:
+        PJ.update(ready_day=day, ready={})
+        ready = PJ["ready"]
+    for r in rows:
+        if r["status"] != "FORMING" or not (-0.35 <= r["dist"] < 0) or r["score"] < 85 or (r.get("rr") or 0) < 2 or not r["agree"] or hm < "09:30":
+            continue
+        rk = f"{r['sym']}|{r['side']}|{r['name']}|{r['tf']}"
+        if rk in ready:
+            r["ready"] = True
+            continue
+        ck_ = spider_chart(r["sym"], r["side"])
+        if ck_.get("ok", 0) < 4:
+            continue
+        r["ready"] = True
+        ready[rk] = {"time": hm, "sym": r["sym"], "side": r["side"], "name": r["name"], "tf": r["tf"], "level": r["level"], "stop": r["stop"],
+                     "target": r["target"], "chart": ck_.get("text")}
+        txt = (f"⏳ GET READY · 🕒 {hm} · {r['sym']} {r['name']} ({r['tf']}) — {abs(r['dist'])}% from {'breakout' if r['side'] == 'CE' else 'breakdown'} ₹{r['level']}. "
+               f"5-min candle ₹{r['level']} {'மேல' if r['side'] == 'CE' else 'கீழ'} close ஆனா {r['side']} buy · SL ₹{r['stop']} (underlying) · target ₹{r['target']}. "
+               f"Close இல்லாம entry வேண்டாம். 📊 {ck_.get('text')}")
+        try:
+            from krt.notify import both as _nb
+            _nb(txt, f"pjr|{day}|{rk}", False)
+        except Exception:
+            pass
+        SPD.setdefault("ext", []).append(SP._msg("ready", txt, "warn", f"pjr|{day}|{rk}"))
+    rows.sort(key=lambda r: (not r["jackpot"], r["status"] != "BREAKOUT", not r.get("ready"), -r["score"]))
     # v183: every TRIGGERED intraday pattern shows its option (strike · premium · SL · targets) right on the card — cached 5 min
     oc = PJ.setdefault("optc", {})
     n_o = 0
@@ -2559,6 +2601,7 @@ def pat_jackpot_state():
     done = [x for x in allx if x.get("status") not in ("OPEN", "T1 HIT", "NO OPTION") and x.get("pnl") is not None]
     w = sum(1 for x in done if (x.get("pnl") or 0) > 0)
     return {"today": list(reversed(PJ["list"])), "history": list(reversed(hist))[:40], "scan": PJ["scan"][:120], "time": PJ["time"], "paused": _spider_paused("jackpot"),
+            "ready": sorted((PJ.get("ready") or {}).values(), key=lambda r: r["time"], reverse=True)[:20],
             "record": {"n": len(done), "wins": w, "win": round(w / len(done) * 100) if done else None, "net": round(sum(x.get("pnl") or 0 for x in done))},
             "rule": "every 5 min on 5-min + 15-min candles of every symbol in the World Top scan · from 9:30 (first 15 min skipped) · 5-min chart must CONFIRM (≥ 5 of 7) · stops after 2 SL a day · 🎰 JACKPOT = triggered in the last 2 candles · ≤ 1.5 % past "
                     "the level · shape ≥ 85 · R:R ≥ 2 · trigger volume ≥ 1.5× (if volume exists) · same side as the daily EMA-20 · option on the same "
@@ -5177,36 +5220,36 @@ def spider_best(d, allc, tri, elite, day, hm, mo):
         BS.update(day=day, prev={}, seen=set())
     C = []
 
-    def add(src, sym, side, strike, expiry, token, exch, lot, ltp, entry, sl, T, tm, extra=None):
+    def add(src, sym, side, strike, expiry, token, exch, lot, ltp, entry, sl, T, tm, extra=None, contract=None):
         if not (sym and side in ("CE", "PE") and token and lot):
             return
-        C.append({"src": src, "symbol": sym, "side": side, "strike": strike, "expiry": expiry, "token": str(token), "exch": exch, "lot": lot,
+        C.append({"src": src, "symbol": sym, "side": side, "strike": strike, "expiry": expiry, "token": str(token), "exch": exch, "lot": lot, "contract": contract,
                   "ltp": ltp, "entry": entry, "sl": sl, "targets": [v for v in (T or []) if v], "time": tm, **(extra or {})})
     for c in allc:
         if c.get("date") == day and c.get("status") in ("OPEN", "T1 HIT") and c.get("kind") != "PICK":
             add(c.get("source_label") or c.get("source") or "call", c.get("symbol"), c.get("side"), c.get("strike"), c.get("expiry"), c.get("token"),
-                c.get("exch"), c.get("lot"), c.get("ltp"), c.get("entry"), c.get("sl"), c.get("targets"), c.get("time"), {"rec_key": ("calls", c.get("source_label") or c.get("source"))})
+                c.get("exch"), c.get("lot"), c.get("ltp"), c.get("entry"), c.get("sl"), c.get("targets"), c.get("time"), {"rec_key": ("calls", c.get("source_label") or c.get("source"))}, c.get("contract"))
     try:
         from krt import riser as RS_
         for r in RS_.STATE.get("live") or []:
             add(f"🚀 Rising / climbing fast ({r.get('source') or ''})", r.get("symbol"), r.get("side"), r.get("strike"), r.get("expiry"), r.get("token"),
-                r.get("exch"), r.get("lot"), r.get("ltp"), r.get("entry"), r.get("sl"), [r.get("t1")], str(r.get("time") or "")[:5], {"chg3m": r.get("chg3m")})
+                r.get("exch"), r.get("lot"), r.get("ltp"), r.get("entry"), r.get("sl"), [r.get("t1")], str(r.get("time") or "")[:5], {"chg3m": r.get("chg3m")}, r.get("contract"))
     except Exception:
         pass
     for k, v in (APC.get("d") or {}).items():
         if v.get("state") == "TAKE NOW" and v.get("plan"):
             pl = v["plan"]
             add("🚀 Big moves", v["symbol"], v["side"], v.get("strike"), v.get("expiry"), v.get("token"), v.get("exch"), v.get("lot"), v.get("ltp"),
-                pl.get("entry"), pl.get("sl"), pl.get("targets"), str(v.get("ts") or "")[-5:])
+                pl.get("entry"), pl.get("sl"), pl.get("targets"), str(v.get("ts") or "")[-5:], None, v.get("contract"))
     for x in PJ.get("list") or []:
         if x.get("date") == day and x.get("status") in ("OPEN", "T1 HIT"):
             add(f"🎰 Pattern jackpot · {x.get('pattern')} {x.get('tf')}", x["symbol"], x["side"], x.get("strike"), x.get("expiry"), x.get("token"),
-                x.get("exch"), x.get("lot"), x.get("ltp"), x.get("entry"), x.get("sl0") or x.get("sl"), x.get("targets"), x.get("time"))
+                x.get("exch"), x.get("lot"), x.get("ltp"), x.get("entry"), x.get("sl0") or x.get("sl"), x.get("targets"), x.get("time"), None, x.get("contract"))
     for r in PJ.get("scan") or []:
         o = r.get("opt")
         if r.get("status") == "BREAKOUT" and o and o.get("token"):
             add(f"📐 {r['name']} {r['tf']}", r["sym"], r["side"], o.get("strike"), o.get("expiry"), o.get("token"), o.get("exch"), o.get("lot"),
-                o.get("ltp"), o.get("entry"), o.get("sl"), o.get("targets"), str(r.get("bar") or "")[-5:])
+                o.get("ltp"), o.get("entry"), o.get("sl"), o.get("targets"), str(r.get("bar") or "")[-5:], None, o.get("contract"))
     out, bad = [], []
     for c in C:
         try:
@@ -7493,6 +7536,24 @@ class H(BaseHTTPRequestHandler):
                 ltp = float(q.get("ltp") or 0) or ltp
             except Exception:
                 pass
+            if d.get("token") and not (d.get("contract") and d.get("lot")):
+                try:                                   # v185: cards without contract / lot (Spider best, jackpots) → look the token up
+                    inst_ = load_inst(ROOT / "data" / "cache")
+                    tk = str(d.get("token"))
+                    for grp in ("opts", "mcx_opt"):
+                        for rows_ in (inst_.get(grp) or {}).values():
+                            hit_ = next((r for r in rows_ if str(r[0]) == tk), None)
+                            if hit_:
+                                d.setdefault("contract", hit_[1])
+                                d["contract"] = d.get("contract") or hit_[1]
+                                d["lot"] = d.get("lot") or hit_[5]
+                                d["exch"] = d.get("exch") or (hit_[6] if len(hit_) > 6 else "NFO")
+                                d["expiry"] = d.get("expiry") or hit_[2]
+                                break
+                        if d.get("contract"):
+                            break
+                except Exception:
+                    traceback.print_exc()
             c, msg = add_pick(d, ltp, pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None), d.get("lots") or 1)
             if c:
                 _snap_put(c)       # அடுத்த scan-க்கு காத்திருக்காம Paper Trade tab-ல் உடனே தெரியும்
