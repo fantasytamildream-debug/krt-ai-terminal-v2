@@ -775,7 +775,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v182"
+APP_VERSION = "v183"
 EVC = {"t": 0, "d": None}
 
 
@@ -1950,6 +1950,7 @@ def holding_fetch(t):
         return False
     inst = load_inst(ROOT / "data" / "cache")
     names = [n for n in inst["fno"] if n in inst["eq"]]
+    HD["total"] = len(names)
     ag = get_angel()
     t0 = t
     n_ = ag.candles("NSE", INDEX_SPOT["NIFTY"][1], "ONE_DAY", t0 - pd.Timedelta(days=560), t0)
@@ -2411,6 +2412,29 @@ def pat_intraday_scan():
                     new.append((jid, r))
                     have.add(jid)
     rows.sort(key=lambda r: (not r["jackpot"], r["status"] != "BREAKOUT", -r["score"]))
+    # v183: every TRIGGERED intraday pattern shows its option (strike · premium · SL · targets) right on the card — cached 5 min
+    oc = PJ.setdefault("optc", {})
+    n_o = 0
+    for r in rows:
+        if r["status"] != "BREAKOUT" or n_o >= 12:
+            continue
+        n_o += 1
+        ck = f"{r['sym']}|{r['side']}"
+        hit = oc.get(ck)
+        if not hit or time.time() - hit[0] > 300:
+            o_ = None
+            try:
+                fo = fit_option(r["sym"], r["side"], r["px"], r["stop"], r["mcx"])
+                if fo and fo[2]:
+                    st_, q_, pl_, bad_, otm_ = fo
+                    o_ = {"strike": st_.get("strike"), "expiry": st_.get("expiry"), "ltp": q_.get("ltp"), "entry": pl_["entry"], "sl": pl_["sl"],
+                          "targets": pl_["targets"], "lot": st_.get("lot"), "risk": pl_["risk_lot"], "token": str(st_.get("token")), "exch": st_.get("exch"),
+                          "contract": st_.get("contract"), "bad": bad_}
+            except Exception:
+                o_ = None
+            hit = (time.time(), o_)
+            oc[ck] = hit
+        r["opt"] = hit[1]
     PJ.update(scan=rows[:150], time=hm, t=time.time())
     for jid, r in new:
         o = None
@@ -2609,7 +2633,7 @@ def holding_state():
         calls.append(x)
     done = [c for c in HD["calls"] if c.get("result") is not None]
     eng = [{"key": k, "name": H.ENGINES[k.split("|")[0]][0], "side": k.split("|")[1], **v} for k, v in (HD["bt"] or {}).items()]
-    return {"time": HD["time"], "session": HD["day"], "stocks": len(HD["daily"]), "busy": HD["busy"], "err": HD["err"],
+    return {"time": HD["time"], "session": HD["day"], "stocks": len(HD["daily"]), "total": HD.get("total"), "busy": HD["busy"], "err": HD["err"],
             "picks": HD["picks"], "unproven": HD.get("unproven") or [], "watch": HD["watch"], "calls": calls, "engines": eng, "not_possible": H.NOT_POSSIBLE,
             "record": {"closed": len(done), "wins": sum(1 for c in done if c["result"] > 0), "net_r": round(sum(c["result"] for c in done), 1)},
             "cfg": H.CFG}

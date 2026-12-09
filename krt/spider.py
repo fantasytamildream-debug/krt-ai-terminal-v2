@@ -652,7 +652,10 @@ def chart_check(df, side, now_day=None):
     import numpy as np
     if df is None or len(df) < 40:
         return {"verdict": "NO DATA", "ok": 0, "n": 0, "checks": [], "text": "chart data இல்லை"}
-    d = df.tail(400)
+    d = df.tail(400).copy()
+    if "volume" not in d.columns:                     # v183: indices (NIFTY / SENSEX …) have no volume → was "chart error 'volume'" (0/7)
+        d["volume"] = 0.0
+    d["volume"] = d["volume"].fillna(0)
     C, H, L = d["close"].values.astype(float), d["high"].values.astype(float), d["low"].values.astype(float)
     V = d["volume"].values.astype(float) if "volume" in d.columns else np.zeros(len(d))
     e9 = d["close"].ewm(span=9).mean().values

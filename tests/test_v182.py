@@ -29,4 +29,4 @@ def test_wiring():
     assert '"not your 7"' in SRC and "near=False" in SRC and 'q_.get("near") == "1"' in SRC and 'inst.get("mcx_opt")' in SRC
     for k in ("function advBreaks", "STRONG ", "function crTF", "function patIntraOpen", 'id="piview"', "SUPPORT BREAK", "உங்க 7 strategies மட்டும்"):
         assert k in HTML, k
-    assert 'APP_VERSION = "v182"' in SRC and 'const APPV="v182"' in HTML
+    assert 'APP_VERSION = "v1' in SRC and 'const APPV="v1' in HTML

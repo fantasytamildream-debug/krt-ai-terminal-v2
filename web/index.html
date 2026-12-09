@@ -4468,7 +4468,7 @@ function patPlanOpen(id,expiry,strike,side){ const x=PTO[id], el=$(id+"p"); if(!
   PPL[id]={q:q.toString(),n:0}; el.innerHTML=`<div class="hint" style="color:#475569;padding:6px">⏳ live option chain எடுக்கறேன்…</div>`; patPlanPoll(id); }
 async function patPlanPoll(id){ const st=PPL[id], el=$(id+"p"); if(!st||!el) return;
   try{ const j=await (await fetch("/api/patterns/plan?"+st.q,{cache:"no-store"})).json();
-    if(j.pending){ if(++st.n<20) setTimeout(()=>patPlanPoll(id),1500); else el.innerHTML=`<div style="color:#b91c1c;font-size:12px">option data slow — try again</div>`; return; }
+    if(j.pending){ if(++st.n<30) setTimeout(()=>patPlanPoll(id),2000); else el.innerHTML=`<div style="color:#b91c1c;font-size:12px">option chain slow (broker busy with the full scan) — <a href="#" onclick="patPlanPoll('${id}');PPL['${id}'].n=0;return false">try again</a></div>`; return; }
     el.innerHTML=patPlanHTML(id,j); }catch(e){ el.innerHTML=`<div style="color:#b91c1c;font-size:12px">${esc(String(e))}</div>`; } }
 function patPlanHTML(id,j){ if(!j.ok) return `<div style="color:#b91c1c;font-size:12.5px;padding:6px">⚠ ${esc(j.msg||"no plan")}</div>`;
   const s=j.sel||{}, T=s.targets||[], x=PTO[id]; const dc={"READY TO BUY":"#16a34a","WAIT":"#2563eb","WAIT FOR PULLBACK":"#d97706","RISK TOO BIG":"#dc2626","NO QUOTE":"#64748b"}[j.decision]||"#64748b";
@@ -4519,15 +4519,15 @@ function patDaily(a,p,id,tf){ const D=a.daily||[]; if(D.length<20) return ""; p=
    ${advChart("pd"+idq,D,{key:sym+tf+(p.name||""),daily:!intr,sym,lines:p.name?lines:[],overlay:p.name?overlay:null,marks,bars:intr?120:170})}</div>`; }
 let PJF="ALL";
 function patJackBlock(J){ if(!J) return ""; const T=J.today||[], H=J.history||[], R=J.record||{};
-  const row=x=>`<tr${x.status==="OPEN"?' class="blinkbuy"':""}><td>${esc(String(x.date||"").slice(5))}</td><td>${esc(x.time||"")}</td><td style="text-align:left"><b class="${x.side==="CE"?"up":"dn"}">${x.side==="CE"?"🟢 BUY":"🔴 BUY"} ${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)}</b><div class="hint">${esc(x.pattern)} · ${esc(x.tf)} · level ₹${n2(x.level)} · shape ${x.score} · R:R ${x.rr} · vol ${x.vr??"–"}× · ${x.expiry?`expiry ${esc(x.expiry)} · `:""}⏳ intraday — ${x.seg==="MCX"?"11:25 PM":"3:20 PM"}-க்குள் exit</div></td>
-    <td>${x.entry?`₹${n2(x.entry)}`:"–"}</td><td class="dn">${x.sl0||x.sl?`₹${n2(x.sl0||x.sl)}`:"–"}</td><td>${(x.targets||[]).map(n2).join(" / ")||"–"}</td><td>${x.risk?`₹${n2(x.risk)}`:"–"}</td><td><b>${esc(x.status)}</b>${x.why?`<div class="hint">${esc(x.why)}</div>`:""}</td>
-    <td><b class="${(x.pnl||0)>=0?"up":"dn"}">${x.pnl!=null&&x.entry?(x.pnl>=0?"+":"−")+"₹"+n2(Math.abs(x.pnl)):"–"}</b></td>
+  const pnl=x=>x.pnl!=null&&x.entry?`<b class="${x.pnl>=0?"up":"dn"}" style="font-size:15px">${x.pnl>=0?"+":"−"}₹${n2(Math.abs(x.pnl))}</b><div class="hint ${x.pnl>=0?"up":"dn"}">${x.ltp&&x.entry?((x.ltp/x.entry-1)*100).toFixed(1)+"%":""}</div>`:"–";
+  const row=x=>`<tr${x.status==="OPEN"?' class="blinkbuy"':""}><td>${esc(String(x.date||"").slice(5))}</td><td>${esc(x.time||"")}</td><td>${pnl(x)}</td><td><b>${esc(x.status)}</b></td><td>${x.entry?`₹${n2(x.entry)} → <b>₹${n2(x.exit??x.ltp)}</b>`:"–"}</td><td style="text-align:left"><b class="${x.side==="CE"?"up":"dn"}">${x.side==="CE"?"🟢 BUY":"🔴 BUY"} ${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)}</b><div class="hint">${esc(x.pattern)} · ${esc(x.tf)} · level ₹${n2(x.level)} · shape ${x.score} · R:R ${x.rr} · vol ${x.vr??"–"}× · ${x.expiry?`expiry ${esc(x.expiry)} · `:""}⏳ intraday — ${x.seg==="MCX"?"11:25 PM":"3:20 PM"}-க்குள் exit</div></td>
+    <td class="dn">${x.sl0||x.sl?`₹${n2(x.sl0||x.sl)}`:"–"}</td><td>${(x.targets||[]).map(n2).join(" / ")||"–"}</td><td>${x.risk?`₹${n2(x.risk)}`:"–"}${x.why?`<div class="hint">${esc(x.why)}</div>`:""}</td>
     <td>${x.status==="OPEN"&&x.token?paperOpt({symbol:x.symbol,side:x.side,strike:x.strike,expiry:x.expiry,contract:x.contract,token:x.token,exch:x.exch,lot:x.lot,ltp:x.ltp||x.entry,sl:x.sl,from_src:"🎰 Pattern jackpot",src_modules:["Pattern jackpot"]}):""}<button class="pickbtn" onclick="patChart('${esc(x.symbol)}')">📈</button></td></tr>`;
   return `<div class="${T.some(x=>x.status==="OPEN")?"silverbox on":""}" style="margin:8px 0;padding:9px 11px;border-radius:12px;border:2px solid #f59e0b;background:linear-gradient(135deg,rgba(245,158,11,.16),rgba(15,23,42,.6))">
    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><b style="font-size:16px;color:#fde68a">🎰 PATTERN JACKPOT ALERTS <small class="hint">5-min · 15-min · alert + strike + buy price · ${esc(J.time||"waiting for the first scan")}</small></b>
-    <small>today <b>${T.length}</b> · record ${R.n?`<b>${R.win}%</b> win (${R.wins}/${R.n}) · <span class="${R.net>=0?"up":"dn"}">₹${n2(R.net)}</span>`:"no closed jackpot yet"}</small></div>
+    <small>today <b>${T.length}</b> · today P/L <b class="${T.reduce((a,x)=>a+(x.entry?(x.pnl||0):0),0)>=0?"up":"dn"}">₹${n2(T.reduce((a,x)=>a+(x.entry?(x.pnl||0):0),0))}</b> · record ${R.n?`<b>${R.win}%</b> win (${R.wins}/${R.n}) · <span class="${R.net>=0?"up":"dn"}">₹${n2(R.net)}</span>`:"no closed jackpot yet"}</small></div>
    ${J.paused?`<div style="margin:4px 0;padding:4px 8px;border-radius:8px;background:#7f1d1d;color:#fff;font-weight:700">⛔ ${esc(J.paused)}</div>`:""}
-   ${T.length||H.length?`<div class="ptbl" style="max-height:420px;overflow:auto"><table class="tbl" style="width:100%;font-size:12px"><tr><th>Date</th><th>Time</th><th>Call</th><th>Buy price</th><th>SL</th><th>T1 / T2 / T3</th><th>1-lot risk</th><th>Status</th><th>P/L</th><th></th></tr>${[...T,...H].slice(0,50).map(row).join("")}</table></div>`
+   ${T.length||H.length?`<div class="ptbl" style="max-height:420px;overflow:auto"><table class="tbl" style="width:100%;font-size:12px"><tr><th>Date</th><th>Time</th><th>P/L 1 lot</th><th>Status</th><th>Buy → now</th><th>Call</th><th>SL</th><th>T1 / T2 / T3</th><th>1-lot risk</th><th></th></tr>${[...T,...H].slice(0,50).map(row).join("")}</table></div>`
      :`<div class="hint" style="margin-top:4px">இன்னும் jackpot இல்லை. Pattern trigger ஆன உடனே 🔔 + voice + phone alert, strike + buy price-ஓட இங்கே வரும்.</div>`}
    <div class="hint" style="font-size:11px">${esc(J.rule||"")}</div></div>`; }
 function patIntraBlock(J){ const L=(J&&J.scan)||[]; if(!L.length) return `<div class="hint" style="margin:4px 0">⏱ intraday pattern scan: market நேரத்துல ஒவ்வொரு 5 நிமிஷமும் ஓடும் (World Top scan symbols).</div>`;
@@ -4537,15 +4537,18 @@ function patIntraBlock(J){ const L=(J&&J.scan)||[]; if(!L.length) return `<div c
    <div id="piview"></div>
    <div>${b("ALL","All")}${b("TRIG","🟢🔴 triggered")}${b("5m","5m")}${b("15m","15m")}</div>
    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:5px;margin-top:4px;max-height:360px;overflow:auto">${f.slice(0,80).map(r=>{ const trig=r.status==="BREAKOUT", bull=r.side==="CE";
-     const pid="pi"+L.indexOf(r); PTO[pid]={a:{sym:r.sym,close:r.px},p:{name:r.name,side:r.side,status:r.status,level:r.level,plan:{stop:r.stop,target:r.target,rr:r.rr}},near:true,tf:r.tf};
+     const pid="pi"+L.indexOf(r); PTO[pid]={a:{sym:r.sym,close:r.px},p:{name:r.name,side:r.side,status:r.status,level:r.level,plan:{stop:r.stop,target:r.target,rr:r.rr}},near:true,tf:r.tf,opt:r.opt};
      return `<div onclick="patIntraOpen('${pid}')" class="${r.jackpot?(bull?"blinkbuy":"blinksell"):""}" style="cursor:pointer;padding:5px 7px;border-radius:9px;border:2px solid ${trig?(bull?"#16a34a":"#dc2626"):"#334155"};background:rgba(15,23,42,.6);font-size:12px">
+      ${trig?`<div style="margin:-1px -3px 4px;padding:3px 6px;border-radius:7px;font-weight:900;font-size:14px;color:#fff;background:${bull?"#16a34a":"#dc2626"}">${bull?"▲ BUY CE":"▼ BUY PE"} ${esc(r.sym)}${r.opt&&r.opt.strike?` ${n2(r.opt.strike)} ${bull?"CE":"PE"} @ ₹${n2(r.opt.ltp||r.opt.entry)}`:""}</div>`:""}
       <b class="${bull?"up":"dn"}">${trig?(bull?"🟢 BUY":"🔴 SELL"):"🔵 forming"} ${esc(r.sym)}</b> <small>${esc(r.tf)}</small>${r.jackpot?' <b style="color:#fde68a">🎰 JACKPOT</b>':""}
+      ${r.opt&&r.opt.strike?`<div style="font-size:12px;color:#fde68a">🎯 ${esc(r.sym)} ${n2(r.opt.strike)} ${bull?"CE":"PE"} (${esc(String(r.opt.expiry||""))}) · buy ₹${n2(r.opt.entry)} · SL ₹${n2(r.opt.sl)} · T ₹${(r.opt.targets||[]).slice(0,2).map(n2).join(" / ")} · lot ${r.opt.lot} · risk ₹${n2(r.opt.risk)}${r.opt.bad?` <span class="dn">⚠ ${esc(r.opt.bad)}</span>`:""}</div>`:""}
       <div>${esc(r.name)} · level ₹${n2(r.level)} · ${r.dist>=0?"+":""}${r.dist}% · shape ${r.score} · R:R ${r.rr??"–"}</div><div class="hint">SL ₹${n2(r.stop)} · target ₹${n2(r.target)} · vol ${r.vr??"–"}× · bar ${esc(String(r.bar).slice(11))}${r.agree?"":" · ⚠ against daily trend"}</div></div>`; }).join("")}</div></details>`; }
 /* v182: intraday pattern → its own chart on that timeframe + the intraday option plan (nearest expiry) right here */
 function patIntraOpen(pid){ const x=PTO[pid], v=$("piview"); if(!x||!v) return; const r=x.p, bull=r.side==="CE";
   v.innerHTML=`<div style="margin:6px 0;padding:8px;border-radius:12px;border:2px solid ${bull?"#16a34a":"#dc2626"};background:#0b1220">
     <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><b class="${bull?"up":"dn"}" style="font-size:15px">${bull?"🟢 BUY CE":"🔴 BUY PE"} — ${esc(x.a.sym)} · ${esc(r.name)} (${esc(x.tf)}) · level ₹${n2(r.level)} · SL ₹${n2(r.plan.stop)} · target ₹${n2(r.plan.target)}</b>
      <span><button class="pickbtn" onclick="patChart('${esc(x.a.sym)}')">🔎 Chart Room</button> <button class="pickbtn" onclick="$('piview').innerHTML=''">✕</button></span></div>
+    ${x.opt&&x.opt.strike?`<div style="margin:6px 0;padding:8px 10px;border-radius:10px;font-weight:900;font-size:18px;color:#fff;background:${bull?"#16a34a":"#dc2626"};text-align:center" class="${r.status==="BREAKOUT"?(bull?"blinkbuy":"blinksell"):""}">${bull?"▲ BUY":"▼ BUY"} ${esc(x.a.sym)} ${n2(x.opt.strike)} ${bull?"CE":"PE"} · LTP ₹${n2(x.opt.ltp||x.opt.entry)}<div style="font-size:13px;font-weight:700">entry ₹${n2(x.opt.entry)} · SL ₹${n2(x.opt.sl)} · T1 ₹${n2((x.opt.targets||[])[0])} · T2 ₹${n2((x.opt.targets||[])[1])} · expiry ${esc(String(x.opt.expiry||""))} · lot ${x.opt.lot} · 1-lot risk ₹${n2(x.opt.risk)}</div></div>`:`<div style="margin:6px 0;padding:8px;border-radius:10px;font-weight:900;font-size:16px;color:#fff;background:${bull?"#166534":"#7f1d1d"};text-align:center">${r.status==="BREAKOUT"?(bull?"▲ BUY CE side":"▼ BUY PE side"):"⏳ forming — wait for the trigger"}</div>`}
     <div class="hint">⚡ intraday: nearest expiry strike · ${x.a.sym&&["CRUDEOIL","NATURALGAS","GOLD","SILVER","COPPER","ZINC","GOLDM","SILVERM"].includes(x.a.sym)?"11:25 PM":"3:20 PM"}-க்குள் exit · option SL = pattern stop × delta</div>
     <div id="${pid}p"></div><div id="${pid}c"></div></div>`;
   v.scrollIntoView({behavior:"smooth",block:"start"}); patPlanOpen(pid,"","",r.side); patTF(pid,x.a.sym,x.tf); }
@@ -4664,6 +4667,9 @@ function holdingHTML(D){ if(!D) return ""; const P=D.picks||[], Wt=D.watch||[], 
   const jack=C.filter(c=>c.jackpot&&["OPEN","T1 HIT","T2 HIT"].includes(c.status));
   return `<div class="card" style="border:3px solid #f59e0b">
    <h2>📦 Holding — 1 to 4 weeks · NSE F&amp;O stock options <small class="hint">${esc(D.session?"last completed candle "+D.session:"")} · ${D.stocks||0} stocks · scanned ${esc(D.time||"…")}${D.busy?" · running…":""}</small></h2>
+   ${D.busy&&D.total&&(D.stocks||0)<D.total?`<div style="margin:6px 0;padding:8px;border-radius:10px;border:2px solid #38bdf8;background:rgba(56,189,248,.08)"><b>📥 1.5 வருஷ daily candles download ஆகுது: ${D.stocks||0} / ${D.total} stocks</b>
+     <div style="height:10px;border-radius:6px;background:#1e293b;margin:5px 0"><div style="height:10px;border-radius:6px;background:#38bdf8;width:${Math.round((D.stocks||0)/D.total*100)}%"></div></div>
+     <div class="hint">Server restart / deploy ஆனா இது முதல்லருந்து download ஆகும் (Angel limit, ~15–25 நிமிஷம்). முடிஞ்சதும் engine backtest + calls தானா வரும். அதுவரை 📐 Patterns tab-ல daily pattern calls பாருங்க.</div></div>`:""}
    <div class="hint">KRT Master Holding V1.0 (weekly trend → daily EMA → momentum → setup A breakout / B pullback / C smart-money · over-extension guard) + V3.0 engines: Minervini VCP · EMA pullback + RS · Darvas · Bollinger squeeze · Weinstein · Donchian · momentum ignition. Daily candles only, completed candles only. Score = setup quality, not a win %. Win % only from the backtest.</div>
    <div style="margin:6px 0;padding:6px 10px;border-radius:10px;background:rgba(245,158,11,.12)"><b>Track record (holding calls):</b> ${R.closed||0} closed · ${R.wins||0} wins · net ${R.net_r>0?"+":""}${R.net_r||0}R · max 3 new calls a day · one lot · risk ≤ ₹2,500</div>
    ${jack.length?`<div style="margin:6px 0"><b style="color:#fb923c;font-size:16px">💰 Holding jackpot alerts</b>${jack.map(c=>card(c,true)).join("")}</div>`:""}
@@ -5223,7 +5229,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v182";
+const APPV="v183";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
