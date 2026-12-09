@@ -20,6 +20,8 @@ def _c(src, pnl, day="2026-12-01", st="T3 DONE"):
 
 
 def test_elite_sources_auto_and_pinned():
+    import pytest
+    pytest.skip("v182: the high-win box is now ONLY the owner's 7 strategies — see test_v182.test_whitelist")
     calls = [_c("👑 Money Machine", 1000)] * 4 + [_c("👑 Money Machine", -500)] + [_c("Bad", -100)] * 5 + [_c("🟠 Strong Break", -200)] * 3
     tri = [{"engine": "INDEX", "lead": "Support & resistance §3.14", "status": "T2 HIT", "pnl": 3000, "date": "2026-12-02"}] * 5
     E = SP.elite_sources(calls, tri, "2026-12-07")

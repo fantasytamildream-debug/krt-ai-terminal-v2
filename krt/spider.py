@@ -722,3 +722,68 @@ SAY = {"NIFTY": "நிஃப்டி", "BANKNIFTY": "பேங்க் நி
        "SILVER": "சில்வர்", "SILVERM": "சில்வர் மினி", "COPPER": "காப்பர்", "ZINC": "ஜிங்க்", "ALUMINIUM": "அலுமினியம்", "LEAD": "லெட்",
        "CE": "கால்", "PE": "புட்", "SL": "ஸ்டாப் லாஸ்", "T1": "டார்கெட் ஒன்", "T2": "டார்கெட் டூ", "T3": "டார்கெட் த்ரீ", "VWAP": "வி-வாப்",
        "EMA": "இ.எம்.ஏ", "RSI": "ஆர்.எஸ்.ஐ", "OTM": "அவுட் ஆஃப் த மணி", "ATM": "அட் த மணி"}
+
+
+
+# ═══════════════════════ v182 · 🥈 ONLY மனன்'s 7 strategies feed the Spider (high-win box + suggestions) ═══════════════════════
+WL_CALLS = {"commodity order flow + profile", "mannan commodity + cqsmc pro", "cqsmc pro + mannan commodity", "v4 ict silver bullet",
+            "v4 ict silver bullet + index oi", "index jackpot"}
+WL_TRI = {"index · price momentum §3.1", "index · support & resistance §3.14"}
+WL_SHOW = ["🛢 Commodity · Order Flow + Profile", "👑 Mannan Commodity + 🛢 CQSMC PRO", "V4 ⚡ ICT Silver Bullet", "V4 ⚡ ICT Silver Bullet + Index OI",
+           "🔮 Index Jackpot", "🔱 INDEX · Price momentum §3.1", "🔱 INDEX · Support & resistance §3.14"]
+
+
+def norm_src(key):
+    return " ".join(re.sub(r"[^\x20-\x7e§·]", " ", str(key)).replace("·", " ").split()).lower()
+
+
+def in_wl(kind, key):
+    if kind == "trident":
+        return str(key).lower() in WL_TRI
+    return norm_src(key) in WL_CALLS
+
+
+_elite_v180 = elite_sources
+
+
+def elite_sources(calls, tri_log, day, cfg=ELITE_CFG):
+    """v182: the box shows ONLY the 7 strategies மனன் chose — with their live record (30 days, 1 lot) and a warning when the record is
+    weak, but never other strategies."""
+    import datetime as _dt
+    d0 = str(_dt.date.fromisoformat(str(day)[:10]) - _dt.timedelta(days=cfg["days"]))
+    by = defaultdict(list)
+    for c in sorted(calls, key=lambda c: (str(c.get("date", "")), str(c.get("time", "")))):
+        k = c.get("source_label") or c.get("source")
+        if c.get("kind") == "PICK" or not in_wl("calls", k) or c.get("status") in _CLOSED_BAD or c.get("pnl_lot") is None or str(c.get("date", "")) < d0:
+            continue
+        by[("calls", str(k))].append(float(c["pnl_lot"]))
+    for c in sorted(tri_log or [], key=lambda c: (str(c.get("date", "")), str(c.get("time", "")))):
+        k = f"{c.get('engine')} · {c.get('lead')}"
+        if not in_wl("trident", k) or c.get("status") in ("OPEN", None) or str(c.get("date", "")) < d0:
+            continue
+        by[("trident", k)].append(float(c.get("pnl") or 0))
+    out = {}
+    for (kind, key), pn in by.items():
+        a = _agg(pn)
+        pos, neg = sum(x for x in pn if x > 0), -sum(x for x in pn if x < 0)
+        a["pf"] = round(pos / neg, 2) if neg > 0 else None
+        last = pn[-10:]
+        a["form"] = round(sum(1 for x in last if x > 0) / len(last) * 100) if last else None
+        weak = a["n"] >= 5 and ((a["win"] or 0) < 55 or a["net"] <= 0)
+        out[f"{kind}|{key}"] = {"kind": kind, "key": key, **a, "pinned": True, "auto": not weak, "drop": False,
+                                "why": (f"{a['n']} closed · win {a['win']}% · last 10 {a['form']}% · PF {a['pf'] or '–'} · net ₹{a['net']:,}"
+                                        + (" · ⚠ small sample" if a["n"] < 10 else "") + (" · ⚠ record weak now — chart confirm matters more" if weak else ""))}
+    return out
+
+
+def _rec(elite, kind, key):
+    k = f"{kind}|{key}"
+    if k in elite:
+        return elite[k]
+    if in_wl(kind, key):
+        return {"kind": kind, "key": key, "n": 0, "win": None, "net": 0, "pinned": True, "auto": False, "why": "your strategy — no closed call in the last 30 days yet"}
+    return None
+
+
+def is_pinned(kind, key, exact=False):
+    return in_wl(kind, key)

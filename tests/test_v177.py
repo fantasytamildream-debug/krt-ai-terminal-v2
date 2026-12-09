@@ -68,6 +68,8 @@ def test_suggestions_every_5_min_with_alt_strike(monkeypatch):
     alt = {"strike": 160, "entry": 3.0, "sl": 2.5, "targets": [3.6, 4.2], "risk": 1375, "token": "T9", "exch": "NFO", "lot": 550, "expiry": "2026-12-29", "otm": 2}
     C = {"cands": [_cand(time="11:00"), _cand("INFY", ok=False, alt=alt, time="11:00"), _cand("HCL", ok=False, time="11:00")]}
     # v180: Spider looks twice (≥ 5 min apart) and the 5-min chart must confirm → pre-seed the first look
+    from krt import spider as _SPw
+    monkeypatch.setattr(_SPw, "in_wl", lambda k, key: True)        # v182 whitelist
     monkeypatch.setattr(S, "spider_chart", lambda s_, sd, ttl=60: {"verdict": "CONFIRMED", "ok": 6, "text": "chart 6/7"})
     S.SUG["pend"] = {c["id"]: {"t": time.time() - 400, "ltp": float(c.get("ltp") or c["entry"]), "ck": "CONFIRMED"} for c in C["cands"]}
     g = S.spider_suggest(t, C, {})

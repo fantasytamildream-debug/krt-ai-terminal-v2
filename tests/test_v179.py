@@ -17,6 +17,8 @@ HTML = (ROOT / "web" / "index.html").read_text()
 
 
 def test_mannan_commodity_pinned():
+    import pytest
+    pytest.skip("v182: replaced by the 7-strategy whitelist (test_v182)")
     assert SP.is_pinned("calls", "👑 Mannan Commodity")
     assert SP.is_pinned("calls", "🛢 🔥 MCX Momentum Breakout + 👑 Mannan Commodity")
     assert SP.is_pinned("calls", "👑 Money Machine")
@@ -54,6 +56,9 @@ def test_pattern_jackpot_scan(monkeypatch):
     monkeypatch.setattr(S, "fit_option", lambda *a, **k: ({"strike": 100, "expiry": "2026-12-29", "token": "9", "exch": "NFO", "lot": 500, "contract": "C"},
                                                          {"ltp": 4}, {"entry": 4.0, "sl": 3.0, "targets": [5.5, 6, 7], "risk_lot": 500}, None, 0))
     monkeypatch.setattr(S, "opt_quotes", lambda *a, **k: {})
+    monkeypatch.setattr(S, "spider_chart", lambda s_, sd, ttl=60: {"verdict": "CONFIRMED", "ok": 6, "text": "chart 6/7"})   # v181
+    _n = S.now_ist
+    monkeypatch.setattr(S, "now_ist", lambda: _n().replace(hour=11, minute=0))
     S.PJ.update(day=None, list=[], t=0)
     S.pat_intraday_scan()
     J = S.pat_jackpot_state()

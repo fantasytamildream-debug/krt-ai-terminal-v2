@@ -775,7 +775,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v180"
+APP_VERSION = "v182"
 EVC = {"t": 0, "d": None}
 
 
@@ -2255,7 +2255,7 @@ def pat_holding_calls(rows, sess, cap=2):
 PPLAN = {}
 
 
-def pat_option_plan(sym, side, spot, stop, target, level=None, status=None, expiry=None, strike=None):
+def pat_option_plan(sym, side, spot, stop, target, level=None, status=None, expiry=None, strike=None, near=False):
     """📐 v178 trade-plan panel: expiries + strikes around ATM with live premium, delta (model), lot, 1-lot risk; the chosen strike gets
     entry zone · SL · T1–T3 from the underlying plan × delta. Decision = READY TO BUY only when the pattern has TRIGGERED, price is
     near the level and 1-lot risk ≤ ₹2,500."""
@@ -2265,13 +2265,18 @@ def pat_option_plan(sym, side, spot, stop, target, level=None, status=None, expi
     sym = str(sym).upper()
     side = "PE" if str(side).upper() == "PE" else "CE"
     spot, stop, target = float(spot), float(stop), float(target)
-    exps = [e for e in ((CMD.expiries(inst, sym) or [[]])[0] or []) if str(e) >= str(now_ist().date())][:4]
+    mrows = (inst.get("mcx_opt") or {}).get(sym)
+    if mrows:                                          # v182: MCX options too (intraday commodity patterns)
+        exps = sorted({r[2] for r in mrows if str(r[2]) >= str(now_ist().date())})[:4]
+    else:
+        exps = [e for e in ((CMD.expiries(inst, sym) or [[]])[0] or []) if str(e) >= str(now_ist().date())][:4]
     if not exps:
         return {"ok": False, "msg": "no option contracts for " + sym}
     if expiry not in exps:
         today = now_ist().date()
-        expiry = next((e for e in exps if (pd.Timestamp(e).date() - today).days >= 20), exps[-1])
-    rows = [r for r in (inst.get("opts") or {}).get(sym, []) if r[2] == expiry and r[4] == side and (sym in INS.INDEX_OPT_EXCH or r[6] == "NFO")]
+        expiry = exps[0] if near else next((e for e in exps if (pd.Timestamp(e).date() - today).days >= 20), exps[-1])
+    rows = ([r for r in mrows if r[2] == expiry and r[4] == side] if mrows else
+            [r for r in (inst.get("opts") or {}).get(sym, []) if r[2] == expiry and r[4] == side and (sym in INS.INDEX_OPT_EXCH or r[6] == "NFO")])
     rows.sort(key=lambda r: float(r[3]))
     if not rows:
         return {"ok": False, "msg": f"no {side} strikes for {expiry}"}
@@ -2389,13 +2394,19 @@ def pat_intraday_scan():
                 vr = round(float(np.max(v[-k:])) / avg, 2) if avg > 0 else None
                 px = float(df["close"].iloc[-1])
                 agree = dly is None or (px >= dly if side == "CE" else px <= dly)
-                jack = (p["status"] == "BREAKOUT" and k <= PJ_CFG["since"] and 0 <= p["dist"] <= PJ_CFG["dist"] and p["score"] >= PJ_CFG["score"]
+                jack = (hm >= "09:30" and not _spider_paused("jackpot") and p["status"] == "BREAKOUT" and k <= PJ_CFG["since"] and 0 <= p["dist"] <= PJ_CFG["dist"] and p["score"] >= PJ_CFG["score"]
                         and (p["plan"].get("rr") or 0) >= PJ_CFG["rr"] and (vr is None or vr >= PJ_CFG["vol"]) and agree)
                 r = {"sym": sym, "tf": tf, "name": p["name"], "side": side, "status": p["status"], "dist": p["dist"], "score": p["score"],
                      "level": p["level"], "stop": p["plan"]["stop"], "target": p["plan"]["target"], "rr": p["plan"].get("rr"), "since": p.get("since"),
                      "vr": vr, "agree": agree, "jackpot": jack, "bar": str(df.index[-1])[:16], "px": round(px, 2), "mcx": mcx}
                 rows.append(r)
                 jid = f"{day}|{sym}|{side}|{p['name']}"
+                if jack and jid not in have:
+                    ck_ = spider_chart(sym, side)             # v181: the 5-min chart must confirm the pattern's side too
+                    r["chart"] = ck_.get("text")
+                    if ck_["verdict"] != "CONFIRMED":
+                        r["jackpot"] = jack = False
+                        r["why_not"] = f"chart {ck_.get('ok')}/7 — not confirmed"
                 if jack and jid not in have and len(PJ["list"]) + len(new) < PJ_CFG["day_max"]:
                     new.append((jid, r))
                     have.add(jid)
@@ -2409,7 +2420,7 @@ def pat_intraday_scan():
             traceback.print_exc()
         x = {"id": jid, "date": day, "time": hm, "symbol": r["sym"], "tf": r["tf"], "pattern": r["name"], "side": r["side"], "spot": r["px"],
              "level": r["level"], "ul_stop": r["stop"], "ul_target": r["target"], "score": r["score"], "rr": r["rr"], "vr": r["vr"],
-             "seg": "MCX" if r["mcx"] else ("INDEX" if r["sym"] in WT_IDX else "STOCK"), "status": "NO OPTION"}
+             "seg": "MCX" if r["mcx"] else ("INDEX" if r["sym"] in WT_IDX else "STOCK"), "status": "NO OPTION", "chart": r.get("chart")}
         if o and o[2] and not o[3]:
             st, q, plan, bad, otm = o
             x.update(strike=st.get("strike"), expiry=st.get("expiry"), contract=st.get("contract"), token=str(st.get("token")), exch=st.get("exch"),
@@ -2523,9 +2534,9 @@ def pat_jackpot_state():
     allx = hist + PJ["list"]
     done = [x for x in allx if x.get("status") not in ("OPEN", "T1 HIT", "NO OPTION") and x.get("pnl") is not None]
     w = sum(1 for x in done if (x.get("pnl") or 0) > 0)
-    return {"today": list(reversed(PJ["list"])), "history": list(reversed(hist))[:40], "scan": PJ["scan"][:120], "time": PJ["time"],
+    return {"today": list(reversed(PJ["list"])), "history": list(reversed(hist))[:40], "scan": PJ["scan"][:120], "time": PJ["time"], "paused": _spider_paused("jackpot"),
             "record": {"n": len(done), "wins": w, "win": round(w / len(done) * 100) if done else None, "net": round(sum(x.get("pnl") or 0 for x in done))},
-            "rule": "every 5 min on 5-min + 15-min candles of every symbol in the World Top scan · 🎰 JACKPOT = triggered in the last 2 candles · ≤ 1.5 % past "
+            "rule": "every 5 min on 5-min + 15-min candles of every symbol in the World Top scan · from 9:30 (first 15 min skipped) · 5-min chart must CONFIRM (≥ 5 of 7) · stops after 2 SL a day · 🎰 JACKPOT = triggered in the last 2 candles · ≤ 1.5 % past "
                     "the level · shape ≥ 85 · R:R ≥ 2 · trigger volume ≥ 1.5× (if volume exists) · same side as the daily EMA-20 · option on the same "
                     "chart stop (further OTM if 1 lot > ₹2,500) · max 12 a day · paper first"}
 
@@ -3885,6 +3896,40 @@ def big_flows(td=None):
     return res[:8]
 
 
+def _pick_conflicts(out):
+    """v181: never TAKE NOW on CE and PE of the same symbol together, and never the same option twice.
+    1) same symbol + side + strike → keep only the newest card.  2) CE and PE both live → the 5-min chart decides (CONFIRMED side wins);
+    if the chart confirms neither, BOTH become SKIP ("buyers and sellers fighting — no trade"). Losers say why."""
+    live = ("TAKE NOW", "WAIT")
+    seen = {}
+    for k, v in sorted(out.items(), key=lambda kv: str(kv[1].get("ts")), reverse=True):
+        if v.get("state") not in live:
+            continue
+        sig = (v["symbol"], v["side"], v.get("strike"))
+        if sig in seen:
+            v.update(state="SKIP", take=False, why="same option as the newer card above — not a second trade")
+            continue
+        seen[sig] = k
+    by = {}
+    for k, v in out.items():
+        if v.get("state") in live:
+            by.setdefault(v["symbol"], {}).setdefault(v["side"], []).append(k)
+    for sym, sides in by.items():
+        if "CE" not in sides or "PE" not in sides:
+            continue
+        ce, pe = spider_chart(sym, "CE"), spider_chart(sym, "PE")
+        win = "CE" if ce["verdict"] == "CONFIRMED" and pe["verdict"] != "CONFIRMED" else "PE" if pe["verdict"] == "CONFIRMED" and ce["verdict"] != "CONFIRMED" else None
+        for sd, keys in sides.items():
+            if sd == win:
+                for k in keys:
+                    out[k]["why"] = f"{out[k]['why']} · 📊 chart confirms {sd} ({(ce if sd == 'CE' else pe)['ok']}/7)"
+                continue
+            for k in keys:
+                out[k].update(state="SKIP", take=False,
+                              why=(f"⚔ CONFLICT — {sym} CE and PE flows together; chart confirms {win} ({(ce if win == 'CE' else pe)['ok']}/7), not {sd}" if win else
+                                   f"⚔ CONFLICT — {sym} buyers and sellers fighting (chart CE {ce['ok']}/7 · PE {pe['ok']}/7) — no trade until one side wins"))
+
+
 def alert_picks():
     """🎯 v145: every live alert gets an exact option to take — strike, premium, entry / SL / targets, TAKE or SKIP. Cached 10 s."""
     if time.time() - APC["t"] < 10:
@@ -3897,7 +3942,7 @@ def alert_picks():
     def _q(st):
         return opt_quotes([(st.get("exch"), st.get("token"))]).get(str(st.get("token"))) or {}
 
-    def mk(key, sym, side, spot, inv, take, why, wait=False, mcx=False):
+    def mk(key, sym, side, spot, inv, take, why, wait=False, mcx=False, ts=None):
         """state: TAKE NOW · WAIT · MISSED (old, don't chase) · SKIP (too risky even OTM). v147: if ATM risks > ₹2,500 for 1 lot,
         step 1–4 strikes OTM (cheaper premium, lower delta) until the 1-lot risk fits — instead of just saying SKIP."""
         try:
@@ -3908,7 +3953,7 @@ def alert_picks():
             state = "SKIP" if bad else ("TAKE NOW" if take else ("WAIT" if wait else "MISSED"))
             out[key] = {"symbol": sym, "side": side, "strike": st.get("strike"), "expiry": st.get("expiry"), "token": st.get("token"), "exch": st.get("exch"),
                         "lot": st.get("lot"), "contract": st.get("contract"), "ltp": q["ltp"], "plan": plan, "ul_sl": round(inv, 2), "otm": otm,
-                        "take": state == "TAKE NOW", "state": state,
+                        "take": state == "TAKE NOW", "state": state, "ts": str(ts or t.strftime("%Y-%m-%d %H:%M")),
                         "why": (f"too risky: {bad} even {otm or 4} strikes OTM" if bad else why) + (f" · {otm} strike(s) OTM so 1 lot fits ₹2,500" if otm and not bad else "")}
         except Exception:
             traceback.print_exc()
@@ -3927,7 +3972,8 @@ def alert_picks():
                 continue
             fresh = (t - pd.Timestamp(r["full"])).total_seconds() <= 20 * 60 and r.get("result") is None
             mk(f"SCR|{r['symbol']}|{r['time']}|{r['side']}", r["symbol"], "PE" if r["side"] == "CRASH" else "CE", float(r["price"]),
-               float(r["ul_sl"]), fresh, f"fresh {'crash' if r['side'] == 'CRASH' else 'surge'} — small size" if fresh else "older than 20 min — move already happened, don't chase")
+               float(r["ul_sl"]), fresh, f"fresh {'crash' if r['side'] == 'CRASH' else 'surge'} — small size" if fresh else "older than 20 min — move already happened, don't chase",
+               ts=r["full"])
         _bm_persist()
         for r in big_flows(td):                            # v172 🐋 stock + MCX big-player flow → an option too (was index-only on screen)
             try:
@@ -3944,12 +3990,12 @@ def alert_picks():
                 inv = px_ * (0.994 if buy else 1.006)
             mk(r["k"], r["symbol"], "CE" if buy else "PE", px_, inv, fresh,
                (f"fresh big {'BUY' if buy else 'SELL'} flow {r.get('mult') or ''}× — small size" if fresh else "older than 20 min — move already happened, don't chase"),
-               mcx=r.get("exch") == "MCX")
+               mcx=r.get("exch") == "MCX", ts=r["full"])
         for r in mcx_big_moves():                          # v163 🛢 commodity big moves
             fresh = (t - pd.Timestamp(r["full"])).total_seconds() <= 20 * 60
             mk(r["k"], r["symbol"], "PE" if r["side"] == "CRASH" else "CE", r["price"], r["sl"], fresh,
                f"fresh commodity {'crash' if r['side'] == 'CRASH' else 'surge'} — small size" if fresh else "older than 20 min — move already happened, don't chase",
-               mcx=True)
+               mcx=True, ts=r["full"])
         from krt import footprint as _FPm
         for x in [x for x in list(_FPm.STATE.get("signals") or [])[-30:] if x.get("date") == td and x["symbol"] in ("NIFTY", "BANKNIFTY", "SENSEX")
                   and abs(x.get("delta_pct") or 0) >= 60 and (x.get("stack") or 0) >= 3][-3:]:
@@ -3962,7 +4008,11 @@ def alert_picks():
             mk(f"IDX|{x['key']}", x["symbol"], "CE" if ce else "PE", spot, spot * (0.9975 if ce else 1.0025), age <= 15 * 60 and not against,
                "big futures flow, fresh" if age <= 15 * 60 and not against else ("older than 15 min — don't chase" if age > 15 * 60 else
                                                                                   "market is turning the other way — wait until the turn alert ends"),
-               wait=age <= 15 * 60 and against)
+               wait=age <= 15 * 60 and against, ts=f"{x['date']} {x['time']}")
+    except Exception:
+        traceback.print_exc()
+    try:
+        _pick_conflicts(out)
     except Exception:
         traceback.print_exc()
     APC.update(t=time.time(), d=out)
@@ -5264,7 +5314,7 @@ def spider_state(force=False):
                 c["line"] += f" · 📰 news: {n_['bias']}" + (f" ('{n_['heads'][0]['title'][:70]}')" if n_["heads"] else "")
     except Exception:
         pass
-    cur["commodity_lines"] = [c["line"] for c in com]
+    cur["commodity_lines"] = []                      # v181: owner asked — no commodity guidance in the messages / box (still answered if asked)
     cur.update(coach_good=good, coach_avoid=avoid, silver_n=sum(1 for x in silver if x["state"] in ("ENTRY", "OK")))
     try:
         near = sorted({str(c.get("expiry"))[:10] for c in rows if c.get("expiry") and 0 <= (pd.Timestamp(str(c["expiry"])[:10]) - pd.Timestamp(day)).days <= 2})
@@ -5386,6 +5436,21 @@ SUG_CFG = {"per_slot": 2, "day_max": 8, "min_score": 65, "min_score_elite": 55, 
 # v180: big-lot fallback OFF (both BIG-LOT calls on 08-Dec lost) · premium must not have run > 3 % · 2-step confirmation + chart check
 
 
+def _spider_paused(fam):
+    """v181 loss guard: a Spider call family stops for the day after 2 stop-losses today, and ALL new Spider calls stop once today's
+    closed Spider P/L is ≤ −₹3,000 (1 lot each). Protects the account on a bad day; it starts fresh tomorrow."""
+    day = str(now_ist().date())
+    L = {"jackpot": [x for x in PJ.get("list") or [] if x.get("date") == day],
+         "suggest": [x for x in SUG.get("list") or [] if x.get("date") == day]}
+    sl = lambda xs: sum(1 for x in xs if str(x.get("status", "")).startswith("SL") or "then SL" in str(x.get("status", "")))
+    if sl(L.get(fam, [])) >= 2:
+        return f"{fam}: 2 stop-losses today — paused till tomorrow"
+    tot = sum((x.get("pnl") or 0) for xs in L.values() for x in xs if x.get("status") not in ("OPEN", "T1 HIT", "NO OPTION"))
+    if tot <= -3000:
+        return f"today's Spider P/L ₹{tot:,} ≤ −₹3,000 — no new Spider calls today"
+    return None
+
+
 SCK = {}
 
 
@@ -5425,7 +5490,8 @@ def spider_suggest(t, C, d):
     changed = False
     if slot != SUG["slot"]:
         SUG.update(slot=slot, n_slot=0)
-    if mo or "09:00" <= hm <= "23:25":
+    SUG["paused"] = _spider_paused("suggest")
+    if (mo and hm >= "09:30" or "09:30" <= hm <= "23:25") and not SUG["paused"]:
         from krt import spider as SP
         have = {(x["symbol"], x["side"]) for x in SUG["list"]}
         calls_by = d.get("calls") or {}
@@ -5438,6 +5504,9 @@ def spider_suggest(t, C, d):
             if x.get("taken") or (x["symbol"], x["side"]) in have:
                 continue
             is_el = bool(SP._rec(elite, "calls", x.get("source")))
+            if not is_el:                              # v182: Spider suggests ONLY from மனன்'s 7 strategies
+                SUG["why_none"]["not your 7"] = SUG["why_none"].get("not your 7", 0) + 1
+                continue
             if x["score"]["score"] < (SUG_CFG["min_score_elite"] if is_el else SUG_CFG["min_score"]):
                 SUG["why_none"]["score"] = SUG["why_none"].get("score", 0) + 1
                 continue
@@ -5530,9 +5599,9 @@ def spider_suggest(t, C, d):
     done = [x for x in hist + SUG["list"] if x["status"] not in ("OPEN", "T1 HIT")]
     return {"today": list(reversed(SUG["list"])), "history": list(reversed(hist))[:60], "slot": SUG["slot"],
             "record": {"n": len(done), "wins": sum(1 for x in done if (x.get("pnl") or 0) > 0), "net": round(sum(x.get("pnl") or 0 for x in done))},
-            "why_none": SUG.get("why_none") or {},
+            "why_none": SUG.get("why_none") or {}, "paused": SUG.get("paused"),
             "rule": "every 5 min · 2-step: seen once, re-checked ≥ 5 min later (premium held ≥ 98 % + 5-min chart CONFIRMED ≥ 5 of 7: VWAP · EMA-21 · "
-                    "EMA 9/21 · RSI · breakout · volume · 15-min trend) · score ≥ 65 (≥ 55 high-win strategy) · ≤ 45 min old · premium ≤ +3 % over entry · "
+                    "EMA 9/21 · RSI · breakout · volume · 15-min trend) · ONLY your 7 strategies (Order Flow + Profile · Mannan Commodity + CQSMC PRO · V4 ICT Silver Bullet · + Index OI · Index Jackpot · Trident Price momentum §3.1 · S&R §3.14) · score ≥ 55 · ≤ 45 min old · premium ≤ +3 % over entry · "
                     "Risk Guardian ₹2,500 incl. costs · R:R ≥ 1.5 · further-OTM strike when 1 lot is too big · NO big-lot calls · max 2 per 5 min, 8 a day · "
                     "🟠 SUGGESTED = paper / small — ✅ ACTIONABLE (Chief) is the stricter one"}
 
@@ -6903,7 +6972,7 @@ class H(BaseHTTPRequestHandler):
         if self.path.startswith("/api/patterns/plan"):
             from urllib.parse import urlparse, parse_qs
             qs = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-            key = "|".join(str(qs.get(k, "")) for k in ("sym", "side", "expiry", "strike", "status"))
+            key = "|".join(str(qs.get(k, "")) for k in ("sym", "side", "expiry", "strike", "status", "near"))
             hit = PPLAN.get(key)
             if hit and hit.get("res") is not None and time.time() - hit["t"] < 45:
                 return self._send(200, _json(hit["res"]))
@@ -6913,7 +6982,7 @@ class H(BaseHTTPRequestHandler):
                 def _bg(k_=key, q_=dict(qs)):
                     try:
                         r_ = pat_option_plan(q_.get("sym"), q_.get("side"), q_.get("spot"), q_.get("stop"), q_.get("target"), q_.get("level"),
-                                             q_.get("status"), q_.get("expiry") or None, q_.get("strike") or None)
+                                             q_.get("status"), q_.get("expiry") or None, q_.get("strike") or None, q_.get("near") == "1")
                     except Exception as e:
                         r_ = {"ok": False, "msg": str(e)[:160]}
                     PPLAN[k_] = {"t": time.time(), "res": r_}
