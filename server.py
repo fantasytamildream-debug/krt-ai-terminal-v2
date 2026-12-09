@@ -775,7 +775,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v183"
+APP_VERSION = "v184"
 EVC = {"t": 0, "d": None}
 
 
@@ -5161,6 +5161,124 @@ def _spider_events(t):
     return out
 
 
+BS = {"t": 0, "d": None, "prev": {}, "seen": set(), "day": None}
+BS_CFG = {"risk": 2500, "rr": 1.5, "run": 5.0, "top": 6}
+
+
+def spider_best(d, allc, tri, elite, day, hm, mo):
+    """v184 🕸 SPIDER BEST SETUPS — every live signal in the terminal (store calls from every module · 🚀 Rising / Climbing fast ·
+    🚀 Big moves TAKE NOW · 🎰 pattern jackpots & triggered intraday patterns · 🥈 high-win) is RE-CHECKED independently:
+    fresh 5-min chart (≥ 5 of 7) · premium not over-extended (≤ +5 % from detection) · plan re-based at the CURRENT premium on the same
+    technical stop → 1-lot risk ≤ ₹2,500 · R:R ≥ 1.5 · profit per lot at T1/T2/T3 · capital · duplicates merged → ranked by a confidence
+    score (chart 45 · R:R 20 · profit fits ₹2–6k 15 · source record 10 · freshness 10). State vs the last look: NEW · STRENGTHENING ·
+    WEAKENING · INVALID. Rules + live data only — a score is quality, not a win %."""
+    from krt import spider as SP
+    if BS["day"] != day:
+        BS.update(day=day, prev={}, seen=set())
+    C = []
+
+    def add(src, sym, side, strike, expiry, token, exch, lot, ltp, entry, sl, T, tm, extra=None):
+        if not (sym and side in ("CE", "PE") and token and lot):
+            return
+        C.append({"src": src, "symbol": sym, "side": side, "strike": strike, "expiry": expiry, "token": str(token), "exch": exch, "lot": lot,
+                  "ltp": ltp, "entry": entry, "sl": sl, "targets": [v for v in (T or []) if v], "time": tm, **(extra or {})})
+    for c in allc:
+        if c.get("date") == day and c.get("status") in ("OPEN", "T1 HIT") and c.get("kind") != "PICK":
+            add(c.get("source_label") or c.get("source") or "call", c.get("symbol"), c.get("side"), c.get("strike"), c.get("expiry"), c.get("token"),
+                c.get("exch"), c.get("lot"), c.get("ltp"), c.get("entry"), c.get("sl"), c.get("targets"), c.get("time"), {"rec_key": ("calls", c.get("source_label") or c.get("source"))})
+    try:
+        from krt import riser as RS_
+        for r in RS_.STATE.get("live") or []:
+            add(f"🚀 Rising / climbing fast ({r.get('source') or ''})", r.get("symbol"), r.get("side"), r.get("strike"), r.get("expiry"), r.get("token"),
+                r.get("exch"), r.get("lot"), r.get("ltp"), r.get("entry"), r.get("sl"), [r.get("t1")], str(r.get("time") or "")[:5], {"chg3m": r.get("chg3m")})
+    except Exception:
+        pass
+    for k, v in (APC.get("d") or {}).items():
+        if v.get("state") == "TAKE NOW" and v.get("plan"):
+            pl = v["plan"]
+            add("🚀 Big moves", v["symbol"], v["side"], v.get("strike"), v.get("expiry"), v.get("token"), v.get("exch"), v.get("lot"), v.get("ltp"),
+                pl.get("entry"), pl.get("sl"), pl.get("targets"), str(v.get("ts") or "")[-5:])
+    for x in PJ.get("list") or []:
+        if x.get("date") == day and x.get("status") in ("OPEN", "T1 HIT"):
+            add(f"🎰 Pattern jackpot · {x.get('pattern')} {x.get('tf')}", x["symbol"], x["side"], x.get("strike"), x.get("expiry"), x.get("token"),
+                x.get("exch"), x.get("lot"), x.get("ltp"), x.get("entry"), x.get("sl0") or x.get("sl"), x.get("targets"), x.get("time"))
+    for r in PJ.get("scan") or []:
+        o = r.get("opt")
+        if r.get("status") == "BREAKOUT" and o and o.get("token"):
+            add(f"📐 {r['name']} {r['tf']}", r["sym"], r["side"], o.get("strike"), o.get("expiry"), o.get("token"), o.get("exch"), o.get("lot"),
+                o.get("ltp"), o.get("entry"), o.get("sl"), o.get("targets"), str(r.get("bar") or "")[-5:])
+    out, bad = [], []
+    for c in C:
+        try:
+            ltp = float(c["ltp"] or c["entry"] or 0)
+            e0 = float(c["entry"] or ltp)
+            sl = float(c["sl"] or 0)
+            lot = float(c["lot"])
+        except Exception:
+            continue
+        if not (ltp > 0 and 0 < sl):
+            continue
+        nse_closed = (c.get("exch") != "MCX") and not mo
+        if nse_closed:
+            continue
+        run = (ltp / e0 - 1) * 100 if e0 else 0
+        R = ltp - sl
+        T = [t for t in c["targets"] if t and t > ltp] or ([ltp + R, ltp + 2 * R, ltp + 3 * R] if R > 0 else [])
+        while R > 0 and len(T) < 3:
+            T.append(round(T[-1] + R, 2))
+        risk = round((ltp * 1.02 - sl) * lot) if R > 0 else None
+        rr2 = round((T[1] - ltp * 1.02) / (ltp * 1.02 - sl), 2) if R > 0 and len(T) > 1 and ltp * 1.02 > sl else None
+        ck = spider_chart(c["symbol"], c["side"])
+        rec = SP._rec(elite, *c["rec_key"]) if c.get("rec_key") else None
+        prof = [round((t - ltp) * lot) for t in T[:3]]
+        why = []
+        if R <= 0:
+            why.append("premium already below the stop")
+        if run > BS_CFG["run"]:
+            why.append(f"over-extended +{run:.1f}% from detection")
+        if risk is not None and risk > BS_CFG["risk"]:
+            why.append(f"1-lot risk ₹{risk:,} > ₹2,500")
+        if rr2 is not None and rr2 < BS_CFG["rr"]:
+            why.append(f"R:R {rr2} < 1.5")
+        if ck["verdict"] != "CONFIRMED":
+            why.append(f"chart {ck.get('ok')}/7 not confirmed")
+        sc = (ck.get("ok", 0) / 7) * 45 + min(2.5, rr2 or 0) / 2.5 * 20
+        p2 = prof[1] if len(prof) > 1 else 0
+        sc += 15 if 2000 <= p2 <= 6000 else 8 if p2 >= 1000 else 0
+        sc += (min(100, rec.get("win") or 50) / 100 * 10) if rec and rec.get("n") else 5
+        sc += max(0, 10 - max(0, run) * 2)
+        sc = round(min(99, sc))
+        key = f"{c['symbol']}|{c['side']}"
+        row = {"key": key, "src": c["src"], "symbol": c["symbol"], "side": c["side"], "strike": c["strike"], "expiry": str(c.get("expiry") or "")[:10],
+               "token": c["token"], "exch": c["exch"], "lot": int(lot), "ltp": round(ltp, 2), "zone": [round(ltp * 0.99, 2), round(ltp * 1.02, 2)],
+               "sl": round(sl, 2), "targets": [round(t, 2) for t in T[:3]], "profit": prof, "max_loss": risk, "capital": round(ltp * lot), "rr2": rr2,
+               "score": sc, "q10": round(sc / 10, 1), "chart": ck.get("text"), "checks": ck.get("checks") or [], "time": c.get("time"), "run": round(run, 1),
+               "hold": "intraday — 11:25 PM-க்குள் exit" if c.get("exch") == "MCX" else "intraday — 3:20 PM-க்குள் exit (30–90 min typical)",
+               "rec": (rec or {}).get("why"), "ok": not why, "why": why, "contract": c.get("contract")}
+        pv = BS["prev"].get(key)
+        row["state"] = ("INVALID" if why else "NEW" if not pv else "STRENGTHENING" if sc >= pv + 5 else "WEAKENING" if sc <= pv - 5 else "STEADY")
+        (out if not why else bad).append(row)
+    best = {}
+    for r in sorted(out, key=lambda r: -r["score"]):
+        best.setdefault(r["key"], r)
+    out = list(best.values())[:BS_CFG["top"]]
+    seenb = {r["key"] for r in out}
+    wb = {}
+    for r in sorted(bad, key=lambda r: -r["score"]):
+        if r["key"] not in seenb:
+            wb.setdefault(r["key"], r)
+    BS["prev"] = {r["key"]: r["score"] for r in out + list(wb.values())}
+    for r in out:
+        if r["key"] not in BS["seen"]:
+            BS["seen"].add(r["key"])
+            SPD.setdefault("ext", []).append(SP._msg("best", f"🕸 {SP.OWNER}, SPIDER BEST SETUP: BUY {r['symbol']} {r['strike']} {r['side']} ({r['expiry']} expiry) @ ₹{r['ltp']} · "
+                                                             f"SL ₹{r['sl']} · T1 ₹{r['targets'][0]} · profit 1 lot ₹{r['profit'][0]:,}–₹{r['profit'][-1]:,} · max loss ₹{r['max_loss']:,} · "
+                                                             f"quality {r['q10']}/10 · {r['src']}. Paper / 1 lot — முடிவு உங்களுடையது.", "critical", f"best|{day}|{r['key']}"))
+    return {"best": out, "watch": list(wb.values())[:6], "n": len(C), "time": hm,
+            "rule": "every signal in the terminal re-checked: 5-min chart ≥ 5 of 7 · premium ≤ +5 % from detection · plan at the CURRENT premium on the "
+                    "same stop · 1-lot risk ≤ ₹2,500 · R:R ≥ 1.5 · duplicates merged · ranked by confidence (chart · R:R · profit ₹2–6k · record · freshness)"}
+
+
 def spider_record(d, allc, tri):
     """v179 🕸 one box with EVERY call Spider gave: 🟠 suggestions + 🥈 high-win box calls + 🎰 pattern jackpots — date · time · entry ·
     exit · P/L (1 lot) · result, and the win ratio of each family. Simulated from tracked LTP, not broker fills."""
@@ -5359,6 +5477,11 @@ def spider_state(force=False):
                 _S.dirty = True
     except Exception:
         traceback.print_exc()
+    try:
+        _best = spider_best(d, allc, tri, elite, day, hm_, mo)
+    except Exception:
+        traceback.print_exc()
+        _best = None
     prev = SPD["prev"]
     msgs = SP.proactive(prev, cur, t) if prev else []
     msgs += SPD.pop("ext", []) or []
@@ -5402,7 +5525,7 @@ def spider_state(force=False):
     lat = sorted(x for x in lat if x >= 0)
     out = {"time": t.strftime("%H:%M:%S"), "owner": SP.OWNER, "regime": C.get("regime"), "md": C.get("md"), "prot": C.get("prot"), "acts": acts,
            "no_trade": C.get("no_trade"), "nifty_pct": MARKET.get("nifty_pct") or 0, "crash": cr, "sectors_top": srt,
-           "silver": silver, "coach": {"good": good, "avoid": avoid}, "commodity": com, "record": spider_record(d, allc, tri), "elite": sorted(elite.values(), key=lambda v: (not v["pinned"], -(v["win"] or 0))),
+           "bestset": _best, "silver": silver, "coach": {"good": good, "avoid": avoid}, "commodity": com, "record": spider_record(d, allc, tri), "elite": sorted(elite.values(), key=lambda v: (not v["pinned"], -(v["win"] or 0))),
            "cands": cands[:30], "lists": {"top_ce": ce, "top_pe": pe, "early": early[:12], "reversal": rev[:10], "inst": inst[:10], "holding": hold,
                                           "jackpot": jack[:10]},
            "events": events, "event_note": SP.EVENT_NOTE, "feed": list(reversed(feed)),
@@ -5633,7 +5756,7 @@ def spider_suggest(t, C, d):
 def spider_tick():
     try:
         s = spider_state()
-        return {"silver": [{k: x.get(k) for k in ("id", "symbol", "strike", "side", "entry", "sl", "ltp", "time", "state", "advice", "source")}
+        return {"bestset": s.get("bestset"), "silver": [{k: x.get(k) for k in ("id", "symbol", "strike", "side", "entry", "sl", "ltp", "time", "state", "advice", "source")}
                            for x in (s.get("silver") or [])[:6]],
                 "feed": s["feed"][:3], "regime": (s.get("regime") or {}).get("txt"), "n_ce": len(s["lists"]["top_ce"]), "n_pe": len(s["lists"]["top_pe"]),
                 "sugg": [{k: x.get(k) for k in ("id", "symbol", "strike", "side", "entry", "sl", "time", "status")} for x in ((s.get("sugg") or {}).get("today") or [])[:4]]}

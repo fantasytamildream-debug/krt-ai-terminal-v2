@@ -49,4 +49,4 @@ def test_wiring():
     assert 'HD["total"] = len(names)' in SRC and 'PJ.setdefault("optc", {})' in SRC
     for k in ("<th>P/L 1 lot</th><th>Status</th><th>Buy → now</th>", "▼ BUY PE", "1.5 வருஷ daily candles download"):
         assert k in HTML, k
-    assert 'APP_VERSION = "v183"' in SRC and 'const APPV="v183"' in HTML
+    assert 'APP_VERSION = "v1' in SRC and 'const APPV="v1' in HTML

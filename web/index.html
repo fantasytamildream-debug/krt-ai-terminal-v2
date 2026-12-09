@@ -4276,6 +4276,26 @@ function sugCard(x){ const T=x.targets||[], col=SGC[x.status]||"#475569";
    ${x.chart?`<div style="font-size:12px;color:#93c5fd">📊 ${esc(x.chart)}</div>`:""}
    <div class="hint">${esc(x.source||"")} · score ${x.score} (quality, not win %) · ${x.big?`<b class="dn">${esc(x.how||"")}</b>`:esc(x.how||"")}${(x.agree||[]).length>1?` · ${x.agree.length} strategies agree`:""}</div>
    ${x.status==="OPEN"&&x.token?`<div>${paperOpt({symbol:x.symbol,side:x.side,strike:x.strike,expiry:x.expiry,contract:x.contract,token:x.token,exch:x.exch,lot:x.lot,ltp:x.entry,sl:x.sl,from_src:"🕸 Spider suggest",src_modules:["Spider suggest"]})}</div>`:""}</div>`; }
+/* v184 🕸 SPIDER BEST SETUPS — every module's live signal re-checked by Spider, ranked; AI analysis + trade plan per card */
+function bestCard(r){ const bull=r.side==="CE", c=bull?"#16a34a":"#dc2626", T=r.targets||[], P=r.profit||[];
+  const stc={NEW:"#7c3aed",STRENGTHENING:"#16a34a",STEADY:"#475569",WEAKENING:"#d97706",INVALID:"#6b7280"}[r.state]||"#475569";
+  return `<div style="margin-top:7px;border:2px solid ${c};border-radius:12px;background:#0b1220;overflow:hidden" class="${r.state==="NEW"||r.state==="STRENGTHENING"?(bull?"blinkbuy":"blinksell"):""}">
+   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px;padding:6px 9px;background:${c};color:#fff"><b style="font-size:16px">${bull?"▲":"▼"} ACTION: BUY ${esc(r.symbol)} ${r.strike!=null?n2(r.strike):""} ${esc(r.side)} @ ₹${n2(r.ltp)}</b>
+    <span><b style="background:${stc};border:1px solid #fff;border-radius:7px;padding:1px 8px">${esc(r.state)}</b> <b style="background:#0f172a;border-radius:7px;padding:1px 8px">🏆 ${r.q10}/10</b></span></div>
+   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px;padding:7px 9px;font-size:12.5px">
+    <div><b style="color:#c4b5fd">🕸 Spider AI analysis</b>${(r.checks||[]).map(k=>`<div>${k[1]?"✅":"⬜"} ${esc(k[0])} <small class="hint">${esc(k[2])}</small></div>`).join("")}
+     <div class="hint">🕒 detected ${esc(r.time||"")} · ${esc(r.src)}${r.rec?` · 📊 ${esc(r.rec)}`:""}</div></div>
+    <div><b style="color:#fde68a">📋 Trade plan (1 lot)</b>
+     <div>✅ Entry zone <b>₹${n2(r.zone[0])}–₹${n2(r.zone[1])}</b> · expiry ${esc(r.expiry)}</div><div>🛑 SL <b class="dn">₹${n2(r.sl)}</b> · max loss <b class="dn">₹${n2(r.max_loss)}</b></div>
+     ${T.map((t,i)=>`<div>🎯 T${i+1} <b class="up">₹${n2(t)}</b> → profit <b class="up">+₹${n2(P[i])}</b></div>`).join("")}
+     <div>⚖ R:R 1 : ${r.rr2} · lot ${r.lot} · capital ₹${n2(r.capital)}</div><div>⏳ ${esc(r.hold)}</div>
+     ${paperOpt({symbol:r.symbol,side:r.side,strike:r.strike,expiry:r.expiry,contract:r.contract,token:r.token,exch:r.exch,lot:r.lot,ltp:r.ltp,sl:r.sl,from_src:"🕸 Spider best",src_modules:["Spider best"]})}</div></div></div>`; }
+function bestBlock(B,full){ if(!B) return ""; const L=B.best||[], W=B.watch||[];
+  return `<div style="margin:8px 0;padding:9px 11px;border-radius:12px;border:2px solid #a78bfa;background:linear-gradient(135deg,rgba(124,58,237,.18),rgba(15,23,42,.7))">
+   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><b style="font-size:17px;color:#e9d5ff">🕸 SPIDER BEST SETUPS <small style="color:#c4b5fd">— எல்லா modules-ம் Spider மறுபடி check பண்ணி தேர்ந்தெடுத்தவை</small></b><small class="hint">${L.length} pass · ${B.n||0} signals checked · ${esc(B.time||"")}</small></div>
+   ${L.length?L.slice(0,full?6:3).map(bestCard).join(""):`<div class="hint" style="margin-top:4px">இப்ப எல்லா check-உம் pass ஆன setup இல்லை — force பண்ண வேண்டாம். Pass ஆன உடனே 🔔 + voice.</div>`}
+   ${W.length?`<details style="margin-top:5px"${full?" open":""}><summary class="hint" style="cursor:pointer">👀 almost — failed a check (${W.length})</summary>${W.map(r=>`<div class="hint" style="font-size:12px">${r.side==="CE"?"🟢":"🔴"} <b>${esc(r.symbol)} ${r.strike!=null?n2(r.strike):""} ${esc(r.side)}</b> ₹${n2(r.ltp)} · ${esc(r.src)} → ✗ ${r.why.map(esc).join(" · ")}</div>`).join("")}</details>`:""}
+   <div class="hint" style="font-size:11px;margin-top:3px">${esc(B.rule||"")} · quality = setup quality, not a win %. Paper / 1 lot first.</div></div>`; }
 /* v179 🕸 SPIDER CALLS RECORD — every call Spider gave (🟠 suggested · 🥈 high-win · 🎰 pattern jackpot) with P/L and win ratio */
 function spRecordBlock(R,full){ if(!R) return ""; const a=R.all||{}, td=R.today||{}, F=R.fam||{}, rows=R.rows||[], OP=["OPEN","T1 HIT","T2 HIT","RUNNING","LIVE"];
   const k=(t,v,c)=>`<div class="kpi"><span>${t}</span><b class="${c||""}">${v}</b></div>`;
@@ -4340,6 +4360,7 @@ function spRender(){ const el=$("spiderBox"); if(!el) return; const S=SPS||{}, R
    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="color:#a5b4fc;font-size:15px">🕸 KRT Spider — ${esc(S.owner||"மனன்")}-க்கான assistant</b>
     <span style="font-size:12px"><label><input type="checkbox" ${SPV.on?"checked":""} onchange="SPV.on=this.checked;spvSave()"> 🔊</label> ${sel("lang",[["ta","தமிழ்"],["en","English"]])} ${sel("mode",[["all","எல்லா முக்கிய updates"],["critical","Critical மட்டும்"],["silent","Silent"]])}</span></div>
    <div class="hint">${esc(R.txt||"")} · NIFTY ${S.nifty_pct!=null?(S.nifty_pct>=0?"+":"")+Number(S.nifty_pct).toFixed(2)+"%":"–"} · Top CE ${(L.top_ce||[]).length} · Top PE ${(L.top_pe||[]).length} · early ${(L.early||[]).length}${S.latency&&S.latency.data_age_s!=null?` · data ${S.latency.data_age_s}s`:""}</div>
+   ${bestBlock(S.bestset,false)}
    ${silverBlock(S,false)}
    ${spRecordBlock(S.record,false)}
    ${spFeed(S.feed,4)||`<div class="hint" style="margin:4px 0">புது update இல்லை — market-ல உண்மையா ஏதாவது மாறினா உடனே சொல்றேன்.</div>`}
@@ -4371,7 +4392,7 @@ function spCand(c){ const p=c.plan||{}, T=p.targets||[], g=c.gate||{}, r=c.recor
 function spList(t,arr,f){ return `<div style="flex:1 1 300px;min-width:0"><h4 style="margin:6px 0 2px">${t} <small class="hint">(${(arr||[]).length})</small></h4>${(arr||[]).length?arr.map(f).join(""):`<div class="hint">இப்போ தகுதியானது இல்லை</div>`}</div>`; }
 const spSimple=x=>`<div class="rrow" style="padding:5px;margin-top:4px;font-size:12.5px"><b class="${x.side==="CE"?"up":"dn"}">${esc(x.symbol)} ${esc(x.side||"")}</b> ${x.time?`<small class="hint">${esc(x.time)}</small>`:""} — ${esc(x.why||"")}</div>`;
 function spwHTML(S){ if(!S) return ""; const L=S.lists||{}, LT=S.latency||{}, RG=S.registry||{};
-  return `${silverBlock(S,true)}${spRecordBlock(S.record,true)}<div class="cpbox"><h3 style="margin:0">🕸 KRT Spider Web — master view <small class="hint">${esc(S.time||"")}</small></h3>
+  return `${bestBlock(S.bestset,true)}${silverBlock(S,true)}${spRecordBlock(S.record,true)}<div class="cpbox"><h3 style="margin:0">🕸 KRT Spider Web — master view <small class="hint">${esc(S.time||"")}</small></h3>
    <div class="hint">${esc(S.rule||"")}</div>
    <div class="hint">⏱ cycle ${LT.cycle_ms??"–"} ms · data age ${LT.data_age_s??"–"} s · signal→call ${LT.signal_to_call_s!=null?LT.signal_to_call_s+" s":"–"} · ${esc(LT.note||"")}</div>
    <div class="hint">🔗 registry: ${(RG.modules||[]).length} strategy modules seen in 30 days (new ones join automatically) · signals now: ${RG.signals_now||0} (calls ${(RG.kinds||{}).call||0} · alerts ${(RG.kinds||{}).alert||0} · watch ${(RG.kinds||{}).watch||0})</div>
@@ -4482,7 +4503,9 @@ function patPlanHTML(id,j){ if(!j.ok) return `<div style="color:#b91c1c;font-siz
     <div style="max-height:230px;overflow:auto">${(j.strikes||[]).map(r=>`<div onclick="patPlanOpen('${id}','${esc(j.expiry)}','${r.strike}','${j.side}')" style="cursor:pointer;display:flex;justify-content:space-between;padding:3px 6px;border-radius:6px;margin:1px 0;background:${r.strike===s.strike?"#facc15":r.atm?"#1e3a8a":"#111827"};color:${r.strike===s.strike?"#0f172a":"#e2e8f0"}"><b>${n2(r.strike)} ${j.side}${r.atm?" ·ATM":""}</b><span>${r.ltp?"₹"+n2(r.ltp):"–"} ${r.risk!=null?`<small style="color:${r.ok?(r.strike===s.strike?"#14532d":"#4ade80"):"#f87171"}">₹${n2(r.risk)}</small>`:""}</span></div>`).join("")}<div class="hint" style="font-size:10.5px">price · 1-lot risk (green ≤ ₹2,500)</div></div>
     <div>
      <div style="font-size:15px;font-weight:900">${esc(j.sym)} ${n2(s.strike)} ${esc(j.side)} <small>(${esc(j.expiry)})</small> <span style="color:#facc15">₹${n2(s.ltp)}</span></div>
-     ${s.ltp?`<div style="margin-top:4px;line-height:1.6">✅ Entry zone: <b>₹${n2((s.zone||[])[0])} – ₹${n2((s.zone||[])[1])}</b><br>🛑 Stoploss: <b style="color:#f87171">₹${n2(s.sl)}</b> ${pct(s.sl)}<br>🎯 Target 1: <b style="color:#4ade80">₹${n2(T[0])}</b> ${pct(T[0])}<br>🎯 Target 2: <b style="color:#4ade80">₹${n2(T[1])}</b> ${pct(T[1])}<br>🎯 Target 3: <b style="color:#4ade80">₹${n2(T[2])}</b> ${pct(T[2])}<br>⚖ R:R (T2, worst entry) 1 : ${s.rr??"–"} · lot ${s.lot} · max risk (1 lot) <b>₹${n2(s.risk)}</b></div>
+     ${s.ltp?`<div style="margin-top:4px;line-height:1.6">✅ Entry zone: <b>₹${n2((s.zone||[])[0])} – ₹${n2((s.zone||[])[1])}</b><br>🛑 Stoploss: <b style="color:#f87171">₹${n2(s.sl)}</b> ${pct(s.sl)}<br>🎯 Target 1: <b style="color:#4ade80">₹${n2(T[0])}</b> ${pct(T[0])}<br>🎯 Target 2: <b style="color:#4ade80">₹${n2(T[1])}</b> ${pct(T[1])}<br>🎯 Target 3: <b style="color:#4ade80">₹${n2(T[2])}</b> ${pct(T[2])}<br>⚖ R:R (T2, worst entry) 1 : ${s.rr??"–"} · lot ${s.lot} · max risk (1 lot) <b>₹${n2(s.risk)}</b>
+       <br>💰 Est. profit (1 lot): <b class="up">T1 +₹${n2(Math.round((T[0]-s.ltp)*s.lot))} · T2 +₹${n2(Math.round((T[1]-s.ltp)*s.lot))} · T3 +₹${n2(Math.round((T[2]-s.ltp)*s.lot))}</b> · capital ₹${n2(Math.round(s.ltp*s.lot))}
+       <br>⏳ Holding: ${j.expiry===(j.expiries||[])[0]?"intraday (30–90 min typical) — same-day exit":"swing — 1 to 4 weeks"}</div>
        <div class="hint" style="font-size:11px">Δ ${s.delta??"–"}${s.iv?` · IV ${s.iv}%`:""}${s.theta!=null?` · θ ${s.theta}/day`:""}${s.oi?` · OI ${Number(s.oi).toLocaleString("en-IN")}`:""}${s.spread!=null?` · spread ${s.spread}%`:""}</div>`:`<div class="hint">no live price</div>`}
      <div style="margin-top:6px;padding:6px;border-radius:10px;border:2px solid ${dc};text-align:center"><b class="${j.decision==="READY TO BUY"?(j.side==="CE"?"blinkbuy":"blinksell"):""}" style="display:inline-block;padding:2px 12px;border-radius:8px;background:${dc};color:#fff;font-size:14px">${j.decision==="READY TO BUY"?"✅ ":""}${esc(j.decision)}</b><div style="font-size:12px;margin-top:3px">${esc(j.why||"")}</div></div>
      ${s.token&&s.ltp?`<div style="margin-top:4px">${paperOpt({symbol:j.sym,side:j.side,strike:s.strike,expiry:j.expiry,contract:s.contract,token:s.token,exch:s.exch,lot:s.lot,ltp:s.ltp,sl:s.sl,from_src:"📐 Pattern plan",src_modules:["Patterns"]})}</div>`:""}
@@ -4501,6 +4524,7 @@ async function patTFPoll(id){ const st=PTFS[id], el=$(id+"c"); if(!st||!el) retu
 function patDaily(a,p,id,tf){ const D=a.daily||[]; if(D.length<20) return ""; p=p||a.best||{}; tf=tf||a.tf||"1D"; const intr=!["1D","1W"].includes(tf); const pl=p.plan||{}, bull=(p.side||"CE")==="CE";
   const marks=[]; if(p.status==="BREAKOUT"||p.status==="EXTENDED"){ const bi=D.length-1-((p.since||1)-1); if(bi>=0) marks.push({i:bi,side:bull?"BUY":"SELL",t:bull?"BREAKOUT BUY":"BREAKDOWN SELL"}); }
   if(p.kind==="box"&&p.breakout_i!=null&&p.breakout_i>=0&&!marks.length) marks.push({i:p.breakout_i,side:"BUY",t:"BREAKOUT"});
+  const PJX=patProj(D,p,tf);
   const overlay=(x,y,off,bw,plotW)=>{ let g=""; const seg=(L,c,w,d)=>L&&L.length>1?`<polyline points="${L.map(q=>`${x(q[0]).toFixed(1)},${y(q[1]).toFixed(1)}`).join(" ")}" fill="none" stroke="${c}" stroke-width="${w}" ${d?`stroke-dasharray="${d}"`:""}/>`:"";
     if(p.kind==="cup"&&p.lft!=null) g+=`<polyline points="${D.slice(p.lft,(p.r||p.n)+1).map((k,j)=>`${x(p.lft+j).toFixed(1)},${y(k[4]).toFixed(1)}`).join(" ")}" fill="none" stroke="#e879f9" stroke-width="3" opacity=".6"/>`;
     if(p.kind==="box"&&p.s!=null) g+=`<rect x="${(x(p.s)-bw/2).toFixed(1)}" y="${y(p.top).toFixed(1)}" width="${Math.max(4,x(p.e||p.n)-x(p.s)).toFixed(1)}" height="${Math.max(2,y(p.bottom)-y(p.top)).toFixed(1)}" fill="rgba(20,184,166,.10)" stroke="#14b8a6"/>`;
@@ -4508,6 +4532,19 @@ function patDaily(a,p,id,tf){ const D=a.daily||[]; if(D.length<20) return ""; p=
     (p.pts||[]).forEach((q,ix)=>{ const lb=p.kind==="hs"||p.kind==="ihs"?["LS","","HEAD","","RS"][ix]:p.kind==="dbot"||p.kind==="dtop"?["1","neck","2"][ix]:p.kind==="flag"?["pole",""][ix]:""; if(lb) g+=`<text x="${x(q[0]).toFixed(1)}" y="${(y(q[1])+(bull?16:-8)).toFixed(1)}" font-size="11" font-weight="800" fill="#f0abfc" text-anchor="middle">${lb}</text>`; });
     const xl=x(Math.max(0,(p.pts||p.upper||p.neck||[[p.lft??p.s??D.length-60]])[0][0]));
     g+=`<text x="${Math.max(4,xl).toFixed(1)}" y="${(y(p.level)-7).toFixed(1)}" font-size="12" font-weight="800" fill="#e2e8f0">${esc(p.name)} · ${bull?"breakout":"breakdown"} ₹${n2(p.level)}</text>`;
+    /* v184 projection arrow + break label + volume spike label (the breakout / breakdown candle) */
+    if(PJX&&PJX.ok){ const J=PJX, xb=x(J.bi), yb=y(p.level), xe=x(Math.min(D.length-1+9,J.bi+Math.max(3,J.bars))), ye=y(pl.target);
+      g+=`<defs><marker id="pjarr" markerWidth="10" markerHeight="10" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#f8fafc"/></marker></defs>`
+        +`<line x1="${xb.toFixed(1)}" y1="${yb.toFixed(1)}" x2="${xe.toFixed(1)}" y2="${ye.toFixed(1)}" stroke="#f8fafc" stroke-width="2.2" stroke-dasharray="6 5" marker-end="url(#pjarr)"/>`
+        +`<circle cx="${xb.toFixed(1)}" cy="${yb.toFixed(1)}" r="6" fill="none" stroke="#fff" stroke-width="2"/>`
+        +`<rect x="${(xb-130).toFixed(1)}" y="${(bull?yb+10:yb-34).toFixed(1)}" width="122" height="20" rx="5" fill="${bull?"#14532d":"#7f1d1d"}" stroke="#fff"/><text x="${(xb-69).toFixed(1)}" y="${(bull?yb+24:yb-20).toFixed(1)}" font-size="11.5" font-weight="800" fill="#fff" text-anchor="middle">${bull?"Resistance broken":"Support broken"}</text>`;
+      const bx=Math.max(4,Math.min(plotW-232,xb-250)), by=bull?Math.max(4,ye-6):Math.min(y(p.level)+40,ye-80);
+      g+=`<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="228" height="68" rx="7" fill="#0f172a" stroke="${bull?"#22c55e":"#ef4444"}" stroke-width="1.5"/>`
+        +`<text x="${(bx+8).toFixed(1)}" y="${(by+16).toFixed(1)}" font-size="12" font-weight="800" fill="${bull?"#4ade80":"#f87171"}">${bull?"↑ Breakout":"↓ Breakdown"} projection</text>`
+        +`<text x="${(bx+8).toFixed(1)}" y="${(by+32).toFixed(1)}" font-size="11" fill="#e2e8f0">Range ₹${n2(p.level)} → ₹${n2(pl.target)}</text>`
+        +`<text x="${(bx+8).toFixed(1)}" y="${(by+46).toFixed(1)}" font-size="11" fill="#e2e8f0">Move ~₹${n2(Math.abs(pl.target-p.level))} (≈ ${(Math.abs(pl.target/p.level-1)*100).toFixed(1)}%)</text>`
+        +`<text x="${(bx+8).toFixed(1)}" y="${(by+60).toFixed(1)}" font-size="11" fill="#e2e8f0">Est. time ${esc(J.eta)} (avg candle range)</text>`;
+      if(J.vr){ const k=D[J.vi]; const vy=bull?Math.max(4,y(pl.target)-60):y(pl.target)+22, vx=Math.max(4,Math.min(x(J.vi)-170,plotW-160)); g+=`<rect x="${vx.toFixed(1)}" y="${vy.toFixed(1)}" width="150" height="32" rx="6" fill="#7f1d1d" stroke="#fca5a5"/><text x="${(vx+6).toFixed(1)}" y="${(vy+13).toFixed(1)}" font-size="11" font-weight="800" fill="#fff">Volume spike ${J.vr}× avg</text><text x="${(vx+6).toFixed(1)}" y="${(vy+26).toFixed(1)}" font-size="10.5" fill="#fecaca">(${J.vr>=1.5?"High "+(J.down?"selling":"buying"):"normal volume"})</text>`; } }
     return g; };
   const lines=[{v:p.level,c:"#e2e8f0",t:bull?"Breakout":"Breakdown"},{v:pl.stop,c:"#ef4444",t:"Stop"},{v:pl.target,c:"#22c55e",t:"Target"}];
   if(a.trend&&bull) lines.push({v:a.trend.now,c:"#fb7185",t:"Trend res"});
@@ -4516,7 +4553,35 @@ function patDaily(a,p,id,tf){ const D=a.daily||[]; if(D.length<20) return ""; p=
   return `<div style="background:#0b0b0b;border-radius:12px;padding:6px;margin-top:6px"><div style="color:#e5e7eb;font-size:13px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><span><b>${esc(sym)}</b> · ${tf} <b>${n2(D[D.length-1][4])}</b> <small style="color:#9ca3af">${intr?"intraday":"daily"} candles · ${esc(String(D[D.length-1][0]))}</small></span><span>⏱ ${tfb}</span></div>
    ${p.name?`<div style="color:${bull?"#4ade80":"#f87171"};font-size:12.5px;margin-top:2px"><b>${esc(p.name)}</b> · ${esc(p.status||"")} · level ₹${n2(p.level)} · stop ₹${n2(pl.stop)} · target ₹${n2(pl.target)} · R:R 1:${pl.rr??"–"} · shape ${p.score}</div>`:`<div class="hint" style="color:#9ca3af">no pattern on ${tf} right now — chart + auto BUY / SELL markers only</div>`}
    ${others.length?`<div style="font-size:11.5px;color:#9ca3af">also on ${tf}: ${others.map(q=>`${esc(q.name)} (${esc(q.status)}${q.side==="PE"?" · PE":""})`).join(" · ")}</div>`:""}
-   ${advChart("pd"+idq,D,{key:sym+tf+(p.name||""),daily:!intr,sym,lines:p.name?lines:[],overlay:p.name?overlay:null,marks,bars:intr?120:170})}</div>`; }
+   ${advChart("pd"+idq,D,{key:sym+tf+(p.name||""),daily:!intr,sym,lines:p.name?lines:[],overlay:p.name?overlay:null,marks,bars:intr?120:170})}
+   ${p.name?patAIPanels(D,p,PJX,tf):""}</div>`; }
+/* v184: projection + volume facts for the pattern chart (client-side, from the same candles) */
+function patProj(D,p,tf){ if(!p||!p.name||!p.plan||!["BREAKOUT","EXTENDED"].includes(p.status)||D.length<25) return null; const bull=(p.side||"CE")==="CE";
+  const n=D.length, since=Math.max(1,p.since||1), bi=Math.max(0,n-since);
+  const tr=D.slice(-21,-1).map(k=>k[2]-k[3]), atr=tr.reduce((a,b)=>a+b,0)/Math.max(1,tr.length)||1, move=Math.abs(p.plan.target-p.level), bars=Math.max(1,Math.round(move/atr));
+  const mins={"5m":5,"15m":15,"1h":60,"1D":375,"1W":1875}[tf]||5;
+  const eta=mins>=375?`${Math.max(1,Math.round(bars*mins/375*0.7))}–${Math.max(2,Math.round(bars*mins/375*1.5))} sessions`:`${Math.max(5,Math.round(bars*mins*0.7))}–${Math.max(10,Math.round(bars*mins*1.5))} min`;
+  const vols=D.map(k=>k[5]||0), avg=vols.slice(-21,-1).reduce((a,b)=>a+b,0)/20; let vi=bi; for(let i=Math.max(0,n-5);i<n;i++) if(vols[i]>vols[vi]) vi=i;
+  const vr=avg>0?+(vols[vi]/avg).toFixed(1):null;
+  return {ok:true,bi,bars,eta,vi,vr,avg,cur:vols[n-1],down:!bull,atr}; }
+function patAIPanels(D,p,J,tf){ const bull=(p.side||"CE")==="CE", n=D.length, C=D.map(k=>k[4]); const ema=(m)=>{ const a=2/(m+1); let e=null; return C.map(v=>e=e==null?v:v*a+e*(1-a)); };
+  const e9=ema(9), e21=ema(21), last=C[n-1]; let vw=null; { let pv=0,vv=0; const day=String(D[n-1][6]||""); D.forEach(k=>{ if(String(k[6]||"")===day){ pv+=(k[2]+k[3]+k[4])/3*(k[5]||1); vv+=(k[5]||1);} }); vw=vv?pv/vv:null; }
+  const dl=C.slice(-15).map((v,i,a)=>i?v-a[i-1]:0), up=dl.filter(x=>x>0).reduce((a,b)=>a+b,0), dn=-dl.filter(x=>x<0).reduce((a,b)=>a+b,0), rsi=dn>0?100-100/(1+up/dn):100;
+  const trig=["BREAKOUT","EXTENDED"].includes(p.status);
+  const ck=[[bull?"Resistance breakout confirmed":"Support breakdown confirmed",trig],[bull?"Strong buying momentum (EMA 9 > 21)":"High selling momentum (EMA 9 < 21)",bull?e9[n-1]>e21[n-1]:e9[n-1]<e21[n-1]],
+    [`Volume spike (${J&&J.vr?J.vr+"×":"–"} avg)`,!!(J&&J.vr>=1.5)],[bull?"Price above VWAP":"Price below VWAP",vw==null||(bull?last>vw:last<vw)],[`RSI ${rsi.toFixed(0)} in the ${bull?"buy":"sell"} zone`,bull?(rsi>=52&&rsi<=78):(rsi>=22&&rsi<=48)],
+    [`Trend: ${bull?"bullish":"bearish"} (short-term)`,bull?last>e21[n-1]:last<e21[n-1]]];
+  const ok=ck.filter(c=>c[1]).length, q=Math.round((ok/ck.length*7+Math.min(3,(p.score||0)/100*3))*10)/10;
+  const act=trig&&ok>=4?(bull?"TAKE CE (BUY VIEW)":"TAKE PE (SELL VIEW)"):trig?"WAIT — confirmation weak":"WAIT — not triggered";
+  const inst=J&&J.vr>=1.8?(bull?"BUYING PRESSURE":"SELLING PRESSURE"):J&&J.vr>=1.2?"ACTIVE":"QUIET";
+  const fmt=v=>v>=1e7?(v/1e7).toFixed(2)+" Cr":v>=1e5?(v/1e5).toFixed(2)+" L":v>=1e3?(v/1e3).toFixed(1)+"K":String(Math.round(v||0));
+  const box=(t,c,h)=>`<div style="border:2px solid ${c};border-radius:10px;padding:7px 9px;background:rgba(15,23,42,.85)"><b style="color:${c}">${t}</b>${h}</div>`;
+  return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:8px;font-size:12.5px;color:#e2e8f0">
+   ${box("🕸 KRT SPIDER WEB AI — setup analysis","#a78bfa",`<div style="margin:5px 0;padding:4px 8px;border-radius:8px;background:${act.startsWith("TAKE")?(bull?"#16a34a":"#dc2626"):"#475569"};color:#fff;font-weight:900">${act.startsWith("TAKE")?"✅ ":"⏳ "}ACTION: ${act}</div>${ck.map(c=>`<div>${c[1]?"✅":"⬜"} ${esc(c[0])}</div>`).join("")}<div style="margin-top:5px;padding:4px 8px;border-radius:8px;border:2px solid #facc15;font-weight:900;color:#fde68a">🏆 Setup quality: ${q} / 10</div>`)}
+   ${box("📊 Volume analysis","#22c55e",`<div>• Current volume: <b>${fmt(J?J.cur:D[n-1][5])}</b></div><div>• Avg volume (20): <b>${fmt(J?J.avg:0)}</b></div><div>• Volume ratio (trigger candle): <b style="color:#fde68a">${J&&J.vr?J.vr+"× "+(J.vr>=1.5?"(High)":"(normal)"):"–"}</b></div><div class="hint">option OI / spread → TRADE PLAN panel (live chain)</div>`)}
+   ${box("🏦 Institutional activity (proxy)","#facc15",`<div style="margin:4px 0;text-align:center"><b style="background:${inst.includes("SELL")?"#dc2626":inst.includes("BUY")?"#16a34a":"#475569"};color:#fff;border-radius:7px;padding:2px 10px">${inst}</b></div>
+     <div>• ${J&&J.vr>=1.8?`High ${bull?"buying":"selling"} volume on the ${bull?"breakout":"breakdown"} candle`:"no unusual volume"}</div><div>• ${J&&J.vr>=1.8?(bull?"Possible institutional entry":"Possible institutional exit"):"wait for volume"}</div><div>• ${ck[1][1]?(bull?"Bullish":"Bearish")+" momentum strong":"momentum mixed"}</div><div class="hint">proxy from candle volume — no order-book data</div>`)}
+   ${J?box("🎯 Projection","#f8fafc",`<div>Range ₹${n2(p.level)} → ₹${n2(p.plan.target)}</div><div>Move ~₹${n2(Math.abs(p.plan.target-p.level))} (≈ ${(Math.abs(p.plan.target/p.level-1)*100).toFixed(1)}%)</div><div>Est. time: <b>${esc(J.eta)}</b></div><div class="hint">avg candle range ${n2(J.atr)} × ${J.bars} candles — a speed estimate, not a promise</div>`):""}</div>`; }
 let PJF="ALL";
 function patJackBlock(J){ if(!J) return ""; const T=J.today||[], H=J.history||[], R=J.record||{};
   const pnl=x=>x.pnl!=null&&x.entry?`<b class="${x.pnl>=0?"up":"dn"}" style="font-size:15px">${x.pnl>=0?"+":"−"}₹${n2(Math.abs(x.pnl))}</b><div class="hint ${x.pnl>=0?"up":"dn"}">${x.ltp&&x.entry?((x.ltp/x.entry-1)*100).toFixed(1)+"%":""}</div>`:"–";
@@ -5229,7 +5294,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v183";
+const APPV="v184";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
