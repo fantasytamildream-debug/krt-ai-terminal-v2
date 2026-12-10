@@ -775,7 +775,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v189"
+APP_VERSION = "v190"
 EVC = {"t": 0, "d": None}
 
 

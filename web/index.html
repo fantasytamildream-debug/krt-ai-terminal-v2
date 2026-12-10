@@ -1802,7 +1802,7 @@ function gokiHTML(f){
     ["Scanner",c=>esc((c.goki||{}).scanner||"")+`<div class="hint">score ${(c.goki||{}).score??"–"}</div>`],["Entry",c=>n2(c.entry)],["SL",c=>`${n2(c.sl0||c.sl)}${c.sl0&&c.sl!==c.sl0?`<div class="hint">→ ${n2(c.sl)}</div>`:""}`],
     ["T1 / T2 / T3",c=>(c.targets||[]).map(n2).join(" / ")],["LTP / Exit",c=>n2(c.exit??c.ltp)],["P/L lot",plCell],["Hit",tkCell],["Result",c=>`${statusCell(c)}${c.exit_time?`<div class="hint">${esc(String(c.exit_time).slice(5,16))}</div>`:""}`],["",pbtn]];
   return `<div class="gkhead"><h2>👑 GOKI MANNAN JACKPOT RADAR</h2>
-    <div class="hint">Scanners: <b>FINAL SCANER MASTER</b> · <b>MASTER BLASTER</b> (+ day ≥3%) · <b>DOW EARANGUM</b> (PE) · <b>CHAT HPY</b> (20-day high breakout, daily) · <b>GROK BEST ONE HOLDING</b> (weekly, 1 வாரம்–1 மாதம்) · <b>MONSTER HOLDING</b> (weekly +8%). Daily / weekly scanners entry 2:00–3:20, next-month strike, holding ₹ rules (SL ≤₹4,000 · T ₹5K/8K/12K). 🟠 = 9/9 + score ≥70 + plan OK → AI voice “எடுக்கலாம்”.</div><div class="hint">CE = உங்கள் Chartink <b>FINAL SCANER MASTER VERSION</b> (9 rules) · PE = <b>DOW EARANGUM</b> (15-min PDL fresh breakdown, red candle, volume 3×, VWAP கீழ், RSI&lt;40, price&gt;50, vol&gt;5L, mcap&gt;1000). ஒவ்வொரு 15-min candle முடிந்ததும் scan → analysis score (scanner match · 15m volume / institution proxy · futures OI build-up · NIFTY direction · RS · VWAP தூரம் · candle · room) → <b>top 3</b>.</div>
+    <div class="hint">Scanners: <b>FINAL SCANER MASTER</b> · <b>MASTER BLASTER</b> (+ day ≥3%) · <b>DOW EARANGUM</b> (PE) · <b>🆕 PPPP</b> (CE, 5-min breakout: prev 5m high + VWAP + volume 1.5× + EMA 9/21 + RSI 55–80 · 15m VWAP + RSI&gt;55 · daily EMA 20/50 trend · day +0.2…+5%) · <b>CHAT HPY</b> (20-day high breakout, daily) · <b>GROK BEST ONE HOLDING</b> (weekly, 1 வாரம்–1 மாதம்) · <b>MONSTER HOLDING</b> (weekly +8%). Daily / weekly scanners entry 2:00–3:20, next-month strike, holding ₹ rules (SL ≤₹4,000 · T ₹5K/8K/12K). 🟠 = 9/9 + score ≥70 + plan OK → AI voice “எடுக்கலாம்”.</div><div class="hint">CE = உங்கள் Chartink <b>FINAL SCANER MASTER VERSION</b> (9 rules) · PE = <b>DOW EARANGUM</b> (15-min PDL fresh breakdown, red candle, volume 3×, VWAP கீழ், RSI&lt;40, price&gt;50, vol&gt;5L, mcap&gt;1000). ஒவ்வொரு 15-min candle முடிந்ததும் scan → analysis score (scanner match · 15m volume / institution proxy · futures OI build-up · NIFTY direction · RS · VWAP தூரம் · candle · room) → <b>top 3</b>.</div>
     <div class="cb-stats" style="margin-top:8px"><span class="cb-stat">Scan ${esc((G||{}).time||"–")}${(G||{}).done?` → ready ${esc(G.done)} (${G.secs}s)`:""}${((LAST_S||{}).goki_run||{}).running?' · <b class="up">🔄 இப்போ scan ஓடுது…</b>':""}</span><span class="cb-stat up">CE 9/9: ${(G||{}).ce??0}</span><span class="cb-stat dn">PE 9/9: ${(G||{}).pe??0}</span>
      <span class="cb-stat">Calls ${all.length} · Win ${wins}/${done.length}</span><span class="cb-stat ${tnet>=0?'up':'dn'}">இன்று ${tnet>=0?"+":"−"}₹${n2(Math.abs(tnet))}</span><span class="cb-stat ${net>=0?'up':'dn'}">மொத்தம் ${net>=0?"+":"−"}₹${n2(Math.abs(net))}</span></div></div>
    <h2 class="sec">🎯 Radar — Top 3 setups</h2>
@@ -2230,13 +2230,30 @@ function tfPlan(D,tf,h){ const n=D.length; if(n<25) return null; const C=D.map(k
     label:now?`${side==="CE"?"🟢 BUY CE":"🔴 BUY PE"} — இப்போ (${tf})`:`${side==="CE"?"🟢 CE READY ↑":"🔴 PE READY ↓"} ₹${n2(entry)} break (${tf})`}; }
 /* option panel: strikes (near expiry, live premium + model delta) → click a strike → its premium SL / T1–T5 for the plan of the timeframe on screen */
 const HOPT={}, HPL={};
-function hOptPanel(h,id){ const pl=HPL[id]; if(!pl) return ""; const it=h.intra||{}, o=((it.options||{})[pl.side])||(it.side===pl.side?it.option:null)||{}, S=(o.strikes||[]).filter(x=>x.ltp);
-  if(!S.length) return `<div class="hint" style="margin-top:4px">🎯 ${pl.side} option strikes: live premium இல்லை (market நேரத்துல வரும்)</div>`;
+function hOptCalc(h,id){ const pl=HPL[id]; if(!pl) return null; const it=h.intra||{}, o=((it.options||{})[pl.side])||(it.side===pl.side?it.option:null)||{}, S=(o.strikes||[]).filter(x=>x.ltp);
+  if(!S.length) return {pl,o,S};
   const pick=S.find(x=>x.strike===HOPT[id])||S.find(x=>o.sel&&x.strike===o.sel.strike)||S.find(x=>x.atm)||S[0];
   const dl=Math.abs(pick.delta||0.5), R=Math.abs(pl.entry-pl.stop), shift=pl.now?0:Math.abs(pl.entry-pl.px);
   const e=+(pick.ltp+(pl.now?0:dl*shift)).toFixed(2), sl=+Math.max(e-dl*R,e*0.5).toFixed(2), T=pl.targets.map(t=>+(e+dl*Math.abs(t-pl.entry)).toFixed(2));
   const lot=pick.lot||0, risk=Math.round((e-sl)*lot), pr=T.map(t=>Math.round((t-e)*lot));
   const bad=risk>2500?`⛔ 1 lot risk ₹${n2(risk)} > ₹2,500 — தூர OTM strike தேர்வு பண்ணுங்க`:pr[0]<1000?`⛔ T1 லாபம் ₹${n2(pr[0])} < ₹1,000 — ITM / ATM strike பாருங்க`:"";
+  return {pl,o,S,pick,dl,e,sl,T,lot,risk,pr,bad}; }
+/* v190 the top box + Trade view follow the timeframe on screen */
+function hSync(h,id){ const c=hOptCalc(h,id); if(!c||!c.pl) return; const pl=c.pl, ce=pl.side==="CE", col=ce?"#16a34a":"#dc2626";
+  const tv=$("htv_"+id); if(tv) tv.innerHTML=`<b style="background:${col};color:#fff;border-radius:8px;padding:2px 10px">${esc(pl.label)}</b>`;
+  const bx=$("hsim_"+id); if(!bx) return;
+  const L=[`⏱ ${pl.tf} chart plan: ${pl.label}`,`🎯 Underlying: Entry ₹${n2(pl.entry)} · SL ₹${n2(pl.stop)} · T1–T5 ₹${pl.targets.map(n2).join(" · ₹")}`];
+  if(c.pick) L.push(c.bad?c.bad:`👉 ${pl.now?"இப்போ வாங்கு":"break ஆனதும் வாங்கு"}: ${h.symbol} ${n2(c.pick.strike)} ${pl.side} (${c.o.expiry||""}) — entry ≈ ₹${n2(c.e)} · SL ₹${n2(c.sl)} · T1 ₹${n2(c.T[0])} (+₹${n2(c.pr[0])}) · T3 ₹${n2(c.T[2])} (+₹${n2(c.pr[2])}) · risk ₹${n2(c.risk)}`);
+  else L.push(`👉 ${pl.side} strike: market நேரத்துல live premium வந்ததும் வரும்`);
+  L.push(pl.tf==="1D"?"📅 Hold: 2–7 நாள் (daily)":`📅 Intraday — 3:20 PM-க்குள் exit · timeframe மாத்தினா இந்த plan மாறும்`);
+  bx.innerHTML=`<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;align-items:center"><b style="font-size:17px">💬 சுருக்கமா — ${pl.tf} chart படி என்ன பண்ணணும்?</b><b style="font-size:19px;background:${col};color:#fff;border-radius:10px;padding:2px 14px">${esc(pl.label)}</b></div>
+   ${L.map((l,i)=>`<div style="font-size:${i===0?15.5:14.5}px;margin-top:4px;${i===0?"font-weight:800":""}">${esc(l)}</div>`).join("")}
+   <details style="margin-top:4px"><summary class="hint">📜 5 வருட swing / history பார்வை</summary>${(h.simple||[]).map(l=>`<div style="font-size:13px">${esc(l)}</div>`).join("")}</details>`;
+  bx.style.borderColor=ce?"#22c55e":"#ef4444"; bx.style.background=ce?"rgba(34,197,94,.10)":"rgba(239,68,68,.10)"; }
+function hOptPanel(h,id){ const c=hOptCalc(h,id); if(!c) return ""; const pl=c.pl, o=c.o, S=c.S;
+  setTimeout(()=>hSync(h,id),0);
+  if(!S.length) return `<div class="hint" style="margin-top:4px">🎯 ${pl.side} option strikes: live premium இல்லை (market நேரத்துல வரும்)</div>`;
+  const {pick,dl,e,sl,T,lot,risk,pr,bad}=c;
   return `<div style="margin-top:6px;border:2px solid ${pl.side==="CE"?"#22c55e":"#ef4444"};border-radius:12px;padding:8px">
    <b>🎯 Option strike — ${esc(h.symbol)} ${pl.side} · ${esc(o.expiry||"")} <small class="hint">(${pl.tf} plan-க்கு — timeframe மாத்தினா targets மாறும்)</small></b>
    <div style="display:flex;flex-wrap:wrap;gap:4px;margin:5px 0">${S.map(x=>`<button class="pickbtn" style="padding:2px 9px;${x.strike===pick.strike?"background:#facc15;color:#0f172a":""}" onclick="HOPT['${id}']=${x.strike};const e_=$('hop_${id}');if(e_)e_.innerHTML=hOptPanel(HJC['${esc(h.symbol)}'],'${id}')">${n2(x.strike)}${x.atm?" ATM":""} · ₹${n2(x.ltp)}</button>`).join("")}</div>
@@ -2254,7 +2271,8 @@ function hChartDaily(h,id){ const K=(h.candles||[]).map(k=>[k[0],k[1],k[2],k[3],
   const p=h.plan||{}, L=histLines(h.symbol);
   if(p.entry) L.push({v:p.entry,c:"#facc15",t:p.mode==="break"?(p.side==="CE"?"Breakout":"Breakdown"):"ENTRY"},{v:p.stop,c:"#ef4444",t:"Stop"});
   (p.targets||[]).forEach((t,i)=>L.push({v:t,c:"#22c55e",t:"T"+(i+1)}));
-  const pl5=p.entry?{side:p.side,entry:p.entry,stop:p.stop,targets:p.t5||p.targets,now:h.decision===p.side,px:h.px,tf:"1D"}:null, bx=hPosBox(pl5,K.length,"📜 swing (daily) plan");
+  const pl5=p.entry?{side:p.side,entry:p.entry,stop:p.stop,targets:p.t5||p.targets,now:h.decision===p.side,px:h.px,tf:"1D",
+    label:h.decision===p.side?`${p.side==="CE"?"🟢 BUY CE":"🔴 BUY PE"} — இப்போ (1D)`:`${p.side==="CE"?"🟢 CE READY ↑":"🔴 PE READY ↓"} ₹${n2(p.entry)} close (1D)`}:null, bx=hPosBox(pl5,K.length,"📜 swing (daily) plan");
   HPL[id]=pl5;
   const ov0=hOverlay(h,K), ov=(...a)=>ov0(...a)+bx(...a), bk=hBlock(...hDailyBlock(h));
   return advChart(id,K,{key:"h"+h.symbol+h.asof,daily:true,clean:true,sym:h.symbol,_hz:1,lines:L,overlay:(...a)=>ov(...a)+bk(...a),bars:120,padR:28,want:pl5?[pl5.stop,...(pl5.targets||[]).slice(0,3)]:[]})
@@ -2298,9 +2316,9 @@ function hCardHTML(h,id){ if(!h) return `<div class="hint">⏳ historical data �
     <div><div class="hint">Pattern</div><b>${pat?esc(pat.name)+" · "+esc(pat.status||""):"இல்லை"}</b></div>
     <div><div class="hint">Trend</div><b class="${S.trend==="UPTREND"?"up":S.trend==="DOWNTREND"?"dn":""}">${esc(S.trend||"–")}</b></div>
     <div><div class="hint">Bias (D/W/M)</div><b class="${bull>bear?"up":bear>bull?"dn":""}">${bull>bear?"Bullish":bear>bull?"Bearish":"Neutral"}</b></div>
-    <div><div class="hint">Trade view (இன்று)</div>${h.intra?`<b style="background:${h.intra.side==="CE"?"#16a34a":"#dc2626"};color:#fff;border-radius:8px;padding:2px 10px">${esc(h.intra.label)}</b>`:hDec(h.decision)}</div></div>
+    <div><div class="hint">Trade view (chart timeframe)</div><span id="htv_${id}">${h.intra?`<b style="background:${h.intra.side==="CE"?"#16a34a":"#dc2626"};color:#fff;border-radius:8px;padding:2px 10px">${esc(h.intra.label)}</b>`:hDec(h.decision)}</span></div></div>
    ${(h.why||[]).length?`<div style="margin-top:4px;font-size:13px">👉 ${h.why.map(esc).join(" · ")}</div>`:""}
-   ${hSimple(h)}
+   <div id="hsim_${id}" style="margin-top:8px;border:3px solid #475569;border-radius:14px;padding:10px 12px">${hSimple(h)}</div>
    ${hChart(h,id)}
    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
     ${box("🎯 Trade Plan (Conditional)","#22c55e",`${p.trigger?kv("Trigger",esc(p.trigger),"up"):kv("Entry",`₹${n2(p.entry)}`)}${kv(p.side+" Target",(p.targets||[]).map(n2).map(v=>"₹"+v).join(" / "),"up")}${kv("Stoploss",`₹${n2(p.stop)} <small class="hint">(${p.risk_pct}%)</small>`,"dn")}${kv("R:R",`1 : ${p.rr} (T2 1 : ${p.rr_t2})`)}${kv("Holding",esc(p.hold||"–"))}${kv("Invalidation",`₹${n2(p.invalid)}`,"dn")}`)}
@@ -5614,7 +5632,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v189";
+const APPV="v190";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

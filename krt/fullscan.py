@@ -1748,7 +1748,7 @@ def run_movers(ag, inst, live_q, res, now, live):
 
 
 def run_goki(ag, inst, universe, bu_tag, nret, now, session, live, el, res):
-    """👑 GOKI MANNAN JACKPOT RADAR — FINAL SCANER MASTER (CE) + DOW EARANGUM (PE) → analysis score → top 3 + calls."""
+    """👑 GOKI MANNAN JACKPOT RADAR — FINAL SCANER MASTER (CE) + DOW EARANGUM (PE) + 🆕 PPPP (CE) → analysis score → top 3 + calls."""
     from .goki import scan as goki_scan, STATE as GST
     from .calls import rupee_plan, add_goki
     npct = next((x.get("pct") for x in res.get("index") or [] if x.get("index") == "NIFTY"), 0) or 0
@@ -1790,8 +1790,9 @@ def run_goki(ag, inst, universe, bu_tag, nret, now, session, live, el, res):
         # V8 accuracy upgrade (பழைய 29% win): 9/9 கட்டாயம் · score ≥70 · 15m volume ≥2× · NIFTY எதிர் இல்லை · VWAP-ல் இருந்து ≤1 ATR
         vx_ = (r.get("info") or {}).get("vol_x") or 0
         nok_ = sum(1 for v_ in (r.get("rules") or {}).values() if v_)
-        if not r["full"] and not (nok_ >= 8 and r["score"] >= 80):      # v124: 8/9 allowed when the AI score is ≥80
-            r["why_not"].append(f"Scanner {nok_}/9 (need 9/9, or 8/9 with score ≥80)")
+        nr_ = len(r.get("rules") or {}) or 9
+        if not r["full"] and not (nok_ >= nr_ - 1 and r["score"] >= 80):      # v124: one rule short allowed when the AI score is ≥80
+            r["why_not"].append(f"Scanner {nok_}/{nr_} (need {nr_}/{nr_}, or {nr_ - 1}/{nr_} with score ≥80)")
         if r["score"] < 70:
             r["why_not"].append(f"Score {r['score']} < 70")
         if not r.get("hold") and vx_ < 2:

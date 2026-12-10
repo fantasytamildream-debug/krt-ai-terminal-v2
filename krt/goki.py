@@ -44,6 +44,56 @@ def dow_rules(df15, session, now, pdl, ltp, day_vol):
     return {k: bool(x) for k, x in rules.items()}, info
 
 
+def _vwap_today(df, session):
+    t = df[df.index.normalize() == pd.Timestamp(session)]
+    if not len(t):
+        return None
+    tp = (t["high"] + t["low"] + t["close"]) / 3
+    return float((tp * t["volume"]).sum() / max(t["volume"].sum(), 1))
+
+
+def pppp_rules(df5, session, now, dd):
+    """v190 🆕 PPPP (Chartink screener pppp-587, futures segment, CE) — 15 rules, completed 5-min candles only:
+    daily close > EMA50 · EMA20 > EMA50 · 15m close > 15m VWAP · 15m RSI(14) > 55 · 5m close > previous 5m high · 5m close > VWAP ·
+    green 5m candle · 5m volume > 1.5 × SMA20(volume) of the previous candles · 5m EMA9 > EMA21 · 55 < 5m RSI < 80 ·
+    day +0.2 % … +5 % · yesterday's 20-day avg volume > 2 lakh · price > 100."""
+    df = df5[df5.index + pd.Timedelta(minutes=5) <= now]
+    if len(df) < 40 or dd is None or len(dd) < 55:
+        return None
+    if not len(df[df.index.normalize() == pd.Timestamp(session)]):
+        return None
+    c, o, h, v = df["close"].values, df["open"].values, df["high"].values, df["volume"].values
+    m15 = df.resample("15min", offset="15min").agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}).dropna()
+    c15 = m15["close"].values
+    dc = dd["close"].values
+    e50, e20 = ema(dc, 50)[-1], ema(dc, 20)[-1]
+    vw5, vw15 = _vwap_today(df, session), _vwap_today(m15, session)
+    r5, r15 = rsi(c)[-1], rsi(c15)[-1]
+    vs = float(np.mean(v[-21:-1])) if len(v) > 21 else 0
+    e9, e21 = ema(c, 9)[-1], ema(c, 21)[-1]
+    dv20 = float(np.mean(dd["volume"].values[-21:-1]))
+    pc = dc[-2]
+    rules = {"Daily close > EMA 50": dc[-1] > e50,
+             "Daily EMA 20 > EMA 50": e20 > e50,
+             "15m close > 15m VWAP": bool(vw15) and c15[-1] > vw15,
+             "15m RSI > 55": r15 > 55,
+             "5m close > previous 5m high": c[-1] > h[-2],
+             "5m close > 5m VWAP": bool(vw5) and c[-1] > vw5,
+             "5m green candle": c[-1] > o[-1],
+             "5m volume > 1.5 × SMA20": bool(vs) and v[-1] > 1.5 * vs,
+             "5m EMA 9 > EMA 21": e9 > e21,
+             "5m RSI 55–80": 55 < r5 < 80,
+             "Day +0.2 % … +5 %": pc * 1.002 < dc[-1] < pc * 1.05,
+             "20-day avg volume > 2 lakh": dv20 > 200000,
+             "Price > 100": dc[-1] > 100}
+    bar = df.iloc[-1]
+    rng = float(bar["high"] - bar["low"]) or 1e-9
+    info = {"vwap": round(vw5 or 0, 2), "rsi5": round(float(r5), 1), "rsi15": round(float(r15), 1), "bar": str(df.index[-1])[11:16],
+            "vol_x": round(float(v[-1] / vs), 2) if vs else 0, "body": round(abs(float(bar["close"] - bar["open"])) / rng, 2),
+            "hi15": float(bar["high"]), "lo15": float(bar["low"])}
+    return {k: bool(x) for k, x in rules.items()}, info
+
+
 def analyse(r, side, bu_tag, nifty_pct, nret, f, lv, edge=None):
     """Rule-based 'AI analysis' → score 0–100 + checklist."""
     ce = side == "CE"
@@ -137,6 +187,37 @@ def scan(ag, inst, C, universe, bu_tag, nifty_pct, nret, now, session, live, eli
         r = {"symbol": u["symbol"], "side": "PE", "scanner": "DOW EARANGUM", "price": u["ltp"], "pct": u["pct"],
              "vol_ratio": u["vol_ratio"], "rules": res[0], "info": res[1]}
         out.append(analyse(r, "PE", bu_tag, nifty_pct, nret, f, lv))
+    # 🆕 PPPP (Chartink pppp-587, CE) — daily pre-filter first, then 5-min candles for the best few
+    pc_ = []
+    for u in universe:
+        if u["ltp"] <= 100 or not (0.2 < (u.get("pct") or 0) < 5):
+            continue
+        dd = _daily_df(bars_.get(u["symbol"]), u)
+        if dd is None or len(dd) < 55:
+            continue
+        dcl = dd["close"].values
+        if not (dcl[-1] > ema(dcl, 50)[-1] and ema(dcl, 20)[-1] > ema(dcl, 50)[-1]):
+            continue
+        if float(np.mean(dd["volume"].values[-21:-1])) <= 200000:
+            continue
+        pc_.append((u, dd))
+    pc_.sort(key=lambda x: -(x[0].get("vol_ratio") or 0))
+    t5 = (pd.Timestamp(session) - pd.tseries.offsets.BDay(2)).normalize() + pd.Timedelta(hours=9, minutes=15)
+    for u, dd in pc_[:max_15m]:
+        tok = inst["eq"].get(u["symbol"])
+        try:
+            df5 = ag.candles("NSE", tok, "FIVE_MINUTE", t5, end)
+        except Exception:
+            continue
+        if df5 is None or df5.empty:
+            continue
+        res = pppp_rules(df5, session, end, dd)
+        if not res or sum(res[0].values()) < len(res[0]) - 1:
+            continue
+        f = feat_.get(u["symbol"]) or {}
+        r = {"symbol": u["symbol"], "side": "CE", "scanner": "PPPP", "price": u["ltp"], "pct": u["pct"],
+             "vol_ratio": u["vol_ratio"], "rules": res[0], "info": res[1]}
+        out.append(analyse(r, "CE", bu_tag, nifty_pct, nret, f, lev_.get(u["symbol"]) or {}))
     # SL / targets (underlying)
     for r in out:
         atr, inf = r["atr"], r["info"]

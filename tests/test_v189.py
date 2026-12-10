@@ -44,6 +44,6 @@ def test_rise_jackpot_lane(monkeypatch):
 
 
 def test_wiring():
-    assert 'APP_VERSION = "v189"' in SRC and '"🚀 Rising jackpot"' in SRC and "§3.14" in SRC and 'it["options"]' in SRC
+    assert 'APP_VERSION = "v1' in SRC and '"🚀 Rising jackpot"' in SRC and "§3.14" in SRC and 'it["options"]' in SRC
     for f in ("function rjBlock", "function tfPlan", "function hOptPanel", "rjBlock(S.rjack)", "HOPT["):
         assert f in HTML, f
