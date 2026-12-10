@@ -43,6 +43,7 @@ def test_track_prem():
 
 def test_pattern_jackpot_scan(monkeypatch):
     monkeypatch.setitem(S.PJ_CFG, "min_t1", 0)
+    monkeypatch.setitem(S.PJ_CFG, "calls", True)
     monkeypatch.setitem(S.PJ_CFG, "min_prem", 0)
     monkeypatch.setitem(S.PJ_CFG, "open_after", "09:15")
     monkeypatch.setattr(S, "pj_gate", lambda *a, **k: [])

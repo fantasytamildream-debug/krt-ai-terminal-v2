@@ -775,7 +775,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v188"
+APP_VERSION = "v189"
 EVC = {"t": 0, "d": None}
 
 
@@ -2478,11 +2478,24 @@ def hist_card(sym, opt=True):
                 skip = (not sel.get("ltp")) or (sel.get("risk") or 9e9) > 2500
                 t1p = round(((sel.get("targets") or [0])[0] - (sel.get("ltp") or 0)) * (sel.get("lot") or 0))
                 small = t1p < 1000
-                it["option"] = {"expiry": o["expiry"], "sel": sel, "t1p": t1p,
+                it["option"] = {"expiry": o["expiry"], "sel": sel, "t1p": t1p, "expiries": o.get("expiries"),
+                                "strikes": [{k: x.get(k) for k in ("strike", "ltp", "delta", "lot", "token", "exch", "contract", "atm", "itm", "spread", "oi")}
+                                            for x in o.get("strikes") or []],
                                 "decision": "SKIP TRADE" if skip else ("SMALL" if small else ("BUY NOW" if it["now"] else "READY")),
                                 "why": ("1 lot risk ₹2,500-க்கு மேல் — SKIP" if skip else f"T1 லாபம் ₹{t1p:,} < ₹1,000 — worth இல்லை" if small else o.get("why"))}
         except Exception as e:
             it["option"] = {"decision": "NO OPTION", "why": str(e)[:80]}
+        it["options"] = {it["side"]: it.get("option")}
+        try:                                           # v189: the other side's strikes too — a timeframe can point the other way
+            os_ = "PE" if it["side"] == "CE" else "CE"
+            sg2 = 1 if os_ == "CE" else -1
+            st2 = r["px"] - sg2 * (it.get("atr15") or r["px"] * 0.003)
+            o2 = pat_option_plan(sym, os_, r["px"], st2, r["px"] + sg2 * 2 * abs(r["px"] - st2), status="FORMING", near=True)
+            if o2.get("ok"):
+                it["options"][os_] = {"expiry": o2["expiry"], "sel": o2["sel"], "strikes": [{k: x.get(k) for k in ("strike", "ltp", "delta", "lot", "token", "exch",
+                                      "contract", "atm", "itm", "spread", "oi")} for x in o2.get("strikes") or []]}
+        except Exception:
+            pass
     r["simple"] = hist_simple(r)
     HIX["card"][sym] = (time.time(), r)
     return r
@@ -2502,6 +2515,23 @@ def _t5(entry, stop, side, zones_mid, k=(1.0, 1.6, 2.2, 3.0, 4.0)):
     while len(T) < 5:
         T.append(T[-1] + sg * R)
     return [round(t, 2) for t in sorted(T, key=lambda z: sg * z)[:5]]
+
+
+def _t5r(entry, stop, side, mids, mult=(1.0, 1.5, 2.0, 2.5, 3.0)):
+    """v189 intraday T1–T5 = 1R · 1.5R · 2R · 2.5R · 3R; a historical zone within ±0.3 R of a target replaces it (price reacts there).
+    Never a daily zone 10 R away (SENSEX T1 ₹76,975 bug)."""
+    R = abs(entry - stop)
+    sg = 1 if side == "CE" else -1
+    out = []
+    for m in mult:
+        t = entry + sg * R * m
+        z = [v for v in mids if abs(v - t) <= 0.3 * R and sg * (v - entry) >= 0.8 * R]
+        if z:
+            t = min(z, key=lambda v: abs(v - t))
+        if out and sg * (t - out[-1]) < 0.3 * R:
+            t = out[-1] + sg * 0.5 * R
+        out.append(round(t, 2))
+    return out
 
 
 def hist_intra(sym, d, px):
@@ -2550,6 +2580,8 @@ def hist_intra(sym, d, px):
         stop = (entry - 1.2 * a15) if side == "CE" else (entry + 1.2 * a15)
     if sg * (entry - stop) < 0.6 * a15:
         stop = entry - sg * 0.6 * a15
+    if sg * (entry - stop) > 1.5 * a15:                # v189: intraday stop never wider than 1.5 × 15-min ATR (SENSEX had a 0.9 % stop)
+        stop = entry - sg * 1.5 * a15
     mids = []
     try:
         from krt import histintel as _HI
@@ -2558,7 +2590,7 @@ def hist_intra(sym, d, px):
     except Exception:
         pass
     mids += [v for v in (pdh, pdl) if v]
-    T = _t5(entry, stop, side, mids)
+    T = _t5r(entry, stop, side, mids)
     return {"side": side, "now": now, "entry": round(entry, 2), "stop": round(stop, 2), "targets": T, "pct": round(pct, 2), "pdh": pdh, "pdl": pdl,
             "hh": round(hh, 2), "ll": round(ll, 2), "atr15": round(a15, 2), "why": why, "trend15": "DOWN" if dn else "UP" if up else "RANGE",
             "trigger": None if now else f"₹{entry:,.2f} {'மேல' if side == 'CE' else 'கீழ'} 15-min close",
@@ -2816,7 +2848,8 @@ PJ = {"t": 0, "qt": 0, "busy": False, "list": [], "day": None, "scan": [], "time
 PJ_CFG = {"score": 85, "rr": 2.0, "dist": 1.5, "since": 2, "vol": 1.5, "day_max": 8, "every": 300,
           # v188 quality gate (from the 10–12-Dec losses: micro patterns, RSI-exhausted chases, ₹2 premiums, same stock twice, against NIFTY)
           "open_after": "09:45", "mv_stk": 0.6, "mv_idx": 0.25, "room_stk": 0.35, "room_idx": 0.15, "stop_stk": 0.3, "stop_idx": 0.12,
-          "rsi_ce_max": 72, "rsi_pe_min": 28, "min_prem": 5.0, "min_t1": 1000, "zone_room": 0.4}
+          "rsi_ce_max": 72, "rsi_pe_min": 28, "min_prem": 5.0, "min_t1": 1000, "zone_room": 0.4,
+          "calls": False, "ready_alerts": False}        # v189: owner — pattern jackpot calls OFF (too many losses); patterns still shown
 
 
 def pj_gate(r, ck, have_syms):
@@ -2919,7 +2952,7 @@ def pat_intraday_scan():
                 vr = round(float(np.max(v[-k:])) / avg, 2) if avg > 0 else None
                 px = float(df["close"].iloc[-1])
                 agree = dly is None or (px >= dly if side == "CE" else px <= dly)
-                jack = (hm >= "09:30" and not _spider_paused("jackpot") and p["status"] == "BREAKOUT" and k <= PJ_CFG["since"] and 0 <= p["dist"] <= PJ_CFG["dist"] and p["score"] >= PJ_CFG["score"]
+                jack = (PJ_CFG.get("calls", True) and hm >= "09:30" and not _spider_paused("jackpot") and p["status"] == "BREAKOUT" and k <= PJ_CFG["since"] and 0 <= p["dist"] <= PJ_CFG["dist"] and p["score"] >= PJ_CFG["score"]
                         and (p["plan"].get("rr") or 0) >= PJ_CFG["rr"] and (vr is None or vr >= PJ_CFG["vol"]) and agree)
                 r = {"sym": sym, "tf": tf, "name": p["name"], "side": side, "status": p["status"], "dist": p["dist"], "score": p["score"],
                      "level": p["level"], "stop": p["plan"]["stop"], "target": p["plan"]["target"], "rr": p["plan"].get("rr"), "since": p.get("since"),
@@ -2965,6 +2998,8 @@ def pat_intraday_scan():
         txt = (f"⏳ GET READY · 🕒 {hm} · {r['sym']} {r['name']} ({r['tf']}) — {abs(r['dist'])}% from {'breakout' if r['side'] == 'CE' else 'breakdown'} ₹{r['level']}. "
                f"5-min candle ₹{r['level']} {'மேல' if r['side'] == 'CE' else 'கீழ'} close ஆனா {r['side']} buy · SL ₹{r['stop']} (underlying) · target ₹{r['target']}. "
                f"Close இல்லாம entry வேண்டாம். 📊 {ck_.get('text')}")
+        if not PJ_CFG.get("ready_alerts", True):
+            continue
         try:
             from krt.notify import both as _nb
             _nb(txt, f"pjr|{day}|{rk}", False)
@@ -5940,6 +5975,102 @@ def spider_best(d, allc, tri, elite, day, hm, mo):
                     "same stop · 1-lot risk ≤ ₹2,500 · R:R ≥ 1.5 · duplicates merged · ranked by confidence (chart · R:R · profit ₹2–6k · record · freshness)"}
 
 
+RJ = {"day": None, "list": [], "seen": {}, "t": 0, "why": {}}
+RJ_CFG = {"late": 8.0, "risk": 2500, "min_t1": 1000, "day_max": 6, "chart_min": 5}
+
+
+def rise_jackpot(d, day, hm, mo):
+    """v189 🚀🎰 RISING JACKPOT → Spider call. A 'Rising now' card the AI marked JACKPOT CHANCE (strong / burst premium, real lots traded,
+    with the market, not late) gets Spider's full 5-min chart analysis (7 checks); ≥ 5/7 + 1-lot risk ≤ ₹2,500 + T1 pays ≥ ₹1,000 →
+    a Spider call (top box + alert + record). Tracked on live premium like every Spider call."""
+    if RJ["day"] != day:
+        RJ.update(day=day, list=[x for x in (d.get("spider_rise") or []) if x.get("date") == day], seen={}, why={})
+    try:
+        from krt import riser as RS_
+        live = RS_.STATE.get("live") or []
+    except Exception:
+        live = []
+    have = {(x["symbol"], x["side"]) for x in RJ["list"]}
+    new = []
+    for r in live:
+        if not r.get("jackpot") or r.get("ai_against"):
+            continue
+        k = (r.get("symbol"), r.get("side"))
+        if k in have or len(RJ["list"]) + len(new) >= RJ_CFG["day_max"]:
+            continue
+        if (r.get("exch") or "") != "MCX" and not mo:
+            continue
+        rid = f"{r.get('symbol')}|{r.get('side')}|{r.get('strike')}"
+        if time.time() - RJ["seen"].get(rid, 0) < 60:
+            continue
+        RJ["seen"][rid] = time.time()
+        why = []
+        fe = r.get("from_entry") or 0
+        if fe > RJ_CFG["late"]:
+            why.append(f"late +{fe:.0f}%")
+        try:
+            ltp, lot = float(r.get("ltp") or 0), float(r.get("lot") or 0)
+            sl = float(r.get("sl") or 0)
+        except Exception:
+            continue
+        if not ltp or not lot:
+            continue
+        if not sl or sl >= ltp:
+            sl = round(ltp * 0.8, 2)
+        risk = (ltp - sl) * lot
+        if risk > RJ_CFG["risk"]:
+            sl2 = round(ltp - RJ_CFG["risk"] / lot, 2)                  # tighten to the ₹2,500 cap if that is still ≥ 10 % below
+            if sl2 <= ltp * 0.9:
+                sl, risk = sl2, RJ_CFG["risk"]
+            else:
+                why.append(f"1-lot risk ₹{risk:,.0f} > ₹2,500")
+        R = ltp - sl
+        T = [round(ltp + R * m, 2) for m in (1.5, 2.5, 3.5)]
+        if r.get("t1") and float(r["t1"]) >= ltp + 1.2 * R:
+            T[0] = round(float(r["t1"]), 2)
+        t1p = (T[0] - ltp) * lot
+        if t1p < RJ_CFG["min_t1"]:
+            why.append(f"T1 லாபம் ₹{t1p:,.0f} < ₹1,000")
+        ck = {}
+        if not why:
+            ck = spider_chart(r.get("symbol"), r.get("side"))
+            if (ck.get("ok") or 0) < RJ_CFG["chart_min"]:
+                why.append(f"chart {ck.get('ok')}/7 — full analysis confirm இல்லை")
+        if why:
+            RJ["why"][rid] = {"time": hm, "why": " · ".join(why)}
+            continue
+        x = {"id": f"{day}|RJ|{rid}", "date": day, "time": hm, "symbol": r.get("symbol"), "side": r.get("side"), "strike": r.get("strike"),
+             "expiry": r.get("expiry"), "token": str(r.get("token")), "exch": r.get("exch"), "contract": r.get("contract"), "lot": int(lot),
+             "entry": round(ltp, 2), "sl": sl, "sl0": sl, "targets": T, "status": "OPEN", "ltp": ltp, "pnl": 0, "risk": round(risk),
+             "lots3m": r.get("lots3m"), "src_rise": r.get("source"), "chart": ck.get("text"), "ai": r.get("ai"), "seg": "MCX" if r.get("exch") == "MCX" else "OPT"}
+        new.append(x)
+    ch = False
+    from krt import spider as SP
+    if new:
+        RJ["list"].extend(new)
+        ch = True
+        for x in new:
+            txt = (f"🚀🎰 மனன், RISING JACKPOT → SPIDER CALL: BUY {x['symbol']} {x['strike']:g} {x['side']} @ ₹{x['entry']} · SL ₹{x['sl']} · "
+                   f"T ₹{' / ₹'.join(str(v) for v in x['targets'])} · 1 lot risk ₹{x['risk']:,} · lots 3 min {x.get('lots3m') or '–'} · 📊 {x.get('chart')}. Paper / 1 lot.")
+            try:
+                from krt.notify import both as _nb
+                _nb(txt, f"rj|{x['id']}", True)
+            except Exception:
+                pass
+            SPD.setdefault("ext", []).append(SP._msg("rise_jackpot", txt, "good", f"rj|{x['id']}"))
+    if time.time() - RJ["t"] > 20:
+        RJ["t"] = time.time()
+        ch = _track_prem(RJ["list"], hm) or ch
+    if ch:
+        from krt.calls import STORE as _S, CALLS_LOCK as _CL
+        with _CL:
+            d["spider_rise"] = [x for x in (d.get("spider_rise") or []) if x.get("date") != day and x.get("date", "") >= str((now_ist() - pd.Timedelta(days=45)).date())] + RJ["list"]
+            _S.dirty = True
+    return {"list": RJ["list"], "why": dict(list(RJ["why"].items())[-8:]),
+            "rule": "Rising card = AI JACKPOT CHANCE (strong / burst · real lots · with market · ≤ +8 % from entry) → Spider 5-min chart ≥ 5/7 → "
+                    "1-lot risk ≤ ₹2,500 · T1 ≥ ₹1,000 / lot → call. SL 1R, T 1.5R / 2.5R / 3.5R. Paper first."}
+
+
 def spider_record(d, allc, tri):
     """v179 🕸 one box with EVERY call Spider gave: 🟠 suggestions + 🥈 high-win box calls + 🎰 pattern jackpots — date · time · entry ·
     exit · P/L (1 lot) · result, and the win ratio of each family. Simulated from tracked LTP, not broker fills."""
@@ -5963,6 +6094,10 @@ def spider_record(d, allc, tri):
         rows.append({"kind": "🎰 Pattern jackpot", "date": x.get("date"), "time": x.get("time"), "symbol": x.get("symbol"), "strike": x.get("strike"),
                      "side": x.get("side"), "entry": x.get("entry"), "sl": x.get("sl0"), "ltp": x.get("ltp"), "exit": x.get("exit"), "status": x.get("status"),
                      "pnl": x.get("pnl"), "source": f"{x.get('pattern')} · {x.get('tf')}"})
+    for x in d.get("spider_rise") or []:
+        rows.append({"kind": "🚀 Rising jackpot", "date": x.get("date"), "time": x.get("time"), "symbol": x.get("symbol"), "strike": x.get("strike"),
+                     "side": x.get("side"), "entry": x.get("entry"), "sl": x.get("sl0"), "ltp": x.get("ltp"), "exit": x.get("exit"), "status": x.get("status"),
+                     "pnl": x.get("pnl"), "source": f"Rising · {x.get('src_rise') or ''}"})
     rows.sort(key=lambda r: (str(r.get("date")), str(r.get("time"))), reverse=True)
     openS = ("OPEN", "T1 HIT", "T2 HIT", "RUNNING", "LIVE")
 
@@ -5972,7 +6107,7 @@ def spider_record(d, allc, tri):
         return {"n": len(L), "closed": len(done), "wins": w, "win": round(w / len(done) * 100) if done else None,
                 "net": round(sum(r.get("pnl") or 0 for r in done)), "open_pl": round(sum(r.get("pnl") or 0 for r in L if r.get("status") in openS))}
     day = str(now_ist().date())
-    fam = {k: agg([r for r in rows if r["kind"] == k]) for k in ("🟠 Suggested", "🥈 High-win", "🎰 Pattern jackpot")}
+    fam = {k: agg([r for r in rows if r["kind"] == k]) for k in ("🚀 Rising jackpot", "🥈 High-win", "🟠 Suggested", "🎰 Pattern jackpot")}
     return {"rows": rows[:80], "all": agg(rows), "today": agg([r for r in rows if r.get("date") == day]), "fam": fam}
 
 
@@ -6080,6 +6215,9 @@ def spider_state(force=False):
         if x["state"] in ("ENTRY", "OK"):
             ck = spider_chart(x["symbol"], x["side"])
             x["chart"] = ck.get("text")
+            if x.get("src") == "trident" and ("§3.14" in str(x.get("source")) or "§3.1" in str(x.get("source"))):
+                x["advice"] = f"🔱 Trident index strategy (live record strong) — chart {ck.get('ok')}/7 info மட்டும் · " + x["advice"]
+                continue                              # v189: §3.14 / §3.1 calls come straight through (they were reaching Spider only as DONE)
             if ck["verdict"] != "CONFIRMED":
                 x["state"] = "CHART_WAIT"
                 x["advice"] = f"⏳ chart இன்னும் confirm இல்லை ({ck.get('ok')}/7) — {x['advice']}"
@@ -6139,6 +6277,10 @@ def spider_state(force=False):
     except Exception:
         traceback.print_exc()
     try:
+        cur["rjack"] = rise_jackpot(d, day, hm_, mo)
+    except Exception:
+        traceback.print_exc()
+    try:
         _best = spider_best(d, allc, tri, elite, day, hm_, mo)
     except Exception:
         traceback.print_exc()
@@ -6186,7 +6328,7 @@ def spider_state(force=False):
     lat = sorted(x for x in lat if x >= 0)
     out = {"time": t.strftime("%H:%M:%S"), "owner": SP.OWNER, "regime": C.get("regime"), "md": C.get("md"), "prot": C.get("prot"), "acts": acts,
            "no_trade": C.get("no_trade"), "nifty_pct": MARKET.get("nifty_pct") or 0, "crash": cr, "sectors_top": srt,
-           "bestset": _best, "silver": silver, "coach": {"good": good, "avoid": avoid}, "commodity": com, "record": spider_record(d, allc, tri), "elite": sorted(elite.values(), key=lambda v: (not v["pinned"], -(v["win"] or 0))),
+           "bestset": _best, "rjack": cur.get("rjack"), "silver": silver, "coach": {"good": good, "avoid": avoid}, "commodity": com, "record": spider_record(d, allc, tri), "elite": sorted(elite.values(), key=lambda v: (not v["pinned"], -(v["win"] or 0))),
            "cands": cands[:30], "lists": {"top_ce": ce, "top_pe": pe, "early": early[:12], "reversal": rev[:10], "inst": inst[:10], "holding": hold,
                                           "jackpot": jack[:10]},
            "events": events, "event_note": SP.EVENT_NOTE, "feed": list(reversed(feed)),
@@ -6244,7 +6386,14 @@ SUG_CFG = {"per_slot": 2, "day_max": 8, "min_score": 65, "min_score_elite": 55, 
 # v180: big-lot fallback OFF (both BIG-LOT calls on 08-Dec lost) · premium must not have run > 3 % · 2-step confirmation + chart check
 
 
+SPIDER_STOP = False                                   # v189: owner — Spider keeps calling after SLs (warning only)
+
+
 def _spider_paused(fam):
+    return _spider_pause_note(fam) if SPIDER_STOP else None
+
+
+def _spider_pause_note(fam):
     """v181 loss guard: a Spider call family stops for the day after 2 stop-losses today, and ALL new Spider calls stop once today's
     closed Spider P/L is ≤ −₹3,000 (1 lot each). Protects the account on a bad day; it starts fresh tomorrow."""
     day = str(now_ist().date())

@@ -31,7 +31,8 @@ def test_conflict_no_side(monkeypatch):
     assert all(v["state"] == "SKIP" for v in out.values())
 
 
-def test_loss_guard():
+def test_loss_guard(monkeypatch):
+    monkeypatch.setattr(S, "SPIDER_STOP", True)
     day = str(S.now_ist().date())
     S.PJ["list"] = [{"date": day, "status": "SL HIT", "pnl": -700}, {"date": day, "status": "SL HIT", "pnl": -500}]
     assert "paused" in (S._spider_paused("jackpot") or "")

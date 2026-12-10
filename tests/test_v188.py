@@ -69,7 +69,7 @@ def test_intraday_reads_a_falling_day(monkeypatch):
 
 
 def test_wiring():
-    assert 'APP_VERSION = "v188"' in SRC and "def best_context" in SRC and 'T1 < ₹1,000' in SRC and "pj_gate(" in SRC
+    assert 'APP_VERSION = "v1' in SRC and "def best_context" in SRC and 'T1 < ₹1,000' in SRC and "pj_gate(" in SRC
     for f in ("function hPosBox", "function bestCtx", "JACKPOT", "padR", "o.want", "PE READY", "Trade view (இன்று)"):
         assert f in HTML, f
     assert "⏸ WAIT (${tf})" not in HTML
