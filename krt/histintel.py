@@ -126,7 +126,38 @@ def zone_stats(d, z, a, px):
             "max_fav": _r(max([v["mfe"] for v in good])) if good else None, "max_adv": _r(max([v["mae"] for v in good])) if good else None,
             "avg_days": _r(np.mean([v["days_1atr"] for v in good if v["days_1atr"] is not None]), 1) if any(v["days_1atr"] is not None for v in good) else None,
             "last": V[-1]["date"] if V else None, "dist": _r((z["mid"] - px) / px * 100), "visits": V,
-            "low_sample": len(V) < LOW_N}
+            "low_sample": len(V) < LOW_N,
+            # v192 what happened AFTER the zone broke (for the Jackpot / Danger lines)
+            "up_brk_n": len([v for v in res if v["result"] == "BREAK"]), "up_brk_ok": len([v for v in res if v["result"] == "BREAK" and not v.get("false")]),
+            "up_brk_avg": _r(np.mean([v["mfe"] for v in res if v["result"] == "BREAK"])) if any(v["result"] == "BREAK" for v in res) else None,
+            "dn_brk_n": len([v for v in sup if v["result"] == "BREAK"]), "dn_brk_ok": len([v for v in sup if v["result"] == "BREAK" and not v.get("false")]),
+            "dn_brk_avg": _r(np.mean([v["mfe"] for v in sup if v["result"] == "BREAK"])) if any(v["result"] == "BREAK" for v in sup) else None,
+            "brk_dates": [v["date"] for v in V if v["result"] == "BREAK"][-6:]}
+
+
+def key_lines(Z, px):
+    """🚀 JACKPOT LINE = nearest historical resistance above price · ⚠ DANGER LINE = nearest historical support below price, each with what
+    price did in the past AFTER a daily close beyond it (follow-through count / avg move within 10 sessions). Real visits only."""
+    above = sorted([z for z in Z if z["lo"] > px and z["touch"] >= 2], key=lambda z: z["lo"])
+    below = sorted([z for z in Z if z["hi"] < px and z["touch"] >= 2], key=lambda z: -z["hi"])
+    out = {}
+    if above:
+        z = above[0]
+        n, ok, av = z["up_brk_n"], z["up_brk_ok"], z["up_brk_avg"]
+        lvl = z["hi"]
+        txt = (f"₹{lvl:,.2f} மேல daily close ஆனா — முன்னாடி {n} முறை உடைஞ்சதுல {ok} முறை மேல தொடர்ந்தது" + (f" (10 நாள்ல சராசரி +{av}% ≈ {lvl * av / 100:,.1f} pts)" if av else "")
+               if n else f"₹{lvl:,.2f} — இதுவரை உடைக்கல; {z['reject']} முறை திருப்பி அனுப்பியது. உடைஞ்சா புது ஏற்றம் வரலாம் (history இல்லை)")
+        out["jackpot"] = {"level": lvl, "lo": z["lo"], "hi": z["hi"], "n": n, "ok": ok, "avg": av, "touch": z["touch"], "reject": z["reject"],
+                          "dates": z.get("brk_dates"), "dist": _r((lvl - px) / px * 100), "low_sample": n < 3, "text": txt}
+    if below:
+        z = below[0]
+        n, ok, av = z["dn_brk_n"], z["dn_brk_ok"], z["dn_brk_avg"]
+        lvl = z["lo"]
+        txt = (f"₹{lvl:,.2f} கீழ daily close ஆனா — முன்னாடி {n} முறை உடைஞ்சதுல {ok} முறை கீழ தொடர்ந்தது" + (f" (10 நாள்ல சராசரி −{av}% ≈ {lvl * av / 100:,.1f} pts)" if av else "")
+               if n else f"₹{lvl:,.2f} — இதுவரை உடையல; {z['bounce']} முறை bounce. உடைஞ்சா பெரிய இறக்கம் வரலாம் (history இல்லை)")
+        out["danger"] = {"level": lvl, "lo": z["lo"], "hi": z["hi"], "n": n, "ok": ok, "avg": av, "touch": z["touch"], "bounce": z["bounce"],
+                         "dates": z.get("brk_dates"), "dist": _r((px - lvl) / px * 100), "low_sample": n < 3, "text": txt}
+    return out
 
 
 def target_prob(d, z, side, targets, stop, hold=HOLD, mode="bounce"):
@@ -437,13 +468,14 @@ def analyse(sym, d, px=None, pat=None, live=None):
         for v in z["visits"][-6:]:
             if v["result"] in ("BOUNCE", "REJECT"):
                 marks.append({"date": v["date"], "px": v["px"], "kind": v["result"], "move": v["mfe"], "days": v["days_1atr"]})
+    keyl = key_lines(Z, px)
     for z in Z:
         z.pop("visits", None)
     moves = sorted(marks, key=lambda m: m["date"], reverse=True)[:6]
     out = {"symbol": sym, "px": _r(px), "last_close": _r(last), "asof": str(d.index[-1].date()), "days": len(d), "from": str(d.index[0].date()),
            "atr": _r(a), "supports": sups, "resistances": ress, "indicators": ind, "structure": st, "levels": lv, "tf": tfv, "periods": per,
            "decision": side, "breakout": brk, "why": why, "plan": plan, "tprob": tp, "plans": plans, "tprobs": tps, "lean": lean_info, "score": tot, "class": cls, "parts": parts, "marks": marks,
-           "moves": moves, "pattern": pat}
+           "moves": moves, "pattern": pat, "keylines": keyl}
     out["tamil"] = tamil(out)
     return out
 

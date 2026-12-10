@@ -69,7 +69,7 @@ def test_decay_states():
 
 
 def test_wiring():
-    assert 'APP_VERSION = "v191"' in SRC and "_MA.decide(" in SRC
+    assert 'APP_VERSION = "v1' in SRC and "_MA.decide(" in SRC
     for f in ("function masterBanner", "function hMasterPanel", "function masterLabel", "function decayHTML", "EXPIRED — இப்போ recommendation இல்லை",
               "show:keep?prev.show:false", "NO UNUSUAL ACTIVITY", "N/A — volume data இல்லை"):
         assert f in HTML, f

@@ -431,7 +431,7 @@ PIN_CONTAINS = ("mannan commodity",)          # v179: every combo that carries �
 ELITE_CFG = {"days": 30, "min_n": 5, "min_win": 60, "max_age": 90, "chase": 3.0, "max_risk": 3000, "min_t1": 1000}
 
 
-def money_gate(entry, sl, targets, lot, state, txt, cfg=None):
+def money_gate(entry, sl, targets, lot, state, txt, cfg=None, mcx=False):
     """v188 💰 a high-win call is only an ENTRY when 1 lot fits the risk cap and T1 pays ≥ ₹1,000 (COPPER lot 2,500 → ₹7,400 SL on 10-Dec)."""
     cfg = cfg or ELITE_CFG
     try:
@@ -442,6 +442,12 @@ def money_gate(entry, sl, targets, lot, state, txt, cfg=None):
     if not L or state not in ("ENTRY", "OK"):
         return state, txt
     risk, gain = abs(e - s_) * L, abs(t1 - e) * L
+    if risk > cfg["max_risk"] and mcx:                  # v192: MCX lots are big — tighten the SL to the ₹2,500 cap if ≥ 7 % room remains
+        sl2 = e - 2500 / L
+        if sl2 <= e * 0.93:
+            g2 = abs(t1 - e) * L
+            if g2 >= cfg["min_t1"]:
+                return state, f"{txt} · 🛢 SL ₹{sl2:.2f} பயன்படுத்துங்க (lot {L:g} — ₹2,500 risk cap; original SL ₹{s_:g})"
     if risk > cfg["max_risk"]:
         return "BIG_RISK", f"⛔ 1 lot SL நஷ்டம் ₹{risk:,.0f} — ₹{cfg['max_risk']:,} limit-க்கு மேல (lot {L:g}) → SKIP"
     if gain < cfg["min_t1"]:
@@ -563,7 +569,8 @@ def silver_calls(calls, tri_log, elite, day, now_hm, cfg=ELITE_CFG):
         if a > cfg["max_age"] and c.get("status") == "OPEN" and _run_pct(c.get("entry"), c.get("ltp")) > cfg["chase"]:
             continue
         s, txt = entry_advice(c.get("entry"), c.get("sl"), c.get("targets"), c.get("ltp"), c.get("status"))
-        s, txt = money_gate(c.get("entry"), c.get("sl"), c.get("targets"), c.get("lot"), s, txt, cfg)
+        s, txt = money_gate(c.get("entry"), c.get("sl"), c.get("targets"), c.get("lot"), s, txt, cfg,
+                            mcx=c.get("exch") == "MCX" or c.get("seg") in ("MCX", "COMMODITY") or "🛢" in str(c.get("source") or c.get("module") or ""))
         out.append({"id": c.get("id"), "src": "calls", "source": c.get("source_label") or c.get("source"), "symbol": c.get("symbol"),
                     "strike": c.get("strike"), "side": c.get("side"), "expiry": c.get("expiry"), "time": c.get("time"), "entry": c.get("entry"),
                     "sl": c.get("sl"), "targets": c.get("targets"), "ltp": c.get("ltp"), "lot": c.get("lot"), "risk": c.get("risk"),
@@ -575,7 +582,8 @@ def silver_calls(calls, tri_log, elite, day, now_hm, cfg=ELITE_CFG):
         if not rec:
             continue
         s, txt = entry_advice(c.get("entry"), c.get("sl"), c.get("targets"), c.get("ltp"), c.get("status"))
-        s, txt = money_gate(c.get("entry"), c.get("sl"), c.get("targets"), c.get("lot"), s, txt, cfg)
+        s, txt = money_gate(c.get("entry"), c.get("sl"), c.get("targets"), c.get("lot"), s, txt, cfg,
+                            mcx=c.get("exch") == "MCX" or c.get("seg") in ("MCX", "COMMODITY") or "🛢" in str(c.get("source") or c.get("module") or ""))
         try:
             risk = round((float(c["entry"]) - float(c["sl"])) * float(c.get("lot") or 1))
         except Exception:
@@ -760,10 +768,20 @@ def norm_src(key):
     return " ".join(re.sub(r"[^\x20-\x7e§·]", " ", str(key)).replace("·", " ").split()).lower()
 
 
+WL_MCX = {"order flow + profile", "cqsmc pro", "mannan commodity + cqsmc pro", "cqsmc pro + mannan commodity"}
+DYN_WL = set()                       # v192: commodity modules the decay monitor marks ACTIVE / IMPROVING join automatically
+
+
 def in_wl(kind, key):
     if kind == "trident":
         return str(key).lower() in WL_TRI
-    return norm_src(key) in WL_CALLS
+    k = norm_src(key)
+    if k in WL_CALLS:
+        return True
+    raw = str(key)
+    if "🛢" in raw and k in WL_MCX:      # "🛢 🥈 Order Flow + Profile" = the COMMODITY strategy (v182 never matched it)
+        return True
+    return raw in DYN_WL
 
 
 _elite_v180 = elite_sources

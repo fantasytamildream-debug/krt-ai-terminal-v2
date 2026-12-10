@@ -234,6 +234,11 @@ def optimize(calls, min_n=8):
     except Exception:
         dec = []
     STATE["opt"] = {"mods": mods, "blocks": blocks, "pink_cfg": PINK, "doctor": doc, "decay": dec}
+    try:                                                # v192: commodity strategies that are ACTIVE / IMPROVING now feed Spider high-win
+        from krt import spider as _SP
+        _SP.DYN_WL = {r["module"] for r in dec if r["status"] in ("ACTIVE", "IMPROVING") and "🛢" in str(r["module"])}
+    except Exception:
+        pass
     STATE["pink_rec"] = {k: v[-PINK["prob_look"]:] for k, v in PREC.items()}
     return STATE["opt"]
 
