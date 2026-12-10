@@ -775,7 +775,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v185"
+APP_VERSION = "v186"
 EVC = {"t": 0, "d": None}
 
 
@@ -2343,6 +2343,318 @@ def pat_option_plan(sym, side, spot, stop, target, level=None, status=None, expi
     return {"ok": True, "sym": sym, "side": side, "spot": spot, "expiries": exps, "expiry": expiry, "strikes": out, "sel": sel,
             "decision": dec, "why": why, "rule": "premium SL / targets = underlying stop / measured move × delta (model IV) · worst entry +2 % · "
                                                  "₹2,500 1-lot risk · paper first — not a promise"}
+
+
+# ═══════════════ v186 🕸 HISTORICAL INTELLIGENCE V3 · 🚀 RISING SETUPS · 📰 NEWS INTELLIGENCE ═══════════════
+HIX = {"d": {}, "card": {}, "optc": {}, "rise": {"time": None, "best": [], "watch": [], "checked": 0, "sectors": [], "note": None},
+       "busy": False}
+INDEX4 = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
+
+
+def hist_daily(sym):
+    """daily candles for the historical engine: Angel ~5 years (cached once per session) → holding daily (1.5 y) → full-scan bars.
+    Today's still-forming candle is dropped during market hours (only CLOSED candles are history)."""
+    from krt.instruments import INDEX_SPOT
+    sym = str(sym).upper()
+    sess = _hd_session_day(now_ist())
+    hit = HIX["d"].get(sym)
+    if hit and hit[0] == sess:
+        return hit[1], hit[2]
+    df, src = None, None
+    if angel_configured():
+        try:
+            inst = load_inst(ROOT / "data" / "cache")
+            ex, tok = INDEX_SPOT[sym] if sym in INDEX_SPOT else ("NSE", (inst.get("eq") or {}).get(sym))
+            if tok:
+                t0 = now_ist().tz_localize(None)
+                df = get_angel().candles(ex, tok, "ONE_DAY", t0 - pd.Timedelta(days=1850), t0)
+                src = "Angel daily (~5 y)"
+        except Exception:
+            traceback.print_exc()
+    if df is None or len(df) < 120:
+        _hd_load()
+        df = HD["daily"].get(sym) if sym != "NIFTY" else HD.get("nifty")
+        src = "holding daily (1.5 y)"
+    if df is None or len(df) < 120:
+        try:
+            from krt import fullscan as _FS
+            b = (_FS.C.get("bars") or {}).get(sym)
+            if b and len(b.get("c") or []) >= 120:
+                df = pd.DataFrame({"open": b["o"], "high": b["h"], "low": b["l"], "close": b["c"], "volume": b.get("v") or [0] * len(b["c"])},
+                                  index=pd.to_datetime(b["t"]))
+                src = "full-scan daily (130 d)"
+        except Exception:
+            pass
+    if df is None or len(df) < 120:
+        return None, None
+    df = df[["open", "high", "low", "close", "volume"]].astype("float64").copy()
+    try:
+        df.index = pd.DatetimeIndex(df.index).tz_localize(None).normalize()
+    except TypeError:
+        df.index = pd.DatetimeIndex(df.index).normalize()
+    if market_open(now_ist()):
+        df = df[df.index.date < now_ist().date()]
+    HIX["d"][sym] = (sess, df, src)
+    if len(HIX["d"]) > 90:
+        for k in list(HIX["d"])[:20]:
+            HIX["d"].pop(k, None)
+    return df, src
+
+
+def _live_px(sym):
+    from krt.instruments import INDEX_SPOT
+    try:
+        if sym in INDEX_SPOT:
+            ex, tok = INDEX_SPOT[sym]
+            return (opt_quotes([(ex, tok)]).get(tok) or {}).get("ltp"), {}
+        from krt import fullscan as _FS
+        q = (_FS.C.get("live_q") or {}).get(sym) or {}
+        return q.get("ltp"), q
+    except Exception:
+        return None, {}
+
+
+def hist_card(sym, opt=True):
+    """🕸 one stock / index → the full historical-intelligence card (+ option strike when the setup is confirmed). Cached 10 min."""
+    from krt import histintel as HI_, chartpat as CP
+    sym = str(sym).upper()
+    c = HIX["card"].get(sym)
+    if c and time.time() - c[0] < (600 if market_open(now_ist()) else 3600):
+        return c[1]
+    df, src = hist_daily(sym)
+    if df is None:
+        return {"ok": False, "symbol": sym, "msg": f"{sym}: daily history கிடைக்கல (Angel / holding data இன்னும் load ஆகல)"}
+    px, q = _live_px(sym)
+    pat = None
+    try:
+        a = CP.analyze(df.iloc[-400:], sym)
+        if a and a.get("best"):
+            b = a["best"]
+            pat = {k: b.get(k) for k in ("name", "status", "side", "score", "level", "dist", "plan", "stage") if k in b}
+            pat["all"] = [{k: p.get(k) for k in ("name", "status", "side", "score", "level", "dist") if k in p} for p in a.get("all", [])[:5]]
+    except Exception:
+        pat = None
+    r = HI_.analyse(sym, df, px, pat, q)
+    if not r:
+        return {"ok": False, "symbol": sym, "msg": "போதுமான history இல்லை"}
+    r.update(ok=True, src=src, live=bool(px), updated=now_ist().strftime("%d-%m %H:%M"),
+             candles=[[str(i.date()), round(o, 2), round(h, 2), round(l, 2), round(c_, 2), round(v)] for i, o, h, l, c_, v in
+                      zip(df.index[-260:], df["open"].iloc[-260:], df["high"].iloc[-260:], df["low"].iloc[-260:], df["close"].iloc[-260:], df["volume"].iloc[-260:])])
+    p = r.get("plan") or {}
+    r["option"] = None
+    if opt and r["decision"] != "WAIT" and p:
+        try:
+            o = pat_option_plan(sym, p["side"], r["px"], p["stop"], p["targets"][1], level=p["entry"], status="BREAKOUT", near=sym in INDEX4)
+            if o.get("ok"):
+                sel = o["sel"]
+                rr_ = sel.get("rr")
+                skip = (not sel.get("ltp")) or (sel.get("risk") or 9e9) > 2500 or (rr_ is not None and rr_ < 2)
+                r["option"] = {"expiry": o["expiry"], "sel": sel, "decision": "SKIP TRADE" if skip else o["decision"],
+                               "why": ("1 lot risk ₹2,500-க்கு மேல் அல்லது R:R 1:2-க்கு கீழ் — SKIP" if skip else o["why"]),
+                               "warn": "Gap / slippage / liquidity-ஆல உண்மையான நஷ்டம் planned risk-ஐ விட அதிகமாகலாம்."}
+        except Exception as e:
+            r["option"] = {"decision": "NO OPTION", "why": str(e)[:80]}
+    HIX["card"][sym] = (time.time(), r)
+    return r
+
+
+def rise_scan(t):
+    """🚀 every 5 min (9:30–15:00): which F&O stocks are RISING (or falling) with every box ticked — sector in the top 3, previous-day high
+    AND previous-week high broken, volume ≥ 1.5× normal, price above VWAP, buyers in control (closing near the day high) — then the 5-min
+    chart must confirm and the historical zones must leave room to the next resistance. Top 3 confirmed get a strike."""
+    from krt import fullscan as _FS, histintel as HI_
+    try:
+        from krt.money import SECTOR as _SEC
+    except Exception:
+        _SEC = {}
+    lq = _FS.C.get("live_q") or {}
+    secs = {x["sector"]: x.get("pct") or 0 for x in (((STATE.get("full") or {}).get("money") or {}).get("sectors") or []) if x.get("sector")}
+    rk = sorted(secs, key=lambda k: -secs[k])
+    top_up, top_dn = set(rk[:3]), set(rk[-3:])
+    _hd_load()
+    rows = []
+    today = t.date()
+    for sym, q in lq.items():
+        d = HD["daily"].get(sym)
+        ltp, hi, lo = q.get("ltp") or 0, q.get("high") or 0, q.get("low") or 0
+        if d is None or len(d) < 30 or not ltp or hi <= lo:
+            continue
+        d = d[d.index.date < today]
+        if len(d) < 10:
+            continue
+        pdh, pdl = float(d["high"].iloc[-1]), float(d["low"].iloc[-1])
+        wk = d[d.index >= (pd.Timestamp(today) - pd.Timedelta(days=pd.Timestamp(today).weekday() + 7))]
+        wk = wk[wk.index < pd.Timestamp(today) - pd.Timedelta(days=pd.Timestamp(today).weekday())]
+        if not len(wk):
+            continue
+        pwh, pwl = float(wk["high"].max()), float(wk["low"].min())
+        sec = _SEC.get(sym)
+        vr, vw = q.get("vol_ratio") or 0, q.get("vwap")
+        pos = (ltp - lo) / (hi - lo)
+        for side in ("CE", "PE"):
+            up = side == "CE"
+            ch = {"sector top 3": (sec in top_up and secs.get(sec, 0) > 0.2) if up else (sec in top_dn and secs.get(sec, 0) < -0.2),
+                  "PDH break" if up else "PDL break": ltp > pdh if up else ltp < pdl,
+                  "PWH break" if up else "PWL break": ltp > pwh if up else ltp < pwl,
+                  "volume ≥1.5×": vr >= 1.5,
+                  "VWAP": (ltp > vw if up else ltp < vw) if vw else False,
+                  "buyers (day high அருகில்)" if up else "sellers (day low அருகில்)": pos >= 0.7 if up else pos <= 0.3,
+                  "move ≥0.8%": (q.get("pct") or 0) >= 0.8 if up else (q.get("pct") or 0) <= -0.8}
+            lvl = pdh if up else pdl
+            far = abs(ltp / lvl - 1) * 100
+            n = sum(ch.values())
+            key2 = list(ch)[1]
+            if n >= 5 and ch[key2] and ch["volume ≥1.5×"] and far <= 3:
+                rows.append({"symbol": sym, "side": side, "ltp": ltp, "pct": q.get("pct"), "vol_ratio": vr, "sector": sec, "sec_pct": secs.get(sec),
+                             "pdh": round(pdh, 2), "pdl": round(pdl, 2), "pwh": round(pwh, 2), "pwl": round(pwl, 2), "checks": ch, "n": n,
+                             "far": round(far, 2), "score": n * 12 + min(16, vr * 4) - far * 2})
+    rows.sort(key=lambda r: -r["score"])
+    best, watch = [], []
+    for r in rows[:12]:
+        why = []
+        try:
+            ck = spider_chart(r["symbol"], r["side"])
+            r["chart"] = {"verdict": ck.get("verdict"), "ok": ck.get("ok"), "text": ck.get("text")}
+        except Exception:
+            r["chart"] = {"verdict": "?", "ok": 0}
+        if (r["chart"].get("verdict")) != "CONFIRMED":
+            why.append(f"5-min chart confirm இல்லை ({r['chart'].get('ok')}/7)")
+        df, _ = hist_daily(r["symbol"])
+        room = None
+        if df is not None:
+            try:
+                a_ = float(HI_._atr(df).iloc[-1])
+                Z = [HI_.zone_stats(df, z, a_, r["ltp"]) for z in HI_.zones(df, a_)]
+                nxt = sorted([z for z in Z if (z["lo"] > r["ltp"] if r["side"] == "CE" else z["hi"] < r["ltp"]) and z["touch"] >= 2],
+                             key=lambda z: abs(z["mid"] - r["ltp"]))
+                if nxt:
+                    z = nxt[0]
+                    room = round(abs(z["mid"] / r["ltp"] - 1) * 100, 2)
+                    r["next_zone"] = {"lo": z["lo"], "hi": z["hi"], "touch": z["touch"], "reject": z["reject"], "bounce": z["bounce"], "room": room}
+            except Exception:
+                pass
+        if room is not None and room < 1.2:
+            why.append(f"அடுத்த historical {'resistance' if r['side'] == 'CE' else 'support'} {room}% தூரத்துல தான் — இடம் குறைவு")
+        r["why_not"] = why
+        (watch if why else best).append(r)
+    for r in best[:3]:
+        k = (r["symbol"], r["side"])
+        c = HIX["optc"].get(k)
+        if c and time.time() - c[0] < 600:
+            r["opt"] = c[1]
+            continue
+        try:
+            stop = r["pdh"] * 0.995 if r["side"] == "CE" else r["pdl"] * 1.005
+            R_ = abs(r["ltp"] - stop)
+            o = pat_option_plan(r["symbol"], r["side"], r["ltp"], stop, r["ltp"] + (2 * R_ if r["side"] == "CE" else -2 * R_), level=r["pdh"] if r["side"] == "CE" else r["pdl"],
+                                status="BREAKOUT", near=True)
+            r["opt"] = {"expiry": o.get("expiry"), "sel": o.get("sel"), "decision": o.get("decision"), "why": o.get("why")} if o.get("ok") else None
+        except Exception:
+            r["opt"] = None
+        HIX["optc"][k] = (time.time(), r.get("opt"))
+    HIX["rise"] = {"time": t.strftime("%H:%M"), "best": best[:3], "watch": (best[3:] + watch)[:8], "checked": len(lq), "candidates": len(rows),
+                   "sectors": [{"sector": k, "pct": secs[k]} for k in rk[:4]] + [{"sector": k, "pct": secs[k]} for k in rk[-3:]],
+                   "note": None if best else "NO TRADE — WAIT FOR BEST SETUP"}
+
+
+def news_intel(t=None):
+    """📰 every digest stock: today's move · what this stock did after past big same-direction days (real daily data) · 5 confirmations →
+    option setup only when the PRICE confirms the news (level break + volume). News alone is never a call."""
+    from krt import fullscan as _FS
+    dg = NEWS.get("digest") or {}
+    lq = _FS.C.get("live_q") or {}
+    _hd_load()
+    out = []
+    for x in (dg.get("stocks") or [])[:14]:
+        sym, sc = x["symbol"], x.get("score") or 0
+        if abs(sc) < 2:
+            continue
+        side = "CE" if sc > 0 else "PE"
+        q = lq.get(sym) or {}
+        d = HD["daily"].get(sym)
+        hist = None
+        if d is not None and len(d) > 60:
+            r = d["close"].pct_change() * 100
+            idx = [i for i in range(1, len(d) - 3) if (r.iloc[i] >= 2 if sc > 0 else r.iloc[i] <= -2)]
+            if idx:
+                nx = [(d["close"].iloc[i + 3] / d["close"].iloc[i] - 1) * 100 for i in idx]
+                cont = sum(1 for v in nx if (v > 0 if sc > 0 else v < 0))
+                hist = {"n": len(idx), "cont": cont, "cont_pct": round(cont / len(idx) * 100), "avg3": round(float(np.mean(nx)), 2),
+                        "low_sample": len(idx) < 8}
+        dd = d[d.index.date < now_ist().date()] if d is not None else None
+        pdh = float(dd["high"].iloc[-1]) if dd is not None and len(dd) else None
+        pdl = float(dd["low"].iloc[-1]) if dd is not None and len(dd) else None
+        ltp, vr, vw = q.get("ltp"), q.get("vol_ratio") or 0, q.get("vwap")
+        ck = {"news பலமா (|score| ≥3)": abs(sc) >= 3,
+              "historical reaction ஆதரவு": bool(hist and not hist["low_sample"] and hist["cont_pct"] >= 50),
+              ("PDH break (chart)" if sc > 0 else "PDL break (chart)"): bool(ltp and (pdh and ltp > pdh if sc > 0 else pdl and ltp < pdl)),
+              "volume ≥1.5×": vr >= 1.5,
+              "VWAP பக்கம் சரி": bool(ltp and vw and (ltp > vw if sc > 0 else ltp < vw))}
+        n = sum(ck.values())
+        ev = " ".join(x.get("events") or []).lower()
+        tag = ("RESULTS" if "result" in ev else "ORDER WIN" if "order" in ev else "BROKERAGE" if "broker" in ev or "rating" in ev
+               else "DEAL" if "deal" in ev or "stake" in ev else "POSITIVE" if sc > 0 else "NEGATIVE")
+        row = {"symbol": sym, "sector": x.get("sector"), "score": sc, "side": side, "tag": tag, "impact": "Bullish" if sc > 0 else "Bearish",
+               "high": abs(sc) >= 5, "heads": x.get("heads") or [], "events": x.get("events") or [], "ltp": ltp, "pct": q.get("pct"),
+               "vol_ratio": vr, "pdh": pdh, "pdl": pdl, "hist": hist, "checks": ck, "n": n, "setup": None}
+        lvl = pdh if sc > 0 else pdl
+        if ltp and lvl and ck[list(ck)[2]] and n >= 4:
+            k = ("news", sym, side)
+            c = HIX["optc"].get(k)
+            if c and time.time() - c[0] < 600:
+                row["setup"] = c[1]
+            else:
+                try:
+                    stop = lvl * (0.995 if sc > 0 else 1.005)
+                    R_ = abs(ltp - stop)
+                    o = pat_option_plan(sym, side, ltp, stop, ltp + (2 * R_ if sc > 0 else -2 * R_), level=lvl, status="BREAKOUT", near=True)
+                    row["setup"] = {"expiry": o.get("expiry"), "sel": o.get("sel"), "decision": o.get("decision"), "why": o.get("why")} if o.get("ok") else None
+                except Exception:
+                    row["setup"] = None
+                HIX["optc"][k] = (time.time(), row["setup"])
+        hs = (f"முன்னாடி இதே மாதிரி {'≥2% ஏற்றம்' if sc > 0 else '≥2% இறக்கம்'} வந்த {hist['n']} நாள்ல {hist['cont']} முறை அடுத்த 3 நாளும் அதே பக்கம் போச்சு "
+              f"(சராசரி {hist['avg3']:+.1f}%)" + (" — sample குறைவு" if hist["low_sample"] else "")) if hist else "historical data இல்லை"
+        if row["setup"]:
+            g = f"Manan, {sym}-ல {'நல்ல' if sc > 0 else 'எதிர்மறை'} news + price-உம் confirm பண்ணுது ({n}/5). {hs}. Risk ₹2,500-க்குள்ள இருந்தா மட்டும் {side}."
+        elif ltp and lvl:
+            g = (f"Manan, {sym}-ல {'நல்ல' if sc > 0 else 'எதிர்மறை'} news வந்திருக்கு. {hs}. ஆனா ₹{lvl:,.2f} {'மேல' if sc > 0 else 'கீழ'} volume-உடன் போனா தான் {side} — "
+                 f"இப்போ {n}/5 confirm. ஏற்கனவே பெரிய move வந்திருந்தா chase பண்ண வேண்டாம்.")
+        else:
+            g = f"Manan, {sym} news கவனிங்க — live price வந்ததும் confirm பார்க்கலாம். {hs}."
+        row["tamil"] = g
+        out.append(row)
+    out.sort(key=lambda r: (-(r["setup"] is not None), -r["n"], -abs(r["score"])))
+    try:
+        from krt import events as _EV
+        res = [{"symbol": r.get("symbol"), "date": r.get("date"), "days": r.get("days"), "lean": ((r.get("ai") or {}).get("lean") if isinstance(r.get("ai"), dict) else None),
+                "move": ((r.get("ai") or {}).get("exp_move") if isinstance(r.get("ai"), dict) else None)} for r in (_EV.STATE.get("results") or []) if (r.get("days") or 0) >= 0][:10]
+    except Exception:
+        res = []
+    secs = {x["sector"]: x.get("pct") for x in (((STATE.get("full") or {}).get("money") or {}).get("sectors") or []) if x.get("sector")}
+    sm = [{"sector": s_["sector"], "news": s_["score"], "n": s_["n"], "pct": secs.get(s_["sector"])} for s_ in (dg.get("sectors") or [])[:8]]
+    NEWS["intel"] = {"time": now_ist().strftime("%H:%M"), "rows": out, "sectors": sm, "market": dg.get("market"), "results": res,
+                     "counts": {"all": len(out), "high": sum(1 for r in out if r["high"]), "results": sum(1 for r in out if r["tag"] == "RESULTS"),
+                                "setups": sum(1 for r in out if r["setup"])},
+                     "rule": "news = keyword score · historical = this stock's own past ≥2% days (next 3 sessions) · setup only when PDH / PDL breaks with "
+                             "volume ≥1.5× and ≥4 of 5 checks · option = nearest expiry, 1-lot risk ≤ ₹2,500 · not a recommendation, paper first"}
+
+
+def hist_loop():
+    time.sleep(150)
+    while True:
+        t = now_ist()
+        try:
+            if market_open(t) and "09:30" <= t.strftime("%H:%M") <= "15:05" and not HIX["busy"]:
+                HIX["busy"] = True
+                try:
+                    rise_scan(t)
+                finally:
+                    HIX["busy"] = False
+            if NEWS.get("digest"):
+                news_intel(t)
+        except Exception:
+            traceback.print_exc()
+        time.sleep(300)
 
 
 # ───────────── v179 ⏱ INTRADAY PATTERNS (5m · 15m) + 🎰 PATTERN JACKPOT alerts ─────────────
@@ -7181,6 +7493,19 @@ class H(BaseHTTPRequestHandler):
                             PPLAN.pop(kk, None)
                 threading.Thread(target=_bg, name="pat-plan", daemon=True).start()
             return self._send(200, _json({"ok": True, "pending": True}))
+        if self.path.startswith("/api/hist"):         # v186 🕸 historical intelligence card (stock or index)
+            from urllib.parse import urlparse, parse_qs
+            qh = parse_qs(urlparse(self.path).query)
+            sym = str((qh.get("symbol") or [""])[0]).upper().strip()
+            if self.path.startswith("/api/hist/rise"):
+                return self._send(200, _json(HIX["rise"]))
+            if not sym:
+                return self._send(200, _json({"ok": False, "msg": "symbol வேணும்"}))
+            try:
+                return self._send(200, _json(hist_card(sym)))
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(200, _json({"ok": False, "symbol": sym, "msg": str(e)[:150]}))
         if self.path == "/api/patterns":
             try:
                 return self._send(200, _json(patterns_state()))
@@ -7380,7 +7705,7 @@ class H(BaseHTTPRequestHandler):
                 STC.update(t=time.time(), gz=None, b=_json({
                     **{k: STATE[k] for k in ("scanning", "result", "error", "last_run", "full_error",
                                              "full_running", "full_last", "progress")}, "full": full_,
-                    "news": NEWS, "gu": GU, "goki_run": GOKI_RUN, "mannan": _safe(mannan_report), "version": APP_VERSION, "keepalive": KEEP,
+                    "news": NEWS, "rise": HIX["rise"], "gu": GU, "goki_run": GOKI_RUN, "mannan": _safe(mannan_report), "version": APP_VERSION, "keepalive": KEEP,
                     "journal": _safe(journal), "lab": _safe(lab_report), "dsk": _safe(dsk_state), "store": _safe(store_state), "events": _safe(events_state), "footprint": _safe(fp_state), "strategies": _safe(strat_state), "sniper": _safe(sniper_state), "bestpicks": _safe(bp_state), "fable": _safe(fable_state), "brain": _safe(brain_state), "mood": _safe(mood_state), "sys": _safe(sys_state), "index_diag": _safe(idx_diag_state), "highprofit": _safe(hp_state), "jarvis": _safe(jarvis_state), "dhasvanth": _safe(dhas_state), "bigvol": _safe(_swr(bigvol_state)), "jbrain": _safe(_swr(jbrain_state)), "advance": _safe(adv_state), "jv_alerts": _safe(jv_alerts), "filtered": _safe(filtered_state), "green_lane": _safe(lambda: __import__("krt.calls", fromlist=["green_list"]).green_list()),
                     "cc": _safe(_swr(cc_state)), "experts": _safe(_swr(experts_state)), "gu_runs": _safe(gu_runs_state), "loops": dict(LOOPS, mem=MEM.get("rss")), "guide": _safe(_swr(guide_state)), "jsniper": _safe(_swr(jsniper_state)), "smc": _safe(_swr(smc_state)),
                     "riser": _safe(_swr(riser_state)),
@@ -7725,6 +8050,7 @@ if __name__ == "__main__":
     threading.Thread(target=worldtop_loop, daemon=True, name="worldtop").start()
     threading.Thread(target=holding_loop, daemon=True, name="holding").start()
     threading.Thread(target=pat_intraday_loop, daemon=True, name="pat-intraday").start()
+    threading.Thread(target=hist_loop, daemon=True, name="hist-intel").start()
     threading.Thread(target=strike_watch_loop, daemon=True, name="strikewatch").start()
     try:
         from krt import predict as _PRD

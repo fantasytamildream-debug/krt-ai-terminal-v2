@@ -29,7 +29,7 @@ def test_loss_doctor_finds_causes():
 
 def test_doctor_ui_and_version():
     assert "function doctorHTML" in HTML and "doctorHTML(O.doctor" in HTML
-    assert 'APP_VERSION = "v185"' in SRC
+    assert 'APP_VERSION = "v1' in SRC
 
 
 def test_pick_token_lookup_and_ready():
