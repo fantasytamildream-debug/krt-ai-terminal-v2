@@ -775,7 +775,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v186"
+APP_VERSION = "v187"
 EVC = {"t": 0, "d": None}
 
 
@@ -2442,9 +2442,11 @@ def hist_card(sym, opt=True):
                       zip(df.index[-260:], df["open"].iloc[-260:], df["high"].iloc[-260:], df["low"].iloc[-260:], df["close"].iloc[-260:], df["volume"].iloc[-260:])])
     p = r.get("plan") or {}
     r["option"] = None
-    if opt and r["decision"] != "WAIT" and p:
+    live_now = r["decision"] == p.get("side")
+    if opt and p:                                      # v187: strike for the historical-lean side always (WAIT = buy only after the trigger)
         try:
-            o = pat_option_plan(sym, p["side"], r["px"], p["stop"], p["targets"][1], level=p["entry"], status="BREAKOUT", near=sym in INDEX4)
+            o = pat_option_plan(sym, p["side"], r["px"], p["stop"], p["targets"][1], level=p["entry"], status="BREAKOUT" if live_now else "FORMING",
+                                near=False)
             if o.get("ok"):
                 sel = o["sel"]
                 rr_ = sel.get("rr")
@@ -2454,8 +2456,38 @@ def hist_card(sym, opt=True):
                                "warn": "Gap / slippage / liquidity-ஆல உண்மையான நஷ்டம் planned risk-ஐ விட அதிகமாகலாம்."}
         except Exception as e:
             r["option"] = {"decision": "NO OPTION", "why": str(e)[:80]}
+    r["simple"] = hist_simple(r)
     HIX["card"][sym] = (time.time(), r)
     return r
+
+
+def hist_simple(r):
+    """v187 💬 the one box Mannan reads first: which side history favours, which strike, when to buy, targets, stop, how many days."""
+    p, ln, o = r.get("plan") or {}, r.get("lean") or {}, r.get("option") or {}
+    sel = o.get("sel") or {}
+    side, sym = p.get("side") or ln.get("side"), r["symbol"]
+    tp = r.get("tprob") or {}
+    rows = tp.get("rows") or []
+    now = r.get("decision") == side
+    L = [f"Manan, {sym} — historical-ஆ பார்த்தா {side} பக்கம் சாதகம் ({ln.get('why') or '–'})."]
+    if rows and rows[0].get("n"):
+        L.append(f"📜 முன்னாடி இதே மாதிரி {rows[0]['n']} முறை: T1 {rows[0]['hit']} முறை hit ({rows[0]['rate']}%), SL {rows[0]['fail']} முறை"
+                 + (" — sample குறைவு, நம்பகத்தன்மை குறைவு" if rows[0].get("low_sample") else "") + ".")
+    if sel.get("ltp"):
+        lot = sel.get("lot") or 0
+        prof = [round((t - sel["ltp"]) * lot) for t in (sel.get("targets") or [])[:2]]
+        L.append(f"👉 வாங்க வேண்டியது: {sym} {sel['strike']:g} {side} ({o.get('expiry')}) — இப்போ premium ₹{sel['ltp']:g}, 1 lot = {lot}.")
+        L.append(("⏰ இப்பவே entry எடுக்கலாம் (setup confirm)." if now and o.get("decision") not in ("SKIP TRADE", "NO QUOTE") else
+                  f"⏰ இப்போ வாங்க வேண்டாம் — {p.get('trigger') or 'confirm'} ஆன பிறகு தான் வாங்கணும்.") if o.get("decision") != "SKIP TRADE" else
+                 f"⛔ SKIP TRADE — {o.get('why')}")
+        if prof and o.get("decision") != "SKIP TRADE":
+            L.append(f"🎯 Target: stock ₹{p['targets'][0]:,.2f} / ₹{p['targets'][1]:,.2f} → premium ₹{sel['targets'][0]:g} / ₹{sel['targets'][1]:g} → 1 lot லாபம் ≈ ₹{prof[0]:,} / ₹{prof[1]:,}.")
+            L.append(f"🛑 SL: stock ₹{p['stop']:,.2f} daily close (premium ₹{sel.get('sl')}) → நஷ்டம் சுமார் ₹{sel.get('risk'):,} வரை.")
+    else:
+        L.append(f"🎯 Stock target ₹{' / ₹'.join(f'{t:,.2f}' for t in (p.get('targets') or [])[:2])} · SL ₹{p.get('stop')} — strike data இப்போ இல்லை (market நேரத்துல வரும்).")
+    L.append(f"📅 Hold: {p.get('hold') or '–'}.")
+    L.append("⚠ லாபம் guarantee இல்லை — history மட்டும். Paper-ல முதல்ல பாருங்க.")
+    return L
 
 
 def rise_scan(t):
@@ -2873,9 +2905,23 @@ def pat_tf(sym, tf):
             df = get_angel().candles(ex, tok, "FIVE_MINUTE", t0 - pd.Timedelta(days=8 if tf == "5m" else 20), t0)
         if df is not None and tf == "15m":
             df = _rs(df, "15min")
-    elif tf == "1h":
+    elif tf == "1m":                                   # v187
         if angel_configured() and tok:
-            df = get_angel().candles(ex, tok, "ONE_HOUR", t0 - pd.Timedelta(days=60), t0)
+            df = get_angel().candles(ex, tok, "ONE_MINUTE", t0 - pd.Timedelta(days=3), t0)
+            if df is not None:
+                df = df.tail(400)
+    elif tf in ("1h", "4h"):
+        if angel_configured() and tok:
+            df = get_angel().candles(ex, tok, "ONE_HOUR", t0 - pd.Timedelta(days=60 if tf == "1h" else 200), t0)
+            if df is not None and tf == "4h" and len(df):
+                d_ = df.copy()
+                if "volume" not in d_.columns:
+                    d_["volume"] = 0.0
+                d_["_s"] = [i.normalize() + (pd.Timedelta(hours=9, minutes=15) if (i.hour * 60 + i.minute) < 13 * 60 + 15 else pd.Timedelta(hours=13, minutes=15))
+                            for i in d_.index]                 # 2 bars a day: 9:15–13:15 · 13:15–close (MCX: 4-hour blocks from the session start)
+                if mcx:
+                    d_["_s"] = [i.normalize() + pd.Timedelta(hours=9) + pd.Timedelta(hours=4 * max(0, (i.hour - 9) // 4)) for i in d_.index]
+                df = d_.groupby("_s").agg({k: v for k, v in _AGG.items() if k in d_.columns})
     else:
         df = HD["daily"].get(sym)
         if df is None:
@@ -7497,6 +7543,13 @@ class H(BaseHTTPRequestHandler):
             from urllib.parse import urlparse, parse_qs
             qh = parse_qs(urlparse(self.path).query)
             sym = str((qh.get("symbol") or [""])[0]).upper().strip()
+            if self.path.startswith("/api/hist/list"):
+                try:
+                    inst_ = load_inst(ROOT / "data" / "cache")
+                    L_ = sorted(n for n in (inst_.get("fno") or []) if n in (inst_.get("eq") or {}))
+                except Exception:
+                    L_ = []
+                return self._send(200, _json({"ok": True, "list": list(INDEX4) + L_}))
             if self.path.startswith("/api/hist/rise"):
                 return self._send(200, _json(HIX["rise"]))
             if not sym:

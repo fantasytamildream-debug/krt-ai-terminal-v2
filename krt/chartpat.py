@@ -456,7 +456,7 @@ def _py(x):
     return x
 
 
-TF_SCALE = {"5m": 0.15, "15m": 0.22, "1h": 0.35, "1D": 1.0, "1W": 1.8}
+TF_SCALE = {"1m": 0.08, "5m": 0.15, "15m": 0.22, "1h": 0.35, "4h": 0.6, "1D": 1.0, "1W": 1.8}
 _TFL = __import__("threading").RLock()
 _BASE = (dict(CFG), dict(PCFG))
 

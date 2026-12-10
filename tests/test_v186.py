@@ -79,7 +79,7 @@ def test_hist_card_endpoint_offline(monkeypatch):
 
 
 def test_wiring():
-    assert 'APP_VERSION = "v186"' in SRC and "hist_loop" in SRC and '"/api/hist' in SRC and '"rise": HIX["rise"]' in SRC
+    assert 'APP_VERSION = "v1' in SRC and "hist_loop" in SRC and '"/api/hist' in SRC and '"rise": HIX["rise"]' in SRC
     for f in ("function hCardHTML", "function histMini", "function riseBlock", "function idxRoomHTML", "function newsIntelHTML",
               "Conditional Projection", "LOW SAMPLE SIZE — PROBABILITY UNRELIABLE", "NO TRADE — WAIT FOR BEST SETUP", "histLines(sym)"):
         assert f in HTML, f

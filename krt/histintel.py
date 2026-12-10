@@ -358,40 +358,75 @@ def analyse(sym, d, px=None, pat=None, live=None):
     elif r0 and r0["lo"] * 0.99 <= px <= r0["hi"] and (r0["reject_pct"] or 0) >= 60 and r0["res_n"] >= 3 and dn_ok:
         side, brk = "PE", "near"
         why.append(f"₹{r0['lo']:g}–{r0['hi']:g} resistance-ல இருக்கு (முன்னாடி {r0['reject']}/{r0['res_n']} visits rejection)")
-    plan, tp, rr = None, None, None
-    view_side = side if side != "WAIT" else ("PE" if dn_ok and not up_ok else "CE")
     Zraw = zones(d, a)
 
     def raw(zs):
         return next((q for q in Zraw if zs and abs(q["mid"] - zs["mid"]) < 0.01), None)
-    if view_side == "CE":
-        if brk == "near" and s0:                       # bounce from support
-            z, mode, entry, stop = s0, "bounce", px, s0["lo"] - 0.25 * a
-        elif r0:                                       # breakout (confirmed, or the conditional trigger while WAIT)
-            z, mode, entry, stop = r0, "break", max(px, r0["hi"]) if brk == "confirmed" else r0["hi"], r0["lo"] - 0.25 * a
+
+    def mk(vs):
+        """the plan for one side: bounce when price sits on the zone, else the breakout / breakdown trigger."""
+        bounce_ok = brk == "near" and side == vs
+        if vs == "CE":
+            if bounce_ok and s0:
+                z, mode, entry, stop = s0, "bounce", px, s0["lo"] - 0.25 * a
+            elif r0:
+                z, mode, entry, stop = r0, "break", (max(px, r0["hi"]) if brk == "confirmed" and side == "CE" else r0["hi"]), r0["lo"] - 0.25 * a
+            else:
+                z, mode, entry, stop = None, None, px, px - 1.5 * a
         else:
-            z, mode, entry, stop = None, None, px, px - 1.5 * a
+            if bounce_ok and r0:
+                z, mode, entry, stop = r0, "bounce", px, r0["hi"] + 0.25 * a
+            elif s0:
+                z, mode, entry, stop = s0, "break", (min(px, s0["lo"]) if brk == "confirmed" and side == "PE" else s0["lo"]), s0["hi"] + 0.25 * a
+            else:
+                z, mode, entry, stop = None, None, px, px + 1.5 * a
+        risk = abs(entry - stop)
+        if risk <= 0:
+            return None, None
+        sgn = 1 if vs == "CE" else -1
+        tg = [x["mid"] for x in sorted([x for x in Z if sgn * (x["mid"] - entry) >= 0.8 * risk], key=lambda x: sgn * x["mid"])][:3]
+        while len(tg) < 3:
+            tg.append(entry + sgn * risk * (2 + len(tg)) if not tg else tg[-1] + sgn * risk)
+        live_now = side == vs and brk is not None
+        pl = {"side": vs, "mode": mode, "entry": _r(entry), "stop": _r(stop), "targets": [_r(t) for t in tg[:3]], "rr": round(abs(tg[0] - entry) / risk, 2),
+              "rr_t2": round(abs(tg[1] - entry) / risk, 2), "invalid": _r(stop), "risk_pct": _r(risk / entry * 100),
+              "trigger": (None if live_now else (f"{_f(entry)} மேல daily close" if vs == "CE" else f"{_f(entry)} கீழ daily close")),
+              "hold": "2–7 நாள் (daily chart)" if live_now else "trigger ஆன பிறகு 2–7 நாள்"}
+        t_ = target_prob(d, raw(z), vs, tg[:3], stop, mode=mode) if z and raw(z) else None
+        if t_ and t_["rows"] and t_["rows"][0]["days"]:
+            pl["hold_days"] = t_["rows"][0]["days"]
+            pl["hold"] = f"சுமார் {max(1, round(t_['rows'][0]['days']))}–{max(2, round((t_['rows'][1]['days'] or t_['rows'][0]['days'] * 1.6)))} நாள் (முன்னாடி T1 / T2 வர ஆன சராசரி நாள்)"
+        return pl, t_
+    plans, tps = {}, {}
+    for vs in ("CE", "PE"):
+        plans[vs], tps[vs] = mk(vs)
+
+    def rate(vs):
+        t_ = tps.get(vs)
+        if not t_ or not t_["rows"] or t_["rows"][0]["n"] < LOW_N:
+            return None
+        return t_["rows"][0]["rate"]
+    rc, rp = rate("CE"), rate("PE")
+    tfu = sum(1 for v in tfv.values() if v == "Bullish")
+    tfd = sum(1 for v in tfv.values() if v == "Bearish")
+    if side != "WAIT":
+        lean, lw = side, "இப்போ confirm ஆன பக்கம்"
+    elif rc is not None and rp is not None and abs(rc - rp) >= 10:
+        lean = "CE" if rc > rp else "PE"
+        lw = f"historical-ஆ {lean} T1 hit {max(rc, rp)}% vs {'PE' if lean == 'CE' else 'CE'} {min(rc, rp)}%"
+    elif (rc is not None) != (rp is not None) and (rc or rp or 0) >= 55:
+        lean = "CE" if rc is not None else "PE"
+        lw = f"historical-ஆ {lean} T1 hit {rc if rc is not None else rp}%"
+    elif tfu != tfd:
+        lean = "CE" if tfu > tfd else "PE"
+        lw = f"Daily / Weekly / Monthly-ல {max(tfu, tfd)} {'Bullish' if lean == 'CE' else 'Bearish'}" + (f" · history CE {rc}% / PE {rp}%" if rc is not None and rp is not None else "")
     else:
-        if brk == "near" and r0:
-            z, mode, entry, stop = r0, "bounce", px, r0["hi"] + 0.25 * a
-        elif s0:
-            z, mode, entry, stop = s0, "break", min(px, s0["lo"]) if brk == "confirmed" else s0["lo"], s0["hi"] + 0.25 * a
-        else:
-            z, mode, entry, stop = None, None, px, px + 1.5 * a
-    risk = abs(entry - stop)
-    sgn = 1 if view_side == "CE" else -1
-    tg = [x["mid"] for x in sorted([x for x in Z if sgn * (x["mid"] - entry) >= 0.8 * risk], key=lambda x: sgn * x["mid"])][:3]
-    while len(tg) < 3 and risk > 0:
-        k = len(tg)
-        tg.append(entry + sgn * risk * (2 + k) if not tg else tg[-1] + sgn * risk)
-    if risk > 0:
-        rr = round(abs(tg[0] - entry) / risk, 2)
-        plan = {"side": view_side, "mode": mode, "entry": _r(entry), "stop": _r(stop), "targets": [_r(t) for t in tg[:3]], "rr": rr,
-                "rr_t2": round(abs(tg[1] - entry) / risk, 2), "invalid": _r(stop), "risk_pct": _r(risk / entry * 100),
-                "trigger": (None if brk else (f"{_f(entry)} மேல daily close" if view_side == "CE" else f"{_f(entry)} கீழ daily close")),
-                "hold": "2–7 நாள் (daily chart)" if brk else "trigger ஆன பிறகு 2–7 நாள்"}
-        if z and raw(z):
-            tp = target_prob(d, raw(z), view_side, tg[:3], stop, mode=mode)
+        lean = "CE" if up_ok and not dn_ok else "PE" if dn_ok and not up_ok else "CE"
+        lw = "trend structure" + (f" · history CE {rc}% / PE {rp}% (கிட்டத்தட்ட சமம்)" if rc is not None and rp is not None else "")
+    view_side = lean
+    plan, tp = plans.get(view_side), tps.get(view_side)
+    rr = (plan or {}).get("rr")
+    lean_info = {"side": lean, "why": lw, "ce_rate": rc, "pe_rate": rp}
     tot, cls, parts = score100(view_side, pat, brk, ind, st, tfv, (plan or {}).get("rr_t2"))
     if side != "WAIT" and tot < 70:
         why.append(f"score {tot}/100 — 70-க்கு கீழ, அதனால WAIT")
@@ -407,7 +442,7 @@ def analyse(sym, d, px=None, pat=None, live=None):
     moves = sorted(marks, key=lambda m: m["date"], reverse=True)[:6]
     out = {"symbol": sym, "px": _r(px), "last_close": _r(last), "asof": str(d.index[-1].date()), "days": len(d), "from": str(d.index[0].date()),
            "atr": _r(a), "supports": sups, "resistances": ress, "indicators": ind, "structure": st, "levels": lv, "tf": tfv, "periods": per,
-           "decision": side, "breakout": brk, "why": why, "plan": plan, "tprob": tp, "score": tot, "class": cls, "parts": parts, "marks": marks,
+           "decision": side, "breakout": brk, "why": why, "plan": plan, "tprob": tp, "plans": plans, "tprobs": tps, "lean": lean_info, "score": tot, "class": cls, "parts": parts, "marks": marks,
            "moves": moves, "pattern": pat}
     out["tamil"] = tamil(out)
     return out
