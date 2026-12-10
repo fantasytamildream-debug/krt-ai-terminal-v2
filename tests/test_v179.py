@@ -42,6 +42,10 @@ def test_track_prem():
 
 
 def test_pattern_jackpot_scan(monkeypatch):
+    monkeypatch.setitem(S.PJ_CFG, "min_t1", 0)
+    monkeypatch.setitem(S.PJ_CFG, "min_prem", 0)
+    monkeypatch.setitem(S.PJ_CFG, "open_after", "09:15")
+    monkeypatch.setattr(S, "pj_gate", lambda *a, **k: [])
     idx = pd.date_range("2026-12-08 09:15", periods=150, freq="5min")
     df = pd.DataFrame({"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000.0}, index=idx)
     df.iloc[-1, df.columns.get_loc("volume")] = 4000.0                 # trigger candle volume 4×

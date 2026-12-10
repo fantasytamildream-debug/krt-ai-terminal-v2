@@ -59,6 +59,7 @@ def _cand(sym="TATASTEEL", ok=True, **k):
 
 
 def test_suggestions_every_5_min_with_alt_strike(monkeypatch):
+    monkeypatch.setitem(S.SUG_CFG, "min_t1", 0)
     monkeypatch.setattr(S, "market_open", lambda t: True)
     monkeypatch.setattr(S, "opt_quotes", lambda items, **k: {"T1": {"ltp": 6.6}, "T9": {"ltp": 3.0}})
     from krt.calls import STORE

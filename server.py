@@ -775,7 +775,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v187"
+APP_VERSION = "v188"
 EVC = {"t": 0, "d": None}
 
 
@@ -2456,9 +2456,114 @@ def hist_card(sym, opt=True):
                                "warn": "Gap / slippage / liquidity-ஆல உண்மையான நஷ்டம் planned risk-ஐ விட அதிகமாகலாம்."}
         except Exception as e:
             r["option"] = {"decision": "NO OPTION", "why": str(e)[:80]}
+    try:
+        r["intra"] = hist_intra(sym, df, r["px"])
+    except Exception:
+        traceback.print_exc()
+        r["intra"] = None
+    if r.get("plan"):
+        try:                                           # daily plan → T1–T5 as well
+            from krt import histintel as _HI
+            a_ = float(_HI._atr(df).iloc[-1])
+            r["plan"]["t5"] = _t5(r["plan"]["entry"], r["plan"]["stop"], r["plan"]["side"], [z["mid"] for z in _HI.zones(df, a_)])
+        except Exception:
+            pass
+    it = r.get("intra")
+    if opt and it:
+        try:
+            o = pat_option_plan(sym, it["side"], r["px"], it["stop"], it["targets"][1], level=it["entry"], status="BREAKOUT" if it["now"] else "FORMING",
+                                near=True)
+            if o.get("ok"):
+                sel = o["sel"]
+                skip = (not sel.get("ltp")) or (sel.get("risk") or 9e9) > 2500
+                t1p = round(((sel.get("targets") or [0])[0] - (sel.get("ltp") or 0)) * (sel.get("lot") or 0))
+                small = t1p < 1000
+                it["option"] = {"expiry": o["expiry"], "sel": sel, "t1p": t1p,
+                                "decision": "SKIP TRADE" if skip else ("SMALL" if small else ("BUY NOW" if it["now"] else "READY")),
+                                "why": ("1 lot risk ₹2,500-க்கு மேல் — SKIP" if skip else f"T1 லாபம் ₹{t1p:,} < ₹1,000 — worth இல்லை" if small else o.get("why"))}
+        except Exception as e:
+            it["option"] = {"decision": "NO OPTION", "why": str(e)[:80]}
     r["simple"] = hist_simple(r)
     HIX["card"][sym] = (time.time(), r)
     return r
+
+
+def _t5(entry, stop, side, zones_mid, k=(1.0, 1.6, 2.2, 3.0, 4.0)):
+    """T1–T5: nearest historical zones in the trade direction (≥ 0.8 R away), filled with R multiples; always 5, always in order."""
+    R = abs(entry - stop)
+    sg = 1 if side == "CE" else -1
+    T = sorted([z for z in zones_mid if sg * (z - entry) >= 0.8 * R], key=lambda z: sg * z)[:5]
+    for m in k:
+        if len(T) >= 5:
+            break
+        c = entry + sg * R * m
+        if not T or sg * (c - T[-1]) >= 0.4 * R:
+            T.append(c)
+    while len(T) < 5:
+        T.append(T[-1] + sg * R)
+    return [round(t, 2) for t in sorted(T, key=lambda z: sg * z)[:5]]
+
+
+def hist_intra(sym, d, px):
+    """v188 ⚡ TODAY, in real time: 15-min candles + where price is vs previous-day high / low → the intraday side NOW (or the exact break
+    level that makes it), stop at the 15-min swing, T1–T5. A 200-point NIFTY fall shows PE here even if the 5-year daily view leans CE."""
+    try:
+        df5 = _wt_frame(sym, now_ist().tz_localize(None), load_inst(ROOT / "data" / "cache"))
+    except Exception:
+        df5 = None
+    if df5 is None or len(df5) < 60:
+        return None
+    m = _rs(df5, "15min")
+    if len(m) < 30:
+        return None
+    c = m["close"]
+    e9, e21 = c.ewm(span=9, adjust=False).mean(), c.ewm(span=21, adjust=False).mean()
+    px = float(px or c.iloc[-1])
+    tr = pd.concat([m["high"] - m["low"], (m["high"] - c.shift()).abs(), (m["low"] - c.shift()).abs()], axis=1).max(axis=1)
+    a15 = float(tr.rolling(14).mean().iloc[-1])
+    hh, ll = float(m["high"].iloc[-13:-1].max()), float(m["low"].iloc[-13:-1].min())
+    dd = d[d.index.date < now_ist().date()] if d is not None else None
+    pdh = float(dd["high"].iloc[-1]) if dd is not None and len(dd) else None
+    pdl = float(dd["low"].iloc[-1]) if dd is not None and len(dd) else None
+    pc = float(dd["close"].iloc[-1]) if dd is not None and len(dd) else None
+    pct = (px / pc - 1) * 100 if pc else 0
+    big = 0.5 if sym in INDEX4 else 1.0
+    up = px > e21.iloc[-1] and e9.iloc[-1] > e21.iloc[-1]
+    dn = px < e21.iloc[-1] and e9.iloc[-1] < e21.iloc[-1]
+    why = []
+    if dn and ((pdl and px < pdl) or pct <= -big or px < ll):
+        side, now = "PE", True
+        why.append(f"இன்று {pct:+.2f}%" + (f" · PDL ₹{pdl:,.2f} கீழ" if pdl and px < pdl else "") + " · 15-min EMA 9 < 21, price கீழ")
+    elif up and ((pdh and px > pdh) or pct >= big or px > hh):
+        side, now = "CE", True
+        why.append(f"இன்று {pct:+.2f}%" + (f" · PDH ₹{pdh:,.2f} மேல" if pdh and px > pdh else "") + " · 15-min EMA 9 > 21, price மேல")
+    else:
+        side = "PE" if dn or (not up and pct < 0) else "CE"
+        now = False
+        why.append(f"இன்று {pct:+.2f}% · 15-min {'கீழ்' if dn else 'மேல்' if up else 'range'} — break-க்கு காத்திருக்கணும்")
+    sg = 1 if side == "CE" else -1
+    if now:
+        entry = px
+        stop = (float(m["low"].iloc[-6:].min()) - 0.2 * a15) if side == "CE" else (float(m["high"].iloc[-6:].max()) + 0.2 * a15)
+    else:
+        entry = hh if side == "CE" else ll
+        stop = (entry - 1.2 * a15) if side == "CE" else (entry + 1.2 * a15)
+    if sg * (entry - stop) < 0.6 * a15:
+        stop = entry - sg * 0.6 * a15
+    mids = []
+    try:
+        from krt import histintel as _HI
+        if d is not None and len(d) > 120:
+            mids = [z["mid"] for z in _HI.zones(d, float(_HI._atr(d).iloc[-1]))]
+    except Exception:
+        pass
+    mids += [v for v in (pdh, pdl) if v]
+    T = _t5(entry, stop, side, mids)
+    return {"side": side, "now": now, "entry": round(entry, 2), "stop": round(stop, 2), "targets": T, "pct": round(pct, 2), "pdh": pdh, "pdl": pdl,
+            "hh": round(hh, 2), "ll": round(ll, 2), "atr15": round(a15, 2), "why": why, "trend15": "DOWN" if dn else "UP" if up else "RANGE",
+            "trigger": None if now else f"₹{entry:,.2f} {'மேல' if side == 'CE' else 'கீழ'} 15-min close",
+            "label": (f"{'🟢 BUY CE' if side == 'CE' else '🔴 BUY PE'} — இப்போ" if now else
+                      f"{'🟢 CE READY ↑' if side == 'CE' else '🔴 PE READY ↓'} ₹{entry:,.2f} break ஆனா")}
 
 
 def hist_simple(r):
@@ -2469,7 +2574,24 @@ def hist_simple(r):
     tp = r.get("tprob") or {}
     rows = tp.get("rows") or []
     now = r.get("decision") == side
-    L = [f"Manan, {sym} — historical-ஆ பார்த்தா {side} பக்கம் சாதகம் ({ln.get('why') or '–'})."]
+    L = []
+    it = r.get("intra")
+    if it:
+        io = it.get("option") or {}
+        isel = io.get("sel") or {}
+        L.append(f"⚡ இன்று (intraday, real-time): {it['label']} — {' · '.join(it['why'])}.")
+        if isel.get("ltp") and io.get("decision") not in ("SKIP TRADE", "SMALL"):
+            lot = isel.get("lot") or 0
+            pr = [round((t - isel["ltp"]) * lot) for t in (isel.get("targets") or [])[:3]]
+            L.append(f"👉 {'இப்போ வாங்கு' if it['now'] else 'break ஆனதும் வாங்கு'}: {sym} {isel['strike']:g} {it['side']} ({io.get('expiry')}) — premium ₹{isel['ltp']:g} · "
+                     f"SL ₹{isel.get('sl')} · T ₹{' / ₹'.join(str(v) for v in (isel.get('targets') or [])[:3])} → 1 lot லாபம் ≈ ₹{pr[0]:,}"
+                     + (f" / ₹{pr[-1]:,}" if len(pr) > 1 else "") + f" · நஷ்டம் ≈ ₹{isel.get('risk'):,} வரை.")
+        elif io:
+            L.append(f"⛔ Option: {io.get('why') or io.get('decision')}")
+        L.append(f"🎯 Underlying T1–T5: ₹{' · ₹'.join(f'{t:,.2f}' for t in it['targets'])} · 🛑 SL ₹{it['stop']:,.2f} · இன்னைக்கே exit (3:20 PM).")
+    L.append(f"{'' if it else f'Manan, {sym} — '}📜 Swing (5 வருட daily history): {side} பக்கம் ({ln.get('why') or '–'}).")
+    if it and it["side"] != side:
+        L.append(f"⚠ இன்று {it['side']} · swing {side} — எதிர் எதிர். இன்னைக்கு intraday {it['side']} மட்டும்; swing {side} அதோட trigger daily close ஆனா தான். ரெண்டையும் சேர்த்து வாங்காதீங்க.")
     if rows and rows[0].get("n"):
         L.append(f"📜 முன்னாடி இதே மாதிரி {rows[0]['n']} முறை: T1 {rows[0]['hit']} முறை hit ({rows[0]['rate']}%), SL {rows[0]['fail']} முறை"
                  + (" — sample குறைவு, நம்பகத்தன்மை குறைவு" if rows[0].get("low_sample") else "") + ".")
@@ -2691,7 +2813,51 @@ def hist_loop():
 
 # ───────────── v179 ⏱ INTRADAY PATTERNS (5m · 15m) + 🎰 PATTERN JACKPOT alerts ─────────────
 PJ = {"t": 0, "qt": 0, "busy": False, "list": [], "day": None, "scan": [], "time": None, "n": 0}
-PJ_CFG = {"score": 85, "rr": 2.0, "dist": 1.5, "since": 2, "vol": 1.5, "day_max": 12, "every": 300}
+PJ_CFG = {"score": 85, "rr": 2.0, "dist": 1.5, "since": 2, "vol": 1.5, "day_max": 8, "every": 300,
+          # v188 quality gate (from the 10–12-Dec losses: micro patterns, RSI-exhausted chases, ₹2 premiums, same stock twice, against NIFTY)
+          "open_after": "09:45", "mv_stk": 0.6, "mv_idx": 0.25, "room_stk": 0.35, "room_idx": 0.15, "stop_stk": 0.3, "stop_idx": 0.12,
+          "rsi_ce_max": 72, "rsi_pe_min": 28, "min_prem": 5.0, "min_t1": 1000, "zone_room": 0.4}
+
+
+def pj_gate(r, ck, have_syms):
+    """v188 🛡 why this jackpot should NOT be called (empty list = pass)."""
+    C = PJ_CFG
+    side, px = r["side"], float(r["px"])
+    idx = r["sym"] in WT_IDX or r["mcx"]
+    sg = 1 if side == "CE" else -1
+    why = []
+    mv = abs(r["target"] - r["level"]) / px * 100
+    room = sg * (r["target"] - px) / px * 100
+    stopd = sg * (px - r["stop"]) / px * 100
+    if mv < (C["mv_idx"] if idx else C["mv_stk"]):
+        why.append(f"pattern move {mv:.2f}% — ரொம்ப சின்னது (noise)")
+    if room < (C["room_idx"] if idx else C["room_stk"]):
+        why.append(f"target-க்கு {room:.2f}% தான் இடம் / ஏற்கனவே தாண்டிடுச்சு")
+    if stopd < (C["stop_idx"] if idx else C["stop_stk"]):
+        why.append(f"stop {stopd:.2f}% தூரம் — noise-லயே SL அடிக்கும்")
+    rsi = (ck or {}).get("rsi")
+    if rsi is not None and ((side == "CE" and rsi > C["rsi_ce_max"]) or (side == "PE" and rsi < C["rsi_pe_min"])):
+        why.append(f"RSI {rsi} — move ஏற்கனவே முடிஞ்சது, chase வேண்டாம்")
+    if not r["mcx"]:
+        md = master_dir()
+        if md.get("side") and md["side"] != side:
+            why.append(f"market {md['dir']} ({md.get('why')}) — எதிர் பக்கம்")
+    if r["sym"] in have_syms:
+        why.append("இன்னைக்கு இதே stock-ல ஏற்கனவே call — ஒரு நாள் ஒரு தடவை தான்")
+    try:
+        d_ = HD["daily"].get(r["sym"]) if not idx else None
+        if d_ is not None and len(d_) > 120:
+            from krt import histintel as _HI
+            d_ = d_[d_.index.date < now_ist().date()]
+            a_ = float(_HI._atr(d_).iloc[-1])
+            for z in _HI.zones(d_, a_):
+                dz = sg * ((z["lo"] if side == "CE" else z["hi"]) - px) / px * 100
+                if 0 < dz < C["zone_room"]:
+                    why.append(f"historical {'resistance' if side == 'CE' else 'support'} ₹{z['lo']:.2f}–{z['hi']:.2f} {dz:.2f}% கிட்டயே இருக்கு")
+                    break
+    except Exception:
+        pass
+    return why
 _AGG = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
 
 
@@ -2760,12 +2926,20 @@ def pat_intraday_scan():
                      "vr": vr, "agree": agree, "jackpot": jack, "bar": str(df.index[-1])[:16], "px": round(px, 2), "mcx": mcx}
                 rows.append(r)
                 jid = f"{day}|{sym}|{side}|{p['name']}"
+                if jack and hm < PJ_CFG["open_after"] and not mcx:
+                    r["jackpot"] = jack = False
+                    r["why_not"] = f"{PJ_CFG['open_after']}-க்கு முன்னாடி opening noise — skip"
                 if jack and jid not in have:
                     ck_ = spider_chart(sym, side)             # v181: the 5-min chart must confirm the pattern's side too
                     r["chart"] = ck_.get("text")
                     if ck_["verdict"] != "CONFIRMED":
                         r["jackpot"] = jack = False
                         r["why_not"] = f"chart {ck_.get('ok')}/7 — not confirmed"
+                    else:
+                        g_ = pj_gate(r, ck_, {x["symbol"] for x in PJ["list"] if x.get("status") != "NO OPTION"} | {q[1]["sym"] for q in new})
+                        if g_:
+                            r["jackpot"] = jack = False
+                            r["why_not"] = " · ".join(g_)
                 if jack and jid not in have and len(PJ["list"]) + len(new) < PJ_CFG["day_max"]:
                     new.append((jid, r))
                     have.add(jid)
@@ -2831,6 +3005,13 @@ def pat_intraday_scan():
         x = {"id": jid, "date": day, "time": hm, "symbol": r["sym"], "tf": r["tf"], "pattern": r["name"], "side": r["side"], "spot": r["px"],
              "level": r["level"], "ul_stop": r["stop"], "ul_target": r["target"], "score": r["score"], "rr": r["rr"], "vr": r["vr"],
              "seg": "MCX" if r["mcx"] else ("INDEX" if r["sym"] in WT_IDX else "STOCK"), "status": "NO OPTION", "chart": r.get("chart")}
+        if o and o[2] and not o[3]:
+            st, q, plan, bad, otm = o
+            t1p = round((plan["targets"][0] - plan["entry"]) * (st.get("lot") or 0))
+            if x["seg"] == "STOCK" and plan["entry"] < PJ_CFG["min_prem"]:
+                o = (st, q, plan, f"premium ₹{plan['entry']} — ₹{PJ_CFG['min_prem']:g}-க்கு கீழ (spread / noise அதிகம்)", otm)
+            elif t1p < PJ_CFG["min_t1"]:
+                o = (st, q, plan, f"T1 லாபம் 1 lot ₹{t1p:,} — ₹{PJ_CFG['min_t1']:,}-க்கு கீழ, worth இல்லை", otm)
         if o and o[2] and not o[3]:
             st, q, plan, bad, otm = o
             x.update(strike=st.get("strike"), expiry=st.get("expiry"), contract=st.get("contract"), token=str(st.get("token")), exch=st.get("exch"),
@@ -5566,6 +5747,77 @@ BS = {"t": 0, "d": None, "prev": {}, "seen": set(), "day": None}
 BS_CFG = {"risk": 2500, "rr": 1.5, "run": 5.0, "top": 6}
 
 
+def best_context(r):
+    """v188 🧠 for one Best Setup: sector · market side · history (next historical zone + its record) · crowd mindset (buyers / sellers /
+    confused, from price vs VWAP, place in the day range and volume) → 🎰 JACKPOT SETUP when everything points the same way."""
+    from krt import fullscan as _FS, histintel as _HI
+    try:
+        from krt.money import SECTOR as _SEC
+    except Exception:
+        _SEC = {}
+    sym, up = r["symbol"], r["side"] == "CE"
+    ctx, good = {}, 0
+    md = master_dir()
+    ctx["market"] = f"{md['dir']} ({md.get('why')})"
+    m_ok = md.get("side") in (None, r["side"]) if md.get("side") else None
+    ctx["market_ok"] = m_ok
+    good += 1 if m_ok else 0
+    secs = {x["sector"]: x.get("pct") or 0 for x in (((STATE.get("full") or {}).get("money") or {}).get("sectors") or []) if x.get("sector")}
+    sec = _SEC.get(sym)
+    if sec and sec in secs:
+        rk = sorted(secs, key=lambda k: -secs[k])
+        pos = rk.index(sec) + 1
+        s_ok = (secs[sec] > 0.2) if up else (secs[sec] < -0.2)
+        ctx["sector"] = {"name": sec, "pct": round(secs[sec], 2), "rank": pos, "of": len(rk), "ok": s_ok,
+                         "text": f"{sec} {secs[sec]:+.2f}% (#{pos}/{len(rk)}) — {'ஒத்துப்போகுது ✓' if s_ok else 'ஒத்துப்போகல ✗'}"}
+        good += 1 if s_ok else 0
+    q = (_FS.C.get("live_q") or {}).get(sym) or {}
+    if q.get("ltp") and q.get("high") and q.get("low") and q["high"] > q["low"]:
+        posr = (q["ltp"] - q["low"]) / (q["high"] - q["low"])
+        vw, vr = q.get("vwap"), q.get("vol_ratio") or 0
+        above = vw and q["ltp"] > vw
+        if posr >= 0.7 and above:
+            mood, mtxt = "BUY", "🟢 Buyers control — day high அருகில், VWAP மேல (greed)"
+        elif posr <= 0.3 and vw and not above:
+            mood, mtxt = "SELL", "🔴 Sellers control — day low அருகில், VWAP கீழ (fear)"
+        else:
+            mood, mtxt = "CONFUSED", "🟡 Confused — நடு range, buyers / sellers சண்டை"
+        mtxt += f" · volume {vr:.1f}× · day {q.get('pct') or 0:+.2f}%"
+        c_ok = mood == ("BUY" if up else "SELL")
+        ctx["crowd"] = {"mood": mood, "text": mtxt, "ok": c_ok}
+        good += 1 if c_ok else 0
+    d_ = HD["daily"].get(sym)
+    if d_ is not None and len(d_) > 120:
+        d_ = d_[d_.index.date < now_ist().date()]
+        px = q.get("ltp") or float(d_["close"].iloc[-1])
+        a_ = float(_HI._atr(d_).iloc[-1])
+        Z = [_HI.zone_stats(d_, z, a_, px) for z in _HI.zones(d_, a_)]
+        nx = sorted([z for z in Z if z["touch"] >= 2 and ((z["lo"] > px) if up else (z["hi"] < px))], key=lambda z: abs(z["mid"] - px))
+        bk = sorted([z for z in Z if z["touch"] >= 2 and ((z["hi"] < px) if up else (z["lo"] > px))], key=lambda z: abs(z["mid"] - px))
+        h = {}
+        if nx:
+            z = nx[0]
+            room = round(abs(z["mid"] / px - 1) * 100, 2)
+            h["next"] = (f"அடுத்த historical {'resistance' if up else 'support'} ₹{z['lo']:,.2f}–{z['hi']:,.2f} ({room}% தூரம்) — "
+                         f"{z['touch']} முறை தொட்டு {z['reject'] if up else z['bounce']} முறை திருப்பி அனுப்பியது")
+            h["room"] = room
+        if bk:
+            z = bk[0]
+            h["back"] = (f"பின்னாடி {'support' if up else 'resistance'} ₹{z['lo']:,.2f}–{z['hi']:,.2f}: {z['touch']} முறை தொட்டு "
+                         f"{z['bounce'] if up else z['reject']} முறை hold ஆனது")
+        e20 = float(d_["close"].ewm(span=20, adjust=False).mean().iloc[-1])
+        h["trend"] = ("daily trend மேல் (EMA-20 மேல)" if px > e20 else "daily trend கீழ் (EMA-20 கீழ)")
+        h_ok = (h.get("room") is None or h["room"] >= 1.0) and ((px > e20) == up)
+        h["ok"] = h_ok
+        ctx["history"] = h
+        good += 1 if h_ok else 0
+    ctx["good"] = good
+    ctx["jackpot"] = bool(good >= 4 and r.get("q10", 0) >= 8.0)
+    ctx["tag"] = ("🎰 JACKPOT SETUP — market · sector · history · crowd எல்லாம் ஒரே பக்கம்" if ctx["jackpot"] else
+                  f"{good}/4 ஒத்துப்போகுது" + (" — கவனமா" if good <= 2 else ""))
+    return ctx
+
+
 def spider_best(d, allc, tri, elite, day, hm, mo):
     """v184 🕸 SPIDER BEST SETUPS — every live signal in the terminal (store calls from every module · 🚀 Rising / Climbing fast ·
     🚀 Big moves TAKE NOW · 🎰 pattern jackpots & triggered intraday patterns · 🥈 high-win) is RE-CHECKED independently:
@@ -5641,6 +5893,8 @@ def spider_best(d, allc, tri, elite, day, hm, mo):
             why.append(f"1-lot risk ₹{risk:,} > ₹2,500")
         if rr2 is not None and rr2 < BS_CFG["rr"]:
             why.append(f"R:R {rr2} < 1.5")
+        if prof and prof[0] < 1000:
+            why.append(f"T1 லாபம் ₹{prof[0]:,} < ₹1,000")
         if ck["verdict"] != "CONFIRMED":
             why.append(f"chart {ck.get('ok')}/7 not confirmed")
         sc = (ck.get("ok", 0) / 7) * 45 + min(2.5, rr2 or 0) / 2.5 * 20
@@ -5663,6 +5917,12 @@ def spider_best(d, allc, tri, elite, day, hm, mo):
     for r in sorted(out, key=lambda r: -r["score"]):
         best.setdefault(r["key"], r)
     out = list(best.values())[:BS_CFG["top"]]
+    for r in out:
+        try:
+            r["ctx"] = best_context(r)
+        except Exception:
+            traceback.print_exc()
+    out.sort(key=lambda r: (not (r.get("ctx") or {}).get("jackpot"), -r["score"]))
     seenb = {r["key"] for r in out}
     wb = {}
     for r in sorted(bad, key=lambda r: -r["score"]):
@@ -5980,7 +6240,7 @@ def _track_prem(items, hm):
 
 
 SUG = {"day": None, "list": [], "slot": None, "qt": 0}
-SUG_CFG = {"per_slot": 2, "day_max": 8, "min_score": 65, "min_score_elite": 55, "max_age": 45, "max_run": 3.0, "big_risk": 0, "confirm_s": 290}
+SUG_CFG = {"per_slot": 2, "day_max": 8, "min_score": 65, "min_score_elite": 55, "max_age": 45, "max_run": 3.0, "big_risk": 0, "confirm_s": 290, "min_t1": 1000}
 # v180: big-lot fallback OFF (both BIG-LOT calls on 08-Dec lost) · premium must not have run > 3 % · 2-step confirmation + chart check
 
 
@@ -6115,6 +6375,9 @@ def spider_suggest(t, C, d):
                         SUG["why_none"]["risk"] = SUG["why_none"].get("risk", 0) + 1
             else:
                 SUG["why_none"]["plan"] = SUG["why_none"].get("plan", 0) + 1
+            if plan and plan.get("targets") and (plan["targets"][0] - plan["entry"]) * (plan.get("lot") or 0) < SUG_CFG.get("min_t1", 1000):
+                SUG["why_none"]["T1 < ₹1,000"] = SUG["why_none"].get("T1 < ₹1,000", 0) + 1     # v188: worth taking only if T1 pays ≥ ₹1,000 / lot
+                plan = None
             if not plan:
                 continue
             sg = {"id": f"{day}|{x['symbol']}|{x['side']}|{slot}", "date": day, "time": hm, "symbol": x["symbol"], "side": x["side"], "seg": x["seg"],

@@ -428,7 +428,25 @@ def skills(table=None):
 PINNED = (("INDEX", "Support & resistance §3.14"), ("INDEX", "Price momentum §3.1"), (None, "ICT Silver Bullet + Index OI"),
           (None, "Top Movers + 5-min ORB"), (None, "Strong Break"), (None, "Index Jackpot"), (None, "Mannan Commodity"), (None, "Money Machine"))
 PIN_CONTAINS = ("mannan commodity",)          # v179: every combo that carries 👑 Mannan Commodity (dark-pink, 85 % in its own filter)
-ELITE_CFG = {"days": 30, "min_n": 5, "min_win": 60, "max_age": 90, "chase": 3.0}
+ELITE_CFG = {"days": 30, "min_n": 5, "min_win": 60, "max_age": 90, "chase": 3.0, "max_risk": 3000, "min_t1": 1000}
+
+
+def money_gate(entry, sl, targets, lot, state, txt, cfg=None):
+    """v188 💰 a high-win call is only an ENTRY when 1 lot fits the risk cap and T1 pays ≥ ₹1,000 (COPPER lot 2,500 → ₹7,400 SL on 10-Dec)."""
+    cfg = cfg or ELITE_CFG
+    try:
+        e, s_, L = float(entry), float(sl), float(lot or 0)
+        t1 = float((targets or [None])[0])
+    except Exception:
+        return state, txt
+    if not L or state not in ("ENTRY", "OK"):
+        return state, txt
+    risk, gain = abs(e - s_) * L, abs(t1 - e) * L
+    if risk > cfg["max_risk"]:
+        return "BIG_RISK", f"⛔ 1 lot SL நஷ்டம் ₹{risk:,.0f} — ₹{cfg['max_risk']:,} limit-க்கு மேல (lot {L:g}) → SKIP"
+    if gain < cfg["min_t1"]:
+        return "SMALL", f"⛔ T1 லாபம் 1 lot ₹{gain:,.0f} தான் — ₹{cfg['min_t1']:,}-க்கு கீழ → SKIP"
+    return state, txt
 _CLOSED_BAD = ("OPEN", "T1 HIT", "T2 HIT", "RUNNING", "LIVE", "VOID", None)
 
 
@@ -545,6 +563,7 @@ def silver_calls(calls, tri_log, elite, day, now_hm, cfg=ELITE_CFG):
         if a > cfg["max_age"] and c.get("status") == "OPEN" and _run_pct(c.get("entry"), c.get("ltp")) > cfg["chase"]:
             continue
         s, txt = entry_advice(c.get("entry"), c.get("sl"), c.get("targets"), c.get("ltp"), c.get("status"))
+        s, txt = money_gate(c.get("entry"), c.get("sl"), c.get("targets"), c.get("lot"), s, txt, cfg)
         out.append({"id": c.get("id"), "src": "calls", "source": c.get("source_label") or c.get("source"), "symbol": c.get("symbol"),
                     "strike": c.get("strike"), "side": c.get("side"), "expiry": c.get("expiry"), "time": c.get("time"), "entry": c.get("entry"),
                     "sl": c.get("sl"), "targets": c.get("targets"), "ltp": c.get("ltp"), "lot": c.get("lot"), "risk": c.get("risk"),
@@ -556,6 +575,7 @@ def silver_calls(calls, tri_log, elite, day, now_hm, cfg=ELITE_CFG):
         if not rec:
             continue
         s, txt = entry_advice(c.get("entry"), c.get("sl"), c.get("targets"), c.get("ltp"), c.get("status"))
+        s, txt = money_gate(c.get("entry"), c.get("sl"), c.get("targets"), c.get("lot"), s, txt, cfg)
         try:
             risk = round((float(c["entry"]) - float(c["sl"])) * float(c.get("lot") or 1))
         except Exception:
