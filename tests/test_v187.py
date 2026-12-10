@@ -39,5 +39,5 @@ def test_simple_box(monkeypatch):
 def test_tf_scale_and_wiring():
     assert "1m" in CP.TF_SCALE and "4h" in CP.TF_SCALE
     assert 'tf == "1m"' in SRC and '"4h"' in SRC and "/api/hist/list" in SRC and 'APP_VERSION = "v1' in SRC
-    for f in ("clean:true", "show:keep?prev.show:!o.clean", 'list="fnolist"', "function hSimple", "function hTF", '["1m","5m","15m","1h","4h","1D"]', "#nintel a"):
+    for f in ("clean:true", "show:keep?prev.show:false", 'list="fnolist"', "function hSimple", "function hTF", '["1m","5m","15m","1h","4h","1D"]', "#nintel a"):
         assert f in HTML, f

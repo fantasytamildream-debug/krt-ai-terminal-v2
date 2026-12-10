@@ -775,7 +775,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v190"
+APP_VERSION = "v191"
 EVC = {"t": 0, "d": None}
 
 
@@ -2456,8 +2456,10 @@ def hist_card(sym, opt=True):
                                "warn": "Gap / slippage / liquidity-ஆல உண்மையான நஷ்டம் planned risk-ஐ விட அதிகமாகலாம்."}
         except Exception as e:
             r["option"] = {"decision": "NO OPTION", "why": str(e)[:80]}
+    df5_ = None
     try:
-        r["intra"] = hist_intra(sym, df, r["px"])
+        df5_ = _hist_df5(sym)
+        r["intra"] = hist_intra(sym, df, r["px"], df5_)
     except Exception:
         traceback.print_exc()
         r["intra"] = None
@@ -2497,6 +2499,16 @@ def hist_card(sym, opt=True):
         except Exception:
             pass
     r["simple"] = hist_simple(r)
+    try:                                               # v191 🕸 ONE master decision for every chart / card / alert of this symbol
+        from krt import master as _MA
+        nd_ = hist_daily("NIFTY")[0] if sym != "NIFTY" else df
+        r["_daily"] = df
+        r["master"] = _MA.decide(r, df5_, nd_, live=market_open(now_ist()))
+    except Exception:
+        traceback.print_exc()
+        r["master"] = None
+    finally:
+        r.pop("_daily", None)
     HIX["card"][sym] = (time.time(), r)
     return r
 
@@ -2534,13 +2546,18 @@ def _t5r(entry, stop, side, mids, mult=(1.0, 1.5, 2.0, 2.5, 3.0)):
     return out
 
 
-def hist_intra(sym, d, px):
+def _hist_df5(sym):
+    try:
+        return _wt_frame(sym, now_ist().tz_localize(None), load_inst(ROOT / "data" / "cache"))
+    except Exception:
+        return None
+
+
+def hist_intra(sym, d, px, df5=None):
     """v188 ⚡ TODAY, in real time: 15-min candles + where price is vs previous-day high / low → the intraday side NOW (or the exact break
     level that makes it), stop at the 15-min swing, T1–T5. A 200-point NIFTY fall shows PE here even if the 5-year daily view leans CE."""
-    try:
-        df5 = _wt_frame(sym, now_ist().tz_localize(None), load_inst(ROOT / "data" / "cache"))
-    except Exception:
-        df5 = None
+    if df5 is None:
+        df5 = _hist_df5(sym)
     if df5 is None or len(df5) < 60:
         return None
     m = _rs(df5, "15min")

@@ -229,7 +229,11 @@ def optimize(calls, min_n=8):
         doc = loss_doctor(by, mods, blocks)
     except Exception:
         doc = []
-    STATE["opt"] = {"mods": mods, "blocks": blocks, "pink_cfg": PINK, "doctor": doc}
+    try:
+        dec = decay(by)
+    except Exception:
+        dec = []
+    STATE["opt"] = {"mods": mods, "blocks": blocks, "pink_cfg": PINK, "doctor": doc, "decay": dec}
     STATE["pink_rec"] = {k: v[-PINK["prob_look"]:] for k, v in PREC.items()}
     return STATE["opt"]
 
@@ -542,4 +546,41 @@ def loss_doctor(by, mods, blocks, min_n=15):
                     "after": af, "verdict": ("✅ filters-க்கு அப்புறம் லாபம் (சமீபத்திய calls)" if (af.get("exp") or -1) > 0 else
                                              "⛔ filters போட்டும் நஷ்டம் — இந்த module-ஐ paper-ல மட்டும் வெச்சிருங்க")})
     out.sort(key=lambda r: r["net"])
+    return out
+
+
+
+# ═══════════════ v191 📉 SIGNAL DECAY — is a strategy losing its edge? ═══════════════
+def decay(by, min_n=10, w=10):
+    """per module (≥ 10 closed calls), in time order: all-time vs last-10 win %, expectancy (after charges) and profit factor →
+    ACTIVE · IMPROVING · STABLE · WEAKENING · UNDER REVIEW · DISABLED. Rules are fixed and shown, not tuned after each loss."""
+    out = []
+    for m, L in by.items():
+        if len(L) < min_n:
+            continue
+        L = sorted(L, key=lambda c: (str(c.get("date")), str(c.get("time"))))
+        nets = [net_of(c) for c in L]
+        rec = nets[-w:]
+        win = sum(1 for x in nets if x > 0) / len(nets) * 100
+        rwin = sum(1 for x in rec if x > 0) / len(rec) * 100
+        exp, rexp = sum(nets) / len(nets), sum(rec) / len(rec)
+        gp, gl = sum(x for x in rec if x > 0), -sum(x for x in rec if x < 0)
+        pf = round(gp / gl, 2) if gl else None
+        if rexp < 0 and exp < 0:
+            st, why = "DISABLED", "எல்லா காலத்திலும் + சமீபத்திலும் நஷ்டம்"
+        elif rexp < 0 <= exp:
+            st, why = "WEAKENING", f"முன்னாடி லாபம், கடைசி {w}-ல நஷ்டம் — edge குறையுது"
+        elif rexp >= 0 > exp:
+            st, why = "UNDER REVIEW", f"மொத்தம் நஷ்டம், ஆனா கடைசி {w} லாபம் — இன்னும் பார்க்கணும்"
+        elif rwin >= win + 15:
+            st, why = "IMPROVING", f"கடைசி {w} win {rwin:.0f}% (மொத்தம் {win:.0f}%)"
+        elif rwin <= win - 15:
+            st, why = "WEAKENING", f"கடைசி {w} win {rwin:.0f}% (மொத்தம் {win:.0f}%)"
+        elif exp > 0 and rexp > 0:
+            st, why = "ACTIVE", "லாபம் தொடருது"
+        else:
+            st, why = "STABLE", "மாற்றம் இல்லை"
+        out.append({"module": m, "n": len(nets), "win": round(win), "rwin": round(rwin), "exp": round(exp), "rexp": round(rexp), "pf": pf, "status": st, "why": why})
+    order = {"ACTIVE": 0, "IMPROVING": 1, "STABLE": 2, "UNDER REVIEW": 3, "WEAKENING": 4, "DISABLED": 5}
+    out.sort(key=lambda r: (order[r["status"]], -r["rexp"]))
     return out

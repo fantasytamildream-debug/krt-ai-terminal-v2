@@ -46,6 +46,6 @@ def test_pppp_rejects_without_volume_and_break():
 
 def test_wiring():
     assert '"scanner": "PPPP"' in (ROOT / "krt" / "goki.py").read_text()
-    assert 'APP_VERSION = "v190"' in SRC
+    assert 'APP_VERSION = "v1' in SRC
     for f in ("🆕 PPPP", "function hSync", 'id="hsim_${id}"', 'id="htv_${id}"', "function hOptCalc"):
         assert f in HTML, f

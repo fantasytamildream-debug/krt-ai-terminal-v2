@@ -551,7 +551,6 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
     <button role="tab" data-p="gm">💥 Gamma Blast</button>
     <button role="tab" data-p="pt">📝 Paper Trade</button>
     <button role="tab" data-p="hd">📦 Holding</button>
-    <button role="tab" data-p="v3">🧭 V3 Audit</button>
     <button role="tab" data-p="pat">📐 Patterns</button>
     <button role="tab" data-p="spw">🕸 Spider Web</button>
 <button role="tab" data-p="mn">👑 Jackpot Mannan <span id="mnCount"></span></button>
@@ -563,7 +562,6 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
     <button role="tab" data-p="cx">🛢 Commodity</button>
     <button role="tab" data-p="nw">📰 News Radar</button>
     <button role="tab" data-p="ov">Overview</button>
-    <button role="tab" data-p="jp">🎯 Jackpot</button>
     <button role="tab" data-p="v4m">🔥 AI Master Scanner</button>
     <button role="tab" data-p="v4s">🧠 Strategy Engine</button>
     <button role="tab" data-p="v4b">🎯 Best Setups</button>
@@ -2144,6 +2142,7 @@ function optimHTML(f){
   const rate=r=>r.n<12?"?":Math.max(1,Math.min(10,Math.round(5+r.exp/250+(r.win-45)/10)));
   const PC=O.pink_cfg||{light:75,dark:80,min_n:5,proven_n:20}, nP=M.filter(r=>r.pink).length;
   return top+`<div class="hint" style="margin:8px 0;padding:8px 10px;border:1px solid var(--pink);border-radius:10px;background:rgba(249,168,212,.08)">🩷 <b>PINK v2 rule:</b> win ≥${PC.light}% + <b>min ${PC.min_n} calls</b> + Wilson lower bound ≥${Math.round((PC.lb_light||.55)*100)}% = <span class="pinktag">🩷 PINK</span> · ${PC.proven_n}+ calls, ≥${PC.dark}%, lower bound ≥${Math.round((PC.lb_dark||.62)*100)}% = <span class="pinktag dark">🩷🩷 DARK PINK</span> · charges சேர்த்து லாபம் கட்டாயம் · கடைசி ${PC.prob_look||6} pink calls-ல் ${PC.prob_loss||4}+ நஷ்டம் = pink நிறுத்தம் · market திசை எதிர் / trend நாளில் mean-reversion = pink இல்லை. இந்த module-ன் call stock / index / commodity எதுல வந்தாலும் pink alert + voice + Telegram/WhatsApp. இப்போ pink modules: <b>${nP}</b>.</div>`
+   +decayHTML(O.decay||[])
    +doctorHTML(O.doctor||[])
    +`<h3 class="sec">📊 Module ratings (charges சேர்த்து · live)</h3>`+simpleTbl(M,[["Module",r=>`<b>${esc(r.k)}</b>`],["🩷",r=>r.pink?pinkTag(r.pink):""],["Calls",r=>r.n],["Win %",r=>r.win+"%"],["Gross",r=>`₹${n2(r.gross)}`],["Net",r=>`<b class="${r.net>=0?'up':'dn'}">₹${n2(r.net)}</b>`],["Avg / call",r=>`<b class="${r.exp>=0?'up':'dn'}">₹${n2(r.exp)}</b>`],["Filters பிறகு",r=>r.after_filters&&r.after_filters.exp!=null?`<b class="${r.after_filters.exp>=0?'up':'dn'}">₹${n2(r.after_filters.exp)}</b> · ${r.after_filters.win}% <span class="hint">(${r.after_filters.n})</span>`:"–"],["Rating",r=>`<b>${rate(r.after_filters&&r.after_filters.exp!=null?{...r,exp:r.after_filters.exp,win:r.after_filters.win}:r)}/10</b>`],["Status",r=>r.retired?`<span class="hint">🗄 ${esc(r.retired)}</span>`:r.paused?'<b class="dn">⏸ AUTO-PAUSED</b>':'<span class="up">ACTIVE</span>'],["Upgrade",r=>r.upgrade?`<span class="hint">🔧 ${esc(r.upgrade)}</span>`:""]],r=>r.retired?"":r.paused?"slrow":r.pink?(r.pink.tier==="dark"?"pink2row":"pinkrow"):r.exp>0?"uprow":"")
    +`<h3 class="sec">✂ Learned filters (${(O.blocks||[]).length}) — இந்த condition-ல் இனி call இல்லை</h3>`
@@ -2196,7 +2195,11 @@ function hPosBox(pl,n,tag){ return (x,y,off,bw,plotW)=>{ if(!pl||!pl.entry||!pl.
 let FNOL=null;
 function fnoList(){ if(FNOL) return; FNOL=[]; fetch("/api/hist/list").then(r=>r.json()).then(j=>{ FNOL=j.list||[]; const dl=$("fnolist"); if(dl) dl.innerHTML=FNOL.map(x=>`<option value="${esc(x)}">`).join(""); }).catch(()=>{ FNOL=null; }); }
 function hBlock(t,c,sub){ return (x,y,off,bw,plotW)=>`<g><rect x="8" y="8" width="${Math.min(plotW-16,360)}" height="${sub?52:34}" rx="9" fill="${c}" opacity=".93" stroke="#fff" stroke-width="1.5"/><text x="18" y="31" font-size="18" font-weight="900" fill="#fff">${esc(t)}</text>${sub?`<text x="18" y="50" font-size="12" font-weight="700" fill="#fff">${esc(sub)}</text>`:""}</g>`; }
-function hDailyBlock(h){ const p=h.plan||{}, d=h.decision, it=h.intra;
+function masterLabel(h,mode){ const m=(h||{}).master; if(!m) return null; const X=mode==="swing"?m.swing:m.intraday, d=(X||{}).decision||"–";
+  const col=d.startsWith("BUY CE")?"#15803d":d.startsWith("BUY PE")?"#b91c1c":d.includes("CONFLICT")||d==="NO TRADE"||d==="DATA INSUFFICIENT"?"#475569":"#a16207";
+  const sub=d.startsWith("BUY")?`SL ₹${n2(X.stop)} · T1 ₹${n2((X.targets||[])[0])} · invalid ₹${n2(X.invalid)}`:((X.need||[])[0]||(X.conflict||[])[0]||(X.reasons||[]).slice(-1)[0]||"chart levels = conditional மட்டும்");
+  return [`🕸 ${mode==="swing"?"Swing":"இன்று"}: ${d}`,col,sub,d]; }
+function hDailyBlock(h){ const ml=masterLabel(h,"swing"); if(ml) return ml.slice(0,3); const p=h.plan||{}, d=h.decision, it=h.intra;
   if(it) return [it.label,it.side==="CE"?(it.now?"#15803d":"#166534"):(it.now?"#b91c1c":"#991b1b"),`இன்று ${it.pct>=0?"+":""}${it.pct}% · SL ₹${n2(it.stop)} · T1 ₹${n2(it.targets[0])} … T5 ₹${n2(it.targets[4])}`];
   if(d==="CE") return ["🟢 BUY CE — இப்போ (daily confirm)","#15803d",`SL ₹${n2(p.stop)} · T1 ₹${n2((p.targets||[])[0])}`];
   if(d==="PE") return ["🔴 BUY PE — இப்போ (daily confirm)","#b91c1c",`SL ₹${n2(p.stop)} · T1 ₹${n2((p.targets||[])[0])}`];
@@ -2238,18 +2241,45 @@ function hOptCalc(h,id){ const pl=HPL[id]; if(!pl) return null; const it=h.intra
   const lot=pick.lot||0, risk=Math.round((e-sl)*lot), pr=T.map(t=>Math.round((t-e)*lot));
   const bad=risk>2500?`⛔ 1 lot risk ₹${n2(risk)} > ₹2,500 — தூர OTM strike தேர்வு பண்ணுங்க`:pr[0]<1000?`⛔ T1 லாபம் ₹${n2(pr[0])} < ₹1,000 — ITM / ATM strike பாருங்க`:"";
   return {pl,o,S,pick,dl,e,sl,T,lot,risk,pr,bad}; }
+/* v191 🕸 MASTER AI DECISION panel (Darvas × quant × multi-timeframe) */
+function hDarvasOv(bx,n,col,K){ let si=bx?n+bx.start_i:null, ei=bx?n+bx.end_i:null;
+  if(bx&&K){ const f=t=>K.findIndex(k=>String(k[0]).slice(0,16)===String(t).slice(0,16)); si=f(bx.start); ei=f(bx.end); if(si<0||ei<0) bx=null; }
+  return (x,y,off,bw,plotW)=>{ if(!bx||si==null) return ""; const x0=x(si)-bw/2, x1=Math.max(x(ei)+bw/2,x0+4), xe=Math.min(plotW-2,x(n-1)+bw);
+  return `<g><rect x="${x0.toFixed(1)}" y="${y(bx.hi).toFixed(1)}" width="${(x1-x0).toFixed(1)}" height="${Math.max(2,y(bx.lo)-y(bx.hi)).toFixed(1)}" fill="${col}" opacity=".10" stroke="${col}" stroke-width="1.6"/>`
+   +`<line x1="${x1.toFixed(1)}" x2="${xe.toFixed(1)}" y1="${y(bx.hi).toFixed(1)}" y2="${y(bx.hi).toFixed(1)}" stroke="${col}" stroke-dasharray="5 4"/><line x1="${x1.toFixed(1)}" x2="${xe.toFixed(1)}" y1="${y(bx.lo).toFixed(1)}" y2="${y(bx.lo).toFixed(1)}" stroke="${col}" stroke-dasharray="5 4"/>`
+   +`<text x="${(x0+3).toFixed(1)}" y="${(y(bx.hi)-4).toFixed(1)}" font-size="10.5" font-weight="900" fill="${col}">📦 DARVAS ${esc(bx.tf)} · ${esc(bx.status)}</text></g>`; }; }
+function hMasterPanel(h){ const m=h.master; if(!m) return ""; const I=m.intraday||{}, S=m.swing||{}, Q=m.quality||{}, sim=m.similar||{}, bx=(m.darvas||{}).daily, b15=(m.darvas||{}).m15, cp=m.compression, rs=m.rs, rg=m.regime||{};
+  const col=d=>String(d).startsWith("BUY CE")?"#16a34a":String(d).startsWith("BUY PE")?"#dc2626":String(d).includes("CONFLICT")||d==="NO TRADE"||d==="DATA INSUFFICIENT"?"#64748b":"#a16207";
+  const chip=(k,v)=>`<span style="border:1px solid #334155;border-radius:7px;padding:1px 7px;margin:1px;display:inline-block">${k} ${v==="CE"?"🟢 CE":v==="PE"?"🔴 PE":"⚪ –"}</span>`;
+  const sec=(t,c,inner)=>`<div style="flex:1 1 280px;min-width:0;border:1px solid ${c};border-radius:10px;padding:6px 9px;background:rgba(15,23,42,.6)"><b style="color:${c}">${t}</b>${inner}</div>`;
+  return `<div style="margin-top:8px;border:3px solid ${col(I.decision)};border-radius:14px;padding:9px 11px;background:rgba(2,6,23,.55)">
+   <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between"><b style="font-size:16px">🕸 MASTER AI DECISION <small class="hint">(எல்லா chart / alert / chat-க்கும் ஒரே முடிவு · ${esc(m.data||"")})</small></b>
+    <span><b style="background:${col(I.decision)};color:#fff;border-radius:9px;padding:3px 12px;font-size:17px">⚡ இன்று: ${esc(I.decision)}</b> <b style="background:${col(S.decision)};color:#fff;border-radius:9px;padding:3px 12px;font-size:14px">📅 Swing: ${esc(S.decision)}</b></span></div>
+   <div style="margin-top:4px">${Object.entries(m.tf||{}).map(([k,v])=>chip(k,v)).join("")} <small class="hint">Weekly / Daily = direction · 1h = trend · 15m = setup · 5m = entry</small></div>
+   ${(m.tamil||[]).map((l,i)=>`<div style="font-size:${i?13.5:15}px;${i?"":"font-weight:800;"}margin-top:3px">${esc(l)}</div>`).join("")}
+   ${(I.need||[]).length?`<div style="color:#fde047;margin-top:3px">⏳ தேவை: ${I.need.map(esc).join(" · ")}</div>`:""}
+   ${(I.conflict||[]).length?`<div style="color:#fca5a5;margin-top:3px">⚠ Conflict: ${I.conflict.map(esc).join(" · ")}</div>`:""}
+   <div class="hint" style="margin-top:3px">❌ ${esc(m.why_not||"")} · 🛑 invalidation ₹${n2(I.invalid||S.invalid)}</div>
+   <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">
+    ${sec(`🏆 Setup quality ${Q.score}/100 · ${esc(Q.class||"")}`,"#facc15",Object.entries(Q.parts||{}).map(([k,[v,mx]])=>`<div style="display:flex;align-items:center;gap:6px;margin:2px 0"><span style="min-width:150px;font-size:12px">${esc(k)}</span><div style="flex:1;background:#1e293b;height:9px;border-radius:5px"><div style="width:${v/mx*100}%;background:${v/mx>=.7?"#22c55e":v/mx>=.4?"#eab308":"#ef4444"};height:9px;border-radius:5px"></div></div><b style="font-size:12px">${v}/${mx}</b></div>`).join("")+((Q.hard||[]).length?`<div style="color:#fca5a5;font-weight:800">⛔ Hard filter: ${Q.hard.map(esc).join(" · ")}</div>`:"")+`<div class="hint">${esc(Q.note||"")}</div>`)}
+    ${sec("📊 Similar historical setups (quant)","#38bdf8",sim.ok?`<div style="font-size:13px">${sim.n} நாட்கள் · similarity ${sim.similarity}% · ${sim.horizon} நாள் கழிச்சு</div><div style="font-size:13px">Win <b>${sim.win}%</b> · avg win <b class="up">+${sim.avg_win}%</b> · avg loss <b class="dn">−${sim.avg_loss}%</b> · median ${sim.median}%</div><div style="font-size:14px">EV (cost சேர்த்து): <b class="${sim.ev>=0?"up":"dn"}">${sim.ev>=0?"+":""}${sim.ev}%</b> — <b>${esc(sim.label)}</b></div><div class="hint">Out-of-sample (கடைசி 30 %): ${sim.oos_n} · win ${sim.oos_win??"–"}% · period ${esc(sim.period)} · e.g. ${(sim.dates||[]).slice(0,4).map(esc).join(", ")}</div>`:`<div style="color:#fbbf24">${esc(sim.why||"INSUFFICIENT HISTORICAL DATA")}</div>`)}
+    ${sec("📦 Darvas box","#a78bfa",[bx,b15].filter(Boolean).map(b=>`<div style="font-size:13px"><b>${esc(b.tf)}</b> ₹${n2(b.lo)}–${n2(b.hi)} (${b.range_pct}%) · ${b.bars} candles · மேல ${b.tests_hi} / கீழ ${b.tests_lo} test${b.vol_contract?" · volume contraction ✓":""}</div><div style="font-size:13px">Status: <b>${esc(b.status)}</b> · மேல ${b.dist_hi_pct}% / கீழ ${b.dist_lo_pct}% · RVOL ${b.rvol??"–"}×</div>`).join("")||'<div class="hint">தெளிவான box இல்லை</div>')}
+    ${sec("🧭 Regime · RS · Volume","#22c55e",`<div style="font-size:13px">Regime: <b>${esc(rg.name||"–")}</b> · ADX ${rg.adx??"–"} · ATR ${rg.atr_pct??"–"}%</div><div class="hint">strategy: ${esc(rg.strategy||"")}</div><div style="font-size:13px">RS vs NIFTY: 20d ${rs?rs.rs20+"%":"–"} · 5d ${rs?rs.rs5+"%":"–"} — <b>${esc(rs?rs.label:"N/A")}</b></div><div style="font-size:13px">RVOL ${(m.rvol||{}).x??"–"}× — ${esc((m.rvol||{}).class||"")}</div><div style="font-size:13px">Z-score ${(m.z||{}).z??"–"} — ${esc((m.z||{}).state||"")}</div>${cp?`<div style="font-size:13px">${cp.watch?"🧲 <b>PRE-BREAKOUT WATCH</b>: ":"Compression: "}${esc(cp.text)} <small class="hint">(direction இல்லை)</small></div>`:""}`)}
+   </div></div>`; }
 /* v190 the top box + Trade view follow the timeframe on screen */
 function hSync(h,id){ const c=hOptCalc(h,id); if(!c||!c.pl) return; const pl=c.pl, ce=pl.side==="CE", col=ce?"#16a34a":"#dc2626";
-  const tv=$("htv_"+id); if(tv) tv.innerHTML=`<b style="background:${col};color:#fff;border-radius:8px;padding:2px 10px">${esc(pl.label)}</b>`;
+  const ml=masterLabel(h,pl.tf==="1D"?"swing":"intra"), md=ml?ml[3]:null, act=md?md.startsWith("BUY "+pl.side):pl.now;
+  const tv=$("htv_"+id); if(tv&&!h.master) tv.innerHTML=`<b style="background:${col};color:#fff;border-radius:8px;padding:2px 10px">${esc(pl.label)}</b>`;
   const bx=$("hsim_"+id); if(!bx) return;
-  const L=[`⏱ ${pl.tf} chart plan: ${pl.label}`,`🎯 Underlying: Entry ₹${n2(pl.entry)} · SL ₹${n2(pl.stop)} · T1–T5 ₹${pl.targets.map(n2).join(" · ₹")}`];
-  if(c.pick) L.push(c.bad?c.bad:`👉 ${pl.now?"இப்போ வாங்கு":"break ஆனதும் வாங்கு"}: ${h.symbol} ${n2(c.pick.strike)} ${pl.side} (${c.o.expiry||""}) — entry ≈ ₹${n2(c.e)} · SL ₹${n2(c.sl)} · T1 ₹${n2(c.T[0])} (+₹${n2(c.pr[0])}) · T3 ₹${n2(c.T[2])} (+₹${n2(c.pr[2])}) · risk ₹${n2(c.risk)}`);
+  const L=[ml?`🕸 Master முடிவு (${pl.tf==="1D"?"swing":"இன்று"}): ${md} — ${ml[2]}`:`⏱ ${pl.tf} chart plan: ${pl.label}`,
+    `⏱ ${pl.tf} chart levels ${act?"(இப்போ active)":"(conditional — Master BUY சொன்னா மட்டும்)"}: ${pl.side} ${pl.now?"entry":"trigger"} ₹${n2(pl.entry)}`,`🎯 Underlying: Entry ₹${n2(pl.entry)} · SL ₹${n2(pl.stop)} · T1–T5 ₹${pl.targets.map(n2).join(" · ₹")}`];
+  if(c.pick) L.push(c.bad?c.bad:`👉 ${act?"இப்போ வாங்கலாம்":"Master confirm ஆனா மட்டும்"}: ${h.symbol} ${n2(c.pick.strike)} ${pl.side} (${c.o.expiry||""}) — entry ≈ ₹${n2(c.e)} · SL ₹${n2(c.sl)} · T1 ₹${n2(c.T[0])} (+₹${n2(c.pr[0])}) · T3 ₹${n2(c.T[2])} (+₹${n2(c.pr[2])}) · risk ₹${n2(c.risk)}`);
   else L.push(`👉 ${pl.side} strike: market நேரத்துல live premium வந்ததும் வரும்`);
   L.push(pl.tf==="1D"?"📅 Hold: 2–7 நாள் (daily)":`📅 Intraday — 3:20 PM-க்குள் exit · timeframe மாத்தினா இந்த plan மாறும்`);
-  bx.innerHTML=`<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;align-items:center"><b style="font-size:17px">💬 சுருக்கமா — ${pl.tf} chart படி என்ன பண்ணணும்?</b><b style="font-size:19px;background:${col};color:#fff;border-radius:10px;padding:2px 14px">${esc(pl.label)}</b></div>
+  bx.innerHTML=`<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;align-items:center"><b style="font-size:17px">💬 சுருக்கமா — என்ன பண்ணணும்? <small class="hint">(${pl.tf} chart levels)</small></b><b style="font-size:19px;background:${ml?ml[1]:col};color:#fff;border-radius:10px;padding:2px 14px">${esc(ml?md:pl.label)}</b></div>
    ${L.map((l,i)=>`<div style="font-size:${i===0?15.5:14.5}px;margin-top:4px;${i===0?"font-weight:800":""}">${esc(l)}</div>`).join("")}
    <details style="margin-top:4px"><summary class="hint">📜 5 வருட swing / history பார்வை</summary>${(h.simple||[]).map(l=>`<div style="font-size:13px">${esc(l)}</div>`).join("")}</details>`;
-  bx.style.borderColor=ce?"#22c55e":"#ef4444"; bx.style.background=ce?"rgba(34,197,94,.10)":"rgba(239,68,68,.10)"; }
+  const bc=ml?ml[1]:(ce?"#22c55e":"#ef4444"); bx.style.borderColor=bc; bx.style.background=act?(ce?"rgba(34,197,94,.10)":"rgba(239,68,68,.10)"):"rgba(71,85,105,.12)"; }
 function hOptPanel(h,id){ const c=hOptCalc(h,id); if(!c) return ""; const pl=c.pl, o=c.o, S=c.S;
   setTimeout(()=>hSync(h,id),0);
   if(!S.length) return `<div class="hint" style="margin-top:4px">🎯 ${pl.side} option strikes: live premium இல்லை (market நேரத்துல வரும்)</div>`;
@@ -2272,9 +2302,10 @@ function hChartDaily(h,id){ const K=(h.candles||[]).map(k=>[k[0],k[1],k[2],k[3],
   if(p.entry) L.push({v:p.entry,c:"#facc15",t:p.mode==="break"?(p.side==="CE"?"Breakout":"Breakdown"):"ENTRY"},{v:p.stop,c:"#ef4444",t:"Stop"});
   (p.targets||[]).forEach((t,i)=>L.push({v:t,c:"#22c55e",t:"T"+(i+1)}));
   const pl5=p.entry?{side:p.side,entry:p.entry,stop:p.stop,targets:p.t5||p.targets,now:h.decision===p.side,px:h.px,tf:"1D",
-    label:h.decision===p.side?`${p.side==="CE"?"🟢 BUY CE":"🔴 BUY PE"} — இப்போ (1D)`:`${p.side==="CE"?"🟢 CE READY ↑":"🔴 PE READY ↓"} ₹${n2(p.entry)} close (1D)`}:null, bx=hPosBox(pl5,K.length,"📜 swing (daily) plan");
+    label:h.decision===p.side?`${p.side==="CE"?"🟢 BUY CE":"🔴 BUY PE"} — இப்போ (1D)`:`${p.side==="CE"?"🟢 CE READY ↑":"🔴 PE READY ↓"} ₹${n2(p.entry)} close (1D)`}:null, bx=hPosBox(pl5,K.length,"📜 swing levels"+(String((masterLabel(h,"swing")||[])[3]||"").startsWith("BUY")?"":" (conditional)"));
   HPL[id]=pl5;
-  const ov0=hOverlay(h,K), ov=(...a)=>ov0(...a)+bx(...a), bk=hBlock(...hDailyBlock(h));
+  const dv=hDarvasOv(((h.master||{}).darvas||{}).daily,K.length,"#c084fc");
+  const ov0=hOverlay(h,K), ov=(...a)=>ov0(...a)+bx(...a)+dv(...a), bk=hBlock(...hDailyBlock(h));
   return advChart(id,K,{key:"h"+h.symbol+h.asof,daily:true,clean:true,sym:h.symbol,_hz:1,lines:L,overlay:(...a)=>ov(...a)+bk(...a),bars:120,padR:28,want:pl5?[pl5.stop,...(pl5.targets||[]).slice(0,3)]:[]})
    +`<div id="hop_${id}">${hOptPanel(h,id)}</div>`; }
 function hTF(sym,id,tf,quiet){ HTF[id]=tf; const el=$("hcc_"+id); if(!el) return; const h=HJC[sym];
@@ -2288,8 +2319,8 @@ function hTF(sym,id,tf,quiet){ HTF[id]=tf; const el=$("hcc_"+id); if(!el) return
       const A=j.a, D=A.daily||[], b=A.best, L=histLines(sym);
       if(b&&b.name&&b.level) L.push({v:b.level,c:"#e2e8f0",t:(b.side==="PE"?"Breakdown ":"Breakout ")});
       const blk=hIntraBlock(D,A,tf), H_=HJC[sym]||{}, pl=tfPlan(D,tf,H_); HPL[id]=pl;
-      const ib=pl?hPosBox(pl,D.length,`⏱ ${tf} plan`):()=>"";
-      const top=pl?[pl.label,pl.side==="CE"?"#15803d":"#b91c1c",`SL ₹${n2(pl.stop)} · T1 ₹${n2(pl.targets[0])} · T3 ₹${n2(pl.targets[2])} · T5 ₹${n2(pl.targets[4])} · ATR(${tf}) ₹${n2(pl.atr)}`]:blk, bb=hBlock(...top);
+      const ib0=pl?hPosBox(pl,D.length,`⏱ ${tf} levels${(masterLabel(H_,"intra")||[])[3]&&String(masterLabel(H_,"intra")[3]).startsWith("BUY "+pl.side)?"":" (conditional)"}`):()=>"", dv=tf==="15m"?hDarvasOv(((H_.master||{}).darvas||{}).m15,D.length,"#c084fc",D):()=>"", ib=(...a)=>ib0(...a)+dv(...a);
+      const ml=masterLabel(H_,"intra"), top=ml?ml.slice(0,3):pl?[pl.label,pl.side==="CE"?"#15803d":"#b91c1c",`SL ₹${n2(pl.stop)} · T1 ₹${n2(pl.targets[0])} · T5 ₹${n2(pl.targets[4])}`]:blk, bb=hBlock(...top);
       el.innerHTML=advChart(id+tf,D,{key:"h"+sym+tf+D.length,clean:true,sym,_hz:1,lines:L,overlay:(...a)=>ib(...a)+bb(...a),bars:tf==="1m"?150:100,daily:tf==="4h",padR:30,want:pl?[pl.stop,...pl.targets.slice(0,3)]:[]})
         +`<div id="hop_${id}">${hOptPanel(H_,id)}</div>`
         +`<div style="margin-top:4px;padding:6px 10px;border-radius:10px;border:2px solid ${pl?(pl.side==="CE"?"#22c55e":"#ef4444"):blk[1]};font-weight:800">${pl?`${esc(pl.label)} · Entry ₹${n2(pl.entry)} · SL ₹${n2(pl.stop)} · T1–T5 ₹${pl.targets.map(n2).join(" · ₹")}`:esc(blk[0])} <span class="hint" style="font-weight:600">· range ₹${n2((pl||{}).ll)}–${n2((pl||{}).hh)} (12 candles)</span>${b&&b.name?`<div class="hint">pattern: ${esc(b.name)} · ${esc(b.status)}</div>`:""}</div>`;
@@ -2302,8 +2333,9 @@ function hSimple(h){ const S=h.simple||[]; if(!S.length) return ""; const it=h.i
    ${S.map((l,i)=>`<div style="font-size:${i===0?15.5:14.5}px;margin-top:4px;${i===0?"font-weight:800":""}">${esc(l)}</div>`).join("")}</div>`; }
 function hCardHTML(h,id){ if(!h) return `<div class="hint">⏳ historical data எடுக்கறேன்… (முதல் முறை ~5–10 s)</div>`;
   if(!h.ok) return `<div class="cwarn">⚠ ${esc(h.msg||"data இல்லை")}</div>`;
-  const p=h.plan||{}, I=h.indicators||{}, S=h.structure||{}, LV=h.levels||{}, tf=h.tf||{}, pat=h.pattern, opt=h.option, sc=h.score||0;
+  const p=h.plan||{}, I=h.indicators||{}, S=h.structure||{}, LV=h.levels||{}, tf=h.tf||{}, pat=h.pattern, opt=h.option; let sc=h.score||0;
   const bull=Object.values(tf).filter(v=>v==="Bullish").length, bear=Object.values(tf).filter(v=>v==="Bearish").length;
+  const MQ=(h.master||{}).quality; if(MQ){ sc=MQ.score; }
   const scC=sc>=90?"#facc15":sc>=80?"#22c55e":sc>=70?"#38bdf8":"#94a3b8";
   const kv=(a,b,c)=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px solid #1e293b"><span class="hint">${a}</span><b class="${c||""}">${b}</b></div>`;
   const box=(t,c,inner)=>`<div style="flex:1 1 300px;min-width:0;border:1px solid ${c};border-radius:12px;padding:8px 10px;background:rgba(15,23,42,.6)"><div style="font-weight:800;color:${c};margin-bottom:4px">${t}</div>${inner}</div>`;
@@ -2312,12 +2344,13 @@ function hCardHTML(h,id){ if(!h) return `<div class="hint">⏳ historical data �
   return `<div style="border:2px solid #22d3ee;border-radius:14px;padding:10px;background:linear-gradient(180deg,rgba(34,211,238,.08),rgba(2,6,23,.4))">
    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between">
     <div><b style="font-size:24px">${esc(h.symbol)}</b> <b style="font-size:22px">₹${n2(h.px)}</b> <small class="hint">${h.live?"🟢 LIVE":"⚪ last close"} · daily ${esc(h.asof)} · update ${esc(h.updated||"")}</small><div class="hint">${esc(h.src||"")} · ${h.days} நாள் (${esc(h.from)} முதல்) · ATR ₹${n2(h.atr)}</div></div>
-    <div style="text-align:center;border:2px solid ${scC};border-radius:12px;padding:4px 12px"><div class="hint">Setup score</div><b style="font-size:22px;color:${scC}">${sc}/100</b><div style="color:${scC};font-weight:800;font-size:12px">${esc(h.class||"")}</div></div>
+    <div style="text-align:center;border:2px solid ${scC};border-radius:12px;padding:4px 12px"><div class="hint">Setup score</div><b style="font-size:22px;color:${scC}">${sc}/100</b><div style="color:${scC};font-weight:800;font-size:12px">${esc(MQ?MQ.class:(h.class||""))}</div></div>
     <div><div class="hint">Pattern</div><b>${pat?esc(pat.name)+" · "+esc(pat.status||""):"இல்லை"}</b></div>
     <div><div class="hint">Trend</div><b class="${S.trend==="UPTREND"?"up":S.trend==="DOWNTREND"?"dn":""}">${esc(S.trend||"–")}</b></div>
     <div><div class="hint">Bias (D/W/M)</div><b class="${bull>bear?"up":bear>bull?"dn":""}">${bull>bear?"Bullish":bear>bull?"Bearish":"Neutral"}</b></div>
-    <div><div class="hint">Trade view (chart timeframe)</div><span id="htv_${id}">${h.intra?`<b style="background:${h.intra.side==="CE"?"#16a34a":"#dc2626"};color:#fff;border-radius:8px;padding:2px 10px">${esc(h.intra.label)}</b>`:hDec(h.decision)}</span></div></div>
+    <div><div class="hint">🕸 Master (இன்று / swing)</div><span id="htv_${id}">${h.master?`<b style="background:${masterLabel(h,"intra")[1]};color:#fff;border-radius:8px;padding:2px 10px">${esc(h.master.intraday.decision)}</b> <b style="background:${masterLabel(h,"swing")[1]};color:#fff;border-radius:8px;padding:2px 8px;font-size:12px">${esc(h.master.swing.decision)}</b>`:h.intra?`<b style="background:${h.intra.side==="CE"?"#16a34a":"#dc2626"};color:#fff;border-radius:8px;padding:2px 10px">${esc(h.intra.label)}</b>`:hDec(h.decision)}</span></div></div>
    ${(h.why||[]).length?`<div style="margin-top:4px;font-size:13px">👉 ${h.why.map(esc).join(" · ")}</div>`:""}
+   ${hMasterPanel(h)}
    <div id="hsim_${id}" style="margin-top:8px;border:3px solid #475569;border-radius:14px;padding:10px 12px">${hSimple(h)}</div>
    ${hChart(h,id)}
    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
@@ -2433,6 +2466,10 @@ function newsIntelHTML(N){ if(!N) return ""; const R=N.rows||[], C=N.counts||{};
     <div style="flex:1 1 300px"><b>📅 Upcoming Results — AI Pre-Analysis</b>${RS.length?simpleTbl(RS,[["Stock",r=>`<b>${esc(r.symbol)}</b>`],["Date",r=>esc(r.date||"")],["நாள்",r=>r.days===0?'<b class="up">இன்று</b>':r.days],["AI view",r=>r.lean?`<b class="${/UP/.test(r.lean)?"up":/DOWN/.test(r.lean)?"dn":""}">${esc(r.lean)}</b>`:"–"],["Expected move",r=>r.move!=null?"±"+r.move+"%":"–"]]):'<div class="hint">Results diary-ல upcoming இல்லை</div>'}
      <b style="display:block;margin-top:6px">🌍 Global / Economy headlines</b>${((N.market||{}).heads||[]).slice(0,5).map(x=>`<div style="font-size:12.5px">${x.score>0?"🟢":x.score<0?"🔴":"🟡"} ${x.link?`<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.title)}</a>`:esc(x.title)}</div>`).join("")||'<div class="hint">இல்லை</div>'}</div></div>
    <div class="hint" style="margin-top:4px">${esc(N.rule||"")} · Pre-event calendar (CPI / RBI) live source இல்லாததால காட்டல — பொய்யான தேதி போட மாட்டேன்.</div></div>`; }
+/* v191 📉 Signal decay */
+function decayHTML(D){ if(!D.length) return ""; const C={ACTIVE:"#22c55e",IMPROVING:"#38bdf8",STABLE:"#94a3b8","UNDER REVIEW":"#eab308",WEAKENING:"#f97316",DISABLED:"#ef4444"};
+  return `<h3 class="sec">📉 STRATEGY HEALTH — signal decay (கடைசி 10 calls vs மொத்தம்)</h3><div class="hint">ACTIVE · IMPROVING · STABLE · UNDER REVIEW · WEAKENING · DISABLED — fixed rules, charges சேர்த்து. Past performance future-க்கு guarantee இல்லை.</div>`
+   +simpleTbl(D,[["Strategy",r=>esc(r.module)],["Status",r=>`<b style="color:${C[r.status]}">${r.status}</b>`],["Calls",r=>r.n],["Win (மொத்தம் → கடைசி 10)",r=>`${r.win}% → <b>${r.rwin}%</b>`],["₹/call (மொத்தம் → கடைசி 10)",r=>`<span class="${r.exp>=0?"up":"dn"}">₹${n2(r.exp)}</span> → <b class="${r.rexp>=0?"up":"dn"}">₹${n2(r.rexp)}</b>`],["PF (கடைசி 10)",r=>r.pf??"–"],["ஏன்",r=>esc(r.why)]]); }
 /* v185 🩺 LOSS DOCTOR — ஒவ்வொரு நஷ்ட module-க்கும் காரணம் + fix + அந்த காரணம் இல்லாம இருந்தா net */
 function doctorHTML(D){
   const head=`<h3 class="sec">🩺 LOSS DOCTOR — நஷ்டம் ஏன்? எப்படி சரி பண்றது? (${D.length} modules)</h3>
@@ -3572,10 +3609,12 @@ function advChart(id,K,o){ o=o||{}; K=K||[]; const n=K.length; const prev=ADV[id
   const keep=prev&&prev.key===key, same=keep&&prev.n===n, dn=keep?n-prev.n:0;
   let v0=Math.max(0,n-(o.bars||(o.daily?170:110))), v1=n;
   if(keep){ if(prev.v1>=prev.n){ v1=n; v0=Math.max(0,prev.v0+dn); } else { v0=prev.v0; v1=Math.min(n,prev.v1); } }
-  ADV[id]={K,o,n,key,v0,v1,hx:null,hy:null,sig:same&&prev.sig?prev.sig:advSignals(K,o),show:keep?prev.show:!o.clean};
+  ADV[id]={K,o,n,key,v0,v1,hx:null,hy:null,sig:same&&prev.sig?prev.sig:advSignals(K,o),show:keep?prev.show:false};
+  if(o.sym&&!o.noMaster&&!HJC[String(o.sym).toUpperCase()]&&typeof histGet==="function") setTimeout(()=>histGet(o.sym).then(()=>{ const e=$("mb_"+id); if(e) e.innerHTML=masterBanner(o.sym); }),20);
   const b=(t,f,tt)=>`<button class="pickbtn" style="padding:1px 9px;font-size:12px" title="${tt||""}" onclick="${f}">${t}</button>`;
   const rng=o.daily?[["3M",65],["6M",130],["1Y",250]]:[["1D",76],["2D",152],["All",9999]];
   return `<div class="advwrap" style="position:relative;user-select:none;margin-top:6px">
+   ${o.sym&&!o.noMaster?`<div id="mb_${id}">${masterBanner(o.sym)}</div>`:""}
    <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-bottom:4px">${b("＋",`advZoom('${id}',0.7)`,"zoom in")}${b("−",`advZoom('${id}',1.4)`,"zoom out")}${b("⟲",`advReset('${id}')`,"reset")}
     ${rng.map(([t,v])=>b(t,`advRange('${id}',${v})`)).join("")}
     ${o.tfSym?`<span style="margin-left:6px">⏱ ${["5m","15m","1h","1D"].map(t=>`<button class="pickbtn" style="padding:1px 9px;font-size:12px;${(o.tf||"5m")===t?"background:#facc15;color:#0f172a":""}" onclick="crTF('${id}','${esc(o.tfSym)}','${t}')">${t}</button>`).join("")}</span>`:""}${b("🟢🔴 signals",`ADV['${id}'].show=!ADV['${id}'].show;advRedraw('${id}')`,"auto buy / sell markers on/off")}
@@ -3686,9 +3725,17 @@ function advSvg(id){ const P=ADV[id]; if(!P||!P.K.length) return '<div class="hi
     g+=`<rect x="6" y="${ph-2}" width="${Math.min(plotW-12,tip.length*6.1+12)}" height="18" rx="4" fill="#e2e8f0"/><text x="12" y="${ph+11}" font-size="11" font-weight="700" fill="#0f172a">${esc(tip)}</text>`;
     if(s) g+=`<rect x="6" y="${ph-22}" width="${Math.min(plotW-12,(s.why.length+60)*6)}" height="18" rx="4" fill="${s.side==="BUY"?"#14532d":"#7f1d1d"}"/><text x="12" y="${ph-9}" font-size="11" font-weight="700" fill="#fff">${s.side} ${n2(s.e)} · SL ${n2(s.sl)} · T ${s.T.map(n2).join("/")} · ${esc(s.why)} → ${esc(s.res)}</text>`; }
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;border-radius:10px;border:1px solid #1e293b">${g}</svg>`; }
+/* v191 🕸 MASTER banner — the SAME decision on every chart of a symbol (timeframe buttons never change it) */
+function masterBanner(sym){ const h=HJC[String(sym||"").toUpperCase()], m=h&&h.master; if(!m) return `<div class="hint" style="padding:2px 4px">🕸 Master AI decision load ஆகுது…</div>`;
+  const I=m.intraday||{}, S=m.swing||{}, col=d=>d.startsWith("BUY CE")?"#16a34a":d.startsWith("BUY PE")?"#dc2626":d.includes("CONFLICT")||d==="NO TRADE"?"#64748b":"#a16207";
+  return `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:5px 8px;border-radius:10px;border:2px solid ${col(I.decision||"")};background:rgba(15,23,42,.85);margin-bottom:4px">
+   <b>🕸 MASTER</b><span style="background:${col(I.decision||"")};color:#fff;border-radius:7px;padding:1px 9px;font-weight:900">இன்று: ${esc(I.decision||"–")}</span>
+   <span style="background:${col(S.decision||"")};color:#fff;border-radius:7px;padding:1px 9px;font-weight:800">Swing: ${esc(S.decision||"–")}</span>
+   <small class="hint">${Object.entries(m.tf||{}).map(([k,v])=>`${k} ${v==="CE"?"🟢":v==="PE"?"🔴":"⚪"}`).join(" · ")} · quality ${(m.quality||{}).score??"–"}/100 · ${esc(m.data||"")} — எல்லா timeframe-லயும் இதே முடிவு</small>
+   <button class="pickbtn" style="padding:0 8px;font-size:11.5px" onclick="histOpen('${esc(String(sym).toUpperCase())}')">ஏன்?</button></div>`; }
 function advFoot(id){ const P=ADV[id]; if(!P||P.o.clean) return ""; const S=P.sig||{}, L=S.list||[], st=S.stats||{}, o=P.o;
-  const s=L.length?L[L.length-1]:null;
-  const sig=s?`<div class="${s.i>=P.n-3?(s.side==="BUY"?"blinkbuy":"blinksell"):""}" style="margin-top:4px;padding:6px 9px;border-radius:9px;border:2px solid ${s.side==="BUY"?"#22c55e":"#ef4444"};background:${s.side==="BUY"?"rgba(34,197,94,.10)":"rgba(239,68,68,.10)"};font-size:13px">
+  const s=L.length?L[L.length-1]:null, old=s&&s.i<P.n-6;
+  const sig=s&&old?`<div style="margin-top:4px;padding:5px 9px;border-radius:9px;border:1px solid #475569;color:#94a3b8;font-size:12.5px">⌛ கடைசி auto marker: ${s.side==="BUY"?"BUY":"SELL"} — ${P.n-1-s.i} candles முன்னாடி (${esc(advDate(P.K[s.i],o.daily))}) · <b>EXPIRED — இப்போ recommendation இல்லை</b>. இப்போதைய முடிவு = மேல 🕸 MASTER.</div>`:s?`<div class="${s.i>=P.n-3?(s.side==="BUY"?"blinkbuy":"blinksell"):""}" style="margin-top:4px;padding:6px 9px;border-radius:9px;border:2px solid ${s.side==="BUY"?"#22c55e":"#ef4444"};background:${s.side==="BUY"?"rgba(34,197,94,.10)":"rgba(239,68,68,.10)"};font-size:13px">
      <b class="${s.side==="BUY"?"up":"dn"}">${s.side==="BUY"?(s.strong?"🟢🟢 STRONG BUY":"🟢 BUY"):(s.strong?"🔴🔴 STRONG SELL":"🔴 SELL")}</b> <small class="hint">(${s.str}/5 checks)</small> · ${esc(advDate(P.K[s.i],o.daily))} @ <b>${n2(s.e)}</b> · SL <b class="dn">${n2(s.sl)}</b> · T1 ${n2(s.T[0])} · T2 ${n2(s.T[1])} · T3 ${n2(s.T[2])} · now ${esc(s.res)}
      <div class="hint">${esc(s.why)} · ${s.i>=P.n-3?"⚡ fresh — "+(s.side==="BUY"?"CE":"PE")+" side; confirm on the next candle close":"older signal — "+(P.n-1-s.i)+" candles ago, don't chase"}</div></div>`:`<div class="hint" style="margin-top:4px">no auto BUY / SELL marker on this data yet.</div>`;
   const BR=advBreaks(P).slice().sort((a,b)=>b.i-a.i);
@@ -4908,12 +4955,15 @@ function patAIPanels(D,p,J,tf){ const bull=(p.side||"CE")==="CE", n=D.length, C=
     [`Trend: ${bull?"bullish":"bearish"} (short-term)`,bull?last>e21[n-1]:last<e21[n-1]]];
   const ok=ck.filter(c=>c[1]).length, q=Math.round((ok/ck.length*7+Math.min(3,(p.score||0)/100*3))*10)/10;
   const act=trig&&ok>=4?(bull?"TAKE CE (BUY VIEW)":"TAKE PE (SELL VIEW)"):trig?"WAIT — confirmation weak":"WAIT — not triggered";
-  const inst=J&&J.vr>=1.8?(bull?"BUYING PRESSURE":"SELLING PRESSURE"):J&&J.vr>=1.2?"ACTIVE":"QUIET";
+  const VA=(()=>{ const vs=D.map(k=>k[5]||0), avg=vs.slice(-21,-1).reduce((a,b)=>a+b,0)/20; if(!(avg>0)) return {avg:0,rv:null,mx:null,cls:"INSUFFICIENT DATA"};
+    let mi=n-5; for(let i=Math.max(0,n-5);i<n;i++) if(vs[i]>vs[mi]) mi=i; const rv=+(vs[n-1]/avg).toFixed(2), mx=+(vs[mi]/avg).toFixed(2);
+    const cls=rv<0.8?"Low":rv<1.5?"Normal":rv<2?"Elevated":rv<3?"High":"Exceptional"; return {avg,rv,mx,mi,cls,up:D[mi][4]>=D[mi][1]}; })();
+  const inst=VA.mx==null?"INSUFFICIENT DATA":VA.mx>=1.8?(VA.up?"POSSIBLE BUYING (proxy)":"POSSIBLE SELLING (proxy)"):VA.mx>=1.3?"ELEVATED ACTIVITY":"NO UNUSUAL ACTIVITY";
   const fmt=v=>v>=1e7?(v/1e7).toFixed(2)+" Cr":v>=1e5?(v/1e5).toFixed(2)+" L":v>=1e3?(v/1e3).toFixed(1)+"K":String(Math.round(v||0));
   const box=(t,c,h)=>`<div style="border:2px solid ${c};border-radius:10px;padding:7px 9px;background:rgba(15,23,42,.85)"><b style="color:${c}">${t}</b>${h}</div>`;
   return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-top:8px;font-size:12.5px;color:#e2e8f0">
    ${box("🕸 KRT SPIDER WEB AI — setup analysis","#a78bfa",`<div style="margin:5px 0;padding:4px 8px;border-radius:8px;background:${act.startsWith("TAKE")?(bull?"#16a34a":"#dc2626"):"#475569"};color:#fff;font-weight:900">${act.startsWith("TAKE")?"✅ ":"⏳ "}ACTION: ${act}</div>${ck.map(c=>`<div>${c[1]?"✅":"⬜"} ${esc(c[0])}</div>`).join("")}<div style="margin-top:5px;padding:4px 8px;border-radius:8px;border:2px solid #facc15;font-weight:900;color:#fde68a">🏆 Setup quality: ${q} / 10</div>`)}
-   ${box("📊 Volume analysis","#22c55e",`<div>• Current volume: <b>${fmt(J?J.cur:D[n-1][5])}</b></div><div>• Avg volume (20): <b>${fmt(J?J.avg:0)}</b></div><div>• Volume ratio (trigger candle): <b style="color:#fde68a">${J&&J.vr?J.vr+"× "+(J.vr>=1.5?"(High)":"(normal)"):"–"}</b></div><div class="hint">option OI / spread → TRADE PLAN panel (live chain)</div>`)}
+   ${box("📊 Volume analysis","#22c55e",`<div>• Current volume: <b>${fmt(D[n-1][5])}</b></div><div>• Avg volume (20): <b>${VA.avg>0?fmt(VA.avg):"N/A — volume data இல்லை"}</b></div><div>• RVOL (கடைசி candle): <b style="color:#fde68a">${VA.rv!=null?VA.rv+"× · "+VA.cls:"–"}</b></div><div>• கடைசி 5 candle max: <b>${VA.mx!=null?VA.mx+"×":"–"}</b>${VA.mi!=null?` <small class="hint">(${esc(String(D[VA.mi][0]))})</small>`:""}</div><div class="hint">option OI / spread → TRADE PLAN panel (live chain)</div>`)}
    ${box("🏦 Institutional activity (proxy)","#facc15",`<div style="margin:4px 0;text-align:center"><b style="background:${inst.includes("SELL")?"#dc2626":inst.includes("BUY")?"#16a34a":"#475569"};color:#fff;border-radius:7px;padding:2px 10px">${inst}</b></div>
      <div>• ${J&&J.vr>=1.8?`High ${bull?"buying":"selling"} volume on the ${bull?"breakout":"breakdown"} candle`:"no unusual volume"}</div><div>• ${J&&J.vr>=1.8?(bull?"Possible institutional entry":"Possible institutional exit"):"wait for volume"}</div><div>• ${ck[1][1]?(bull?"Bullish":"Bearish")+" momentum strong":"momentum mixed"}</div><div class="hint">proxy from candle volume — no order-book data</div>`)}
    ${J?box("🎯 Projection","#f8fafc",`<div>Range ₹${n2(p.level)} → ₹${n2(p.plan.target)}</div><div>Move ~₹${n2(Math.abs(p.plan.target-p.level))} (≈ ${(Math.abs(p.plan.target/p.level-1)*100).toFixed(1)}%)</div><div>Est. time: <b>${esc(J.eta)}</b></div><div class="hint">avg candle range ${n2(J.atr)} × ${J.bars} candles — a speed estimate, not a promise</div>`):""}</div>`; }
@@ -5632,7 +5682,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v190";
+const APPV="v191";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
