@@ -539,11 +539,15 @@ def run_once(ag, inst, store, now, extra=None, indices=None):
     calls_ = [c for c in pick_calls([c for c in (d.get("calls") or {}).values() if c["symbol"] not in isy], day)]
     top = list(indices or []) + calls_ + pick_setups(isy | {c["symbol"] for c in calls_}, day, 16 - len(calls_))
     n_idx = len(indices or [])
-    for x in extra or []:                     # open calls 2-க்கு குறைவுன்னா — Money Machine / Strong / Movers top setups
-        if len(top) >= n_idx + 2:
+    added = 0
+    for x in extra or []:                     # v194: always up to 4 stock-option setups (Money Machine / Strong / Movers) — not only indices + MCX
+        if added >= 4 and len(top) >= n_idx + 2:
+            break
+        if len(top) >= 20:
             break
         if x.get("symbol") and x["symbol"] not in {c["symbol"] for c in top}:
             top.append(x)
+            added += 1
     charts = []
     from .methods import run_all as _methods, method_stats as _mstats
     ctx_n = {}

@@ -34,5 +34,5 @@ def test_wiring():
     assert 'APP_VERSION = "v1' in SRC
     for f in ("def pt_daily_loader", "PTD[\"d\"]", "HIX_SEM", "v193: a §3.14 / §3.1 index call that already ran", "Strategy Health: DISABLED", 'h5y'):
         assert f in SRC, f
-    for f in ("function proChartOld", "opt.legacy", "HJC[sym].ok?600000:20000"):
+    for f in ("function proChartOld", "opt.legacy", "?600000:20000"):
         assert f in HTML, f

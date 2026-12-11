@@ -90,11 +90,14 @@ def test_jarvis_box_scan_runs():
 
 
 def test_wiring():
-    assert 'APP_VERSION = "v194"' in SRC
+    assert 'APP_VERSION = "v1' in SRC
     for f in ("def spider_guard", "GUARD = {", "stop order fill (sim", "def _trident_as_calls", "def jarvis_box_scan", '"jbox": {"list"',
-              "v194: save progress", "v194: merge every daily source", 'r["fresh"]', "v194 🟣 JARVIS"):
+              "v194: save progress", "v194: merge every daily source", 'r["fresh"]', "v194 🟣 JARVIS", "v194: option strike for the best directional boxes",
+              "Master compute error"):
         assert f in SRC, f
     for f in ("function bellPri", "function bellFlash", "@keyframes bellG", "function jboxHTML", "🟣 JARVIS BOX", "function patJack",
               "🎰 Jackpot Setups", 'b("JACK"', "CONFIRMED — ₹",
-              "20-candle", "எளிய history", "DATA STALE", 'APPV="v194"'):
+              "20-candle", "எளிய history", "DATA STALE", 'APPV="v1',
+              "function fibCalc", "function fibOv", "GOLDEN ZONE", "function jbSignal", "JARVIS ${sg.buy?\"BREAKOUT\":\"BREAKDOWN\"}".replace('\\"', '"')[:9],
+              "function jbOpt", "paperGo(JBO[", '"#be185d"', 'flex-direction:column;min-width:0'):
         assert f in HTML, f

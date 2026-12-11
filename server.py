@@ -775,7 +775,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v194"
+APP_VERSION = "v195"
 EVC = {"t": 0, "d": None}
 
 
@@ -2306,6 +2306,20 @@ def jarvis_box_scan(src, t):
         except Exception:
             continue
     rows.sort(key=lambda r: (-r["score"], r["symbol"]))
+    nopt = 0
+    for r in rows:                                     # v194: option strike for the best directional boxes (same plan engine the paper trades use)
+        if nopt >= 14 or not r["side"] or (r["rr"] or 0) < 1.5 or r["symbol"] in ("CRUDEOIL", "NATURALGAS", "GOLD", "SILVER"):
+            continue
+        nopt += 1
+        try:
+            st_ = "BREAKOUT" if "CONFIRMED" in r["status"] or "CONTINUATION" in r["status"] or "RETEST" in r["status"] else "FORMING"
+            op = pat_option_plan(r["symbol"], r["side"], r["px"], r["stop"], r["targets"][0], level=r["trigger"], status=st_, near=False)
+            if op.get("ok") and op.get("sel"):
+                s_ = op["sel"]
+                r["opt"] = {k: s_.get(k) for k in ("strike", "ltp", "lot", "token", "exch", "contract", "sl", "targets", "risk", "zone", "delta", "ok")}
+                r["opt"].update(expiry=op.get("expiry"), decision=op.get("decision"), why=op.get("why"))
+        except Exception:
+            pass
     JB.update(list=rows[:60], time=t.strftime("%H:%M"), n=len(srcs))
     from krt import spider as SP
     for r in rows[:25]:
@@ -2319,6 +2333,8 @@ def jarvis_box_scan(src, t):
         txt = (f"🟣 {r['label']} — {r['symbol']} box ₹{b_['lo']:,.2f}–{b_['hi']:,.2f} ({b_['bars']} நாள், tests {b_['tests_hi']}/{b_['tests_lo']}"
                + (" · volume contraction" if b_["vol_contract"] else "") + f") · score {r['score']}"
                + (f" · trigger ₹{r['trigger']:,.2f} · SL ₹{r['stop']:,.2f} · T ₹{' / ₹'.join(f'{x:,.2f}' for x in r['targets'])}" if r["trigger"] else "")
+               + (f" → BUY {r['symbol']} {r['opt']['strike']:g} {r['side']} @ ₹{r['opt']['ltp']} · SL ₹{r['opt']['sl']} · lot {r['opt']['lot']} · risk ₹{r['opt']['risk']:,}"
+                  if r.get("opt") and r["opt"].get("ltp") else f" → {r['side']} side" if r["side"] else "")
                + " · daily close confirm தேவை")
         SPD.setdefault("ext", []).append(SP._msg("jbox", txt, "critical" if "CONFIRMED" in r["status"] else "warn", f"jb|{day}|{k}"))
 
@@ -2705,9 +2721,10 @@ def _hist_card(sym, opt=True):
         r["fresh"].update(scan=now_.strftime("%H:%M:%S"), daily=str(df.index[-1].date()), live=bool(market_open(now_)))
         r["master"] = _MA.decide(r, df5_, nd_, live=market_open(now_), data_age_s=age)
         r["fresh"]["state"] = (r["master"] or {}).get("data")
-    except Exception:
+    except Exception as e:
         traceback.print_exc()
         r["master"] = None
+        r["msg"] = f"Master compute error ({type(e).__name__}: {str(e)[:80]}) — 20 s-ல மறுபடி try"
     finally:
         r.pop("_daily", None)
     HIX["card"][sym] = (time.time(), r)

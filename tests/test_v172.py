@@ -79,7 +79,7 @@ def test_server_wiring_and_ui():
     assert 'out["pa"] = pa_for(sym, d5)' in SRC and 'out["pa"] = pa_for(sym, u5)' in SRC and "def pa_summary" in SRC
     assert '"pa": _pa(df)' in (ROOT / "krt" / "chartroom.py").read_text()
     assert "function paPanel" in HTML and "function paL" in HTML and "function paMap" in HTML and '["pa","📏 PA LEVELS"]' in HTML
-    assert "paPanel(R.pa)" in HTML and "pa:paL(ch.pa)" in HTML and "paPanel(D.pa" in HTML
+    assert "paPanel(R.pa)" in HTML and "paPanel(ch.pa" in HTML and "paPanel(D.pa" in HTML
 
 
 def test_pa_for_records_and_summary(tmp_path, monkeypatch):
