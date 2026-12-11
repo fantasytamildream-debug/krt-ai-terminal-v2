@@ -2151,7 +2151,7 @@ function optimHTML(f){
 /* ===== v186 🕸 HISTORICAL INTELLIGENCE V3 — real daily history: zones · touches · bounces · rejections · target hit-rates ===== */
 const HJC={}, HJL={}; let HSYM="NIFTY", HSQ="", IDXSEL="NIFTY";
 function histGet(sym){ sym=String(sym||"").toUpperCase(); if(!sym) return Promise.resolve(null);
-  if(HJC[sym]&&Date.now()-HJC[sym]._t<600000) return Promise.resolve(HJC[sym]); if(HJL[sym]) return HJL[sym];
+  if(HJC[sym]&&Date.now()-HJC[sym]._t<(HJC[sym].ok?600000:20000)) return Promise.resolve(HJC[sym]); if(HJL[sym]) return HJL[sym];
   HJL[sym]=(async()=>{ try{ const j=await (await fetch("/api/hist?symbol="+encodeURIComponent(sym),{cache:"no-store"})).json(); j._t=Date.now(); HJC[sym]=j;
       Object.keys(ADV).forEach(id=>{ const P=ADV[id]; if(P&&P.o&&P.o.sym===sym&&!P.o._hz){ P.o._hz=1; P.o.lines=(P.o.lines||[]).concat(histLines(sym)); advRedraw(id); } });
       return j; }catch(e){ return {ok:false,msg:String(e)}; } finally{ delete HJL[sym]; } })();
@@ -3297,7 +3297,7 @@ function jvChart(r){
   if(intraday&&r.time){ const today=String((LAST_S||{}).now||"").slice(0,10); const si=K.findIndex(k=>k[6]===today&&k[0]>=String(r.time).slice(0,5)); if(si>=0) g+=`<circle cx="${x(si)}" cy="${y(K[si][r.side==="PE"?2:3])}" r="6" fill="none" stroke="#c4b5fd" stroke-width="2"/><text x="${x(si)}" y="${+y(K[si][r.side==="PE"?2:3])+(r.side==="PE"?-10:18)}" font-size="10" fill="#c4b5fd" text-anchor="middle">signal ${esc(r.time)}</text>`; }
   const off=lvls.filter(v=>!inR(v));
   { const t5=proT5(pl.ul,pl.invalid,T.map(t=>t.ul),r.side); const si_=(()=>{ if(!r.time) return null; const today=String((LAST_S||{}).now||"").slice(0,10); const i=JVK.c&&JVK.c.length?JVK.c.findIndex(k=>k[6]===today&&k[0]>=String(r.time).slice(0,5)):-1; return i>=0?i:null; })();
-    const pro=proChart("jv"+r.id,(JVK.key===r.symbol+"|"+JVTF&&JVK.c&&JVK.c.length)?JVK.c:K,{key:r.id+JVTF,vwap:intraday,
+    const pro=proChart("jv"+r.id,(JVK.key===r.symbol+"|"+JVTF&&JVK.c&&JVK.c.length)?JVK.c:K,{sym:r.symbol,key:r.id+JVTF,vwap:intraday,
       zones:(D.zones||[]).map(z=>({top:z.hi,bot:z.lo,fill:z.kind==="DEMAND"?"rgba(8,153,129,.08)":"rgba(242,54,69,.08)",stroke:z.kind==="DEMAND"?"#089981":"#f23645",label:(z.kind||"").toLowerCase()})),
       lines:(D.events||[]).map(e=>({y:e.price,t:e.name||e.kind||"BOS",c:"#7c3aed",d:"1 0"})),
       plan:pl.ul!=null?{entry:pl.ul,sl:pl.invalid,targets:t5.T,x0:si_,tlabels:t5.T.map((v,i)=>T[i]&&T[i].prem!=null?"₹"+n2(T[i].prem):t5.lab[i])}:null,
@@ -4276,7 +4276,7 @@ function ccChartHTML(){ if(!CC.sym) return '<div class="hint">👆 Click any sto
   const r=CC.row||{}, K=CC.K;
   const tfb=["1","3","5","15","60","D"].map(t=>`<button class="pickbtn ${CC.tf===t?"on":""}" onclick="CC.tf='${t}';ccLoadChart()">${t==="D"?"Day":t==="60"?"1h":t+"m"}</button>`).join("");
   let ch='<div class="hint">Loading candles…</div>';
-  if(K&&K.length){ const sw=ccSwing(K.slice(-60)); ch=proChart("ccstk",K,{key:CC.sym+CC.tf,vwap:CC.tf!=="D",zones:((CC.lh||{}).zones||[]).map(z=>({top:z.hi,bot:z.lo,fill:z.strength==="STRONG"?"rgba(124,58,237,.10)":"rgba(124,58,237,.04)",stroke:"#7c3aed",label:`${z.strength} ${z.held}/${z.tests}`})),lines:[r.pdh?{y:r.pdh,t:"PDH",c:"#16a34a",d:"6 4"}:null,r.pdl?{y:r.pdl,t:"PDL",c:"#dc2626",d:"6 4"}:null,sw.res?{y:sw.res,t:"Resist",c:"#d97706"}:null,sw.sup?{y:sw.sup,t:"Support",c:"#2962ff"}:null]}); }
+  if(K&&K.length){ const sw=ccSwing(K.slice(-60)); ch=proChart("ccstk",K,{sym:CC.sym,key:CC.sym+CC.tf,vwap:CC.tf!=="D",zones:((CC.lh||{}).zones||[]).map(z=>({top:z.hi,bot:z.lo,fill:z.strength==="STRONG"?"rgba(124,58,237,.10)":"rgba(124,58,237,.04)",stroke:"#7c3aed",label:`${z.strength} ${z.held}/${z.tests}`})),lines:[r.pdh?{y:r.pdh,t:"PDH",c:"#16a34a",d:"6 4"}:null,r.pdl?{y:r.pdl,t:"PDL",c:"#dc2626",d:"6 4"}:null,sw.res?{y:sw.res,t:"Resist",c:"#d97706"}:null,sw.sup?{y:sw.sup,t:"Support",c:"#2962ff"}:null]}); }
   else if(K) ch=`<div class="hint">${esc(CC.Kmsg||"No candles.")}</div>`;
   return `<div class="ctop"><h2>📈 ${esc(CC.sym)} ${r.ltp?`₹${n2(r.ltp)} ${pc(r.pct)}`:""} <small class="hint">${esc(r.sector||"")} ${r.setup&&r.setup!=="–"?"· "+esc(r.setup):""}</small></h2><button class="pickbtn" onclick="COPSEL='${esc(CC.sym)}';goTab('cr')">open in Chart Room ↗</button></div>
    <div style="display:flex;gap:5px;flex-wrap:wrap;margin:4px 0">${tfb}</div>${ch}
@@ -4460,7 +4460,15 @@ function smHTML(s){ const M=s.smc||{}; if(M.err&&!(M.setups||[]).length&&!M.time
 /* 📈 v126 PRO CHART — white TradingView-style chart used everywhere: drag to move · wheel / ＋ − to zoom · T1–T5 ·
    green profit box · red SL box · blue entry line · labels never overlap · forming candle greyed · forecast path */
 const PRO={}; let PROD=null;
-function proChart(id,K,opt){ opt=opt||{}; const n=(K||[]).length; const prev=PRO[id];
+/* v193: the old white chart now renders through the dark advChart (zoom · pan · crosshair · Master · Jackpot / Danger lines · targets) */
+function proChart(id,K,opt){ opt=opt||{}; if(opt.legacy) return proChartOld(id,K,opt); if(!K||!K.length) return '<div class="hint" style="padding:20px">No candles yet.</div>';
+  const K2=K.map(k=>[k[0],k[1],k[2],k[3],k[4],k[5]||0,String(k[0]).slice(0,10)]), L=[], pl=opt.plan;
+  if(pl){ if(pl.entry!=null) L.push({v:pl.entry,c:"#3b82f6",t:"ENTRY"}); if(pl.sl!=null) L.push({v:pl.sl,c:"#ef4444",t:"Stop"}); (pl.targets||[]).forEach((t,i)=>t!=null&&L.push({v:t,c:"#22c55e",t:"T"+(i+1)})); }
+  (opt.lines||[]).forEach(l=>l&&l.y!=null&&L.push({v:l.y,c:l.c||l.color||"#94a3b8",t:String(l.label||l.t||"").slice(0,14)}));
+  (opt.pa||[]).forEach(z=>z&&z.v!=null&&L.push({v:z.v,c:z.c||"#a78bfa",t:String(z.label||z.t||"").slice(0,14)}));
+  const daily=K2.length>1&&!/\d\d:\d\d/.test(String(K2[K2.length-1][0]));
+  return advChart("p"+id,K2,{key:String(opt.key||"")+K2.length,sym:opt.sym,daily,lines:L,bars:opt.bars||(daily?150:110),tgt:opt.sym?undefined:false,noMaster:!opt.sym,want:opt.forecast?[opt.forecast.tp,opt.forecast.sl].filter(v=>v!=null):[]}); }
+function proChartOld(id,K,opt){ opt=opt||{}; const n=(K||[]).length; const prev=PRO[id];
   const keep=prev&&prev.n===n&&prev.key===(opt.key||"");
   PRO[id]={K:K||[],opt,n,key:opt.key||"",v0:keep?prev.v0:Math.max(0,n-(opt.bars||80)),v1:keep?prev.v1:n};
   return `<div style="position:relative;user-select:none">
@@ -5546,7 +5554,7 @@ function cpChart(ch){
     const t5=proT5(ent,sl,(c0.ul_targets&&c0.ul_targets.length?c0.ul_targets:(F0?[F0.tp]:[])),side);
     const fc=F0?{tp:F0.tp,sl:F0.sl,bars:F0.bars,pts:(F0.path||[]).map(p=>({i:p.i,y:p.y,w:p.w})),label:`AI projection ${F0.tp_pct>=0?"+":""}${F0.tp_pct}% · ${F0.conf!=null?F0.conf+"% of "+F0.matches+" past setups hit":"no history"}`}:null;
     const ahead=F0?`<div style="margin:6px 0;padding:8px 10px;border-radius:10px;background:#fff7ed;color:#7c2d12;font-size:13px"><b>🔮 AI says what can come next:</b> price projected to <b>${n2(F0.tp)}</b> (${F0.tp_pct>=0?"+":""}${F0.tp_pct}%) in about ${F0.bars} candles · invalid beyond <b>${n2(F0.sl)}</b> · based on ${F0.matches||0} similar past setups (${F0.hits||0} hit target${F0.small?" — small sample, low trust":""}). A projection, not a promise.</div>`:"";
-    return proChart("cr"+(c0.symbol||""),K0,{key:(c0.symbol||"")+K0.length,vwap:true,forecast:fc,pa:paL(ch.pa),plan:sl!=null?{entry:ent,sl,targets:t5.T,tlabels:t5.lab}:null})+ahead+paPanel(ch.pa,{ul:c0.symbol}); }
+    return proChart("cr"+(c0.symbol||""),K0,{sym:c0.symbol,key:(c0.symbol||"")+K0.length,vwap:true,forecast:fc,pa:paL(ch.pa),plan:sl!=null?{entry:ent,sl,targets:t5.T,tlabels:t5.lab}:null})+ahead+paPanel(ch.pa,{ul:c0.symbol}); }
   const K=(ch.candles||[]).slice(-60), a=ch.analysis||{}, F=a.forecast, c=ch.call||{};
   if(!K.length) return '<div class="hint">Candles வரல</div>';
   const W=720,H=380,VH=50,padR=70,nb=K.length+(F?F.bars:0)+2, bw=(W-padR)/nb;
@@ -5743,7 +5751,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v192";
+const APPV="v193";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

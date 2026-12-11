@@ -43,6 +43,6 @@ def test_mcx_risk_cap_tightens_or_skips():
 
 
 def test_wiring():
-    assert 'APP_VERSION = "v192"' in SRC
+    assert 'APP_VERSION = "v1' in SRC
     for f in ("function tgEngine", "function tgOverlay", "function tgPanel", "JACKPOT LINE", "DANGER LINE", "இது entry இல்லை", "BULLISH PLAN (CE)", "BEARISH PLAN (PE)"):
         assert f in HTML, f

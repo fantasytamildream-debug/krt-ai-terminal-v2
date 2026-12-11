@@ -151,6 +151,8 @@ def similar(d, side, k=40, horizon=5):
         return {"ok": False, "why": "INSUFFICIENT HISTORICAL DATA (< 1 வருடம்)"}
     f = _features(d)
     fwd = (d["close"].shift(-horizon) / d["close"] - 1) * 100
+    if float(d["volume"].iloc[-60:].sum()) <= 0:             # v193: indices have no volume → drop the RVOL feature instead of failing
+        f = f.drop(columns=["rvol"])
     cur = f.iloc[-1]
     if cur.isna().any():
         return {"ok": False, "why": "INSUFFICIENT HISTORICAL DATA (feature NaN)"}

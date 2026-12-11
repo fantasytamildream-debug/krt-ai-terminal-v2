@@ -775,7 +775,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v192"
+APP_VERSION = "v193"
 EVC = {"t": 0, "d": None}
 
 
@@ -2179,12 +2179,73 @@ def holding_track(t):
 PT = {"day": None, "list": [], "bt": None, "bt_day": None, "time": None, "busy": False}
 
 
+PTD = {"d": {}, "t": 0, "busy": False, "done": 0, "total": 0}
+
+
+def pt_daily_loader():
+    """v193 📐 daily candles (≈ 300 days) for EVERY F&O stock straight from Angel, saved to disk, so the Pattern Scanner scans all stocks even
+    when the holding engine's data or the full-scan bars are not loaded yet (after a deploy only 2 stocks were there)."""
+    if PTD["busy"]:
+        return
+    PTD["busy"] = True
+    fp = ROOT / "data" / "cache" / "pt_daily.pkl"
+    try:
+        if not PTD["d"] and fp.exists() and time.time() - fp.stat().st_mtime < 14 * 3600:
+            try:
+                PTD["d"] = pd.read_pickle(fp)
+                PTD["t"] = time.time()
+            except Exception:
+                PTD["d"] = {}
+        if len(HD["daily"]) >= 50 or (PTD["d"] and time.time() - PTD["t"] < 14 * 3600 and len(PTD["d"]) >= 100) or not angel_configured():
+            return
+        inst = load_inst(ROOT / "data" / "cache")
+        syms = sorted(s_ for s_ in (inst.get("fno") or []) if s_ in (inst.get("eq") or {}))
+        PTD["total"] = len(syms)
+        t0 = now_ist().tz_localize(None)
+        got = dict(PTD["d"])
+        for i, s_ in enumerate(syms):
+            if s_ in got and len(got[s_]) >= 120:
+                continue
+            try:
+                df = get_angel().candles("NSE", inst["eq"][s_], "ONE_DAY", t0 - pd.Timedelta(days=430), t0)
+                if df is not None and len(df) >= 80:
+                    df = df[["open", "high", "low", "close", "volume"]].astype("float64")
+                    try:
+                        df.index = pd.DatetimeIndex(df.index).tz_localize(None).normalize()
+                    except TypeError:
+                        df.index = pd.DatetimeIndex(df.index).normalize()
+                    got[s_] = df
+            except Exception:
+                time.sleep(2)
+            PTD["done"] = i + 1
+            time.sleep(0.4)
+            if (i + 1) % 40 == 0:
+                PTD["d"] = dict(got)
+                try:
+                    chartpat_run(now_ist())
+                except Exception:
+                    traceback.print_exc()
+        PTD["d"], PTD["t"] = got, time.time()
+        try:
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            pd.to_pickle(got, fp)
+        except Exception:
+            pass
+        chartpat_run(now_ist())
+    except Exception:
+        traceback.print_exc()
+    finally:
+        PTD["busy"] = False
+
+
 def chartpat_run(t):
     """📐 v174: daily chart patterns on every F&O stock (Cup & Handle · Range box breakout + retest · trend resistance) from the holding
     engine's daily candles · option (≥ 20-day expiry, ₹2,500 check) for breakouts / near-breakouts · walk-forward base rate once a day."""
     from krt import chartpat as CP
     sess = _hd_session_day(t)
     src = dict(HD["daily"]) if len(HD["daily"]) >= 50 else {}
+    if not src and PTD["d"]:                           # v193: all-F&O daily from Angel (pt_daily_loader)
+        src = dict(PTD["d"])
     if not src:                                        # v177: fallback = full-scan daily bars (always there after a restart)
         try:
             from krt import fullscan as _FS
@@ -2196,7 +2257,9 @@ def chartpat_run(t):
             traceback.print_exc()
     if not src:
         return
-    PT["src"] = "holding daily (1.5 y)" if len(HD["daily"]) >= 50 else f"full-scan daily bars ({len(src)} stocks, 130 days)"
+    PT["src"] = ("holding daily (1.5 y)" if len(HD["daily"]) >= 50 else
+                 f"Angel daily ({len(src)}/{PTD['total'] or len(src)} F&O stocks, ~300 days{' — loading…' if PTD['busy'] else ''})" if PTD["d"] and src is not None and len(src) == len(PTD["d"])
+                 else f"full-scan daily bars ({len(src)} stocks, 130 days)")
     rows = []
     for s_, df in list(src.items()):
         try:
@@ -2361,16 +2424,34 @@ def hist_daily(sym):
     if hit and hit[0] == sess:
         return hit[1], hit[2]
     df, src = None, None
-    if angel_configured():
-        try:
-            inst = load_inst(ROOT / "data" / "cache")
-            ex, tok = INDEX_SPOT[sym] if sym in INDEX_SPOT else ("NSE", (inst.get("eq") or {}).get(sym))
-            if tok:
+    fp = ROOT / "data" / "cache" / "h5y" / f"{re.sub(r'[^A-Z0-9&-]', '_', sym)}.pkl"
+    try:                                               # v193: 5-year daily saved once a session → restarts / repeat opens are instant
+        if fp.exists() and (time.time() - fp.stat().st_mtime) < 14 * 3600:
+            df = pd.read_pickle(fp)
+            src = "Angel daily (~5 y, cached)"
+    except Exception:
+        df = None
+    if (df is None or len(df) < 120) and angel_configured():
+        inst = None
+        for attempt in range(3):                       # Angel rate limit → retry with a short back-off
+            try:
+                inst = inst or load_inst(ROOT / "data" / "cache")
+                ex, tok = INDEX_SPOT[sym] if sym in INDEX_SPOT else ("NSE", (inst.get("eq") or {}).get(sym))
+                if not tok:
+                    break
                 t0 = now_ist().tz_localize(None)
                 df = get_angel().candles(ex, tok, "ONE_DAY", t0 - pd.Timedelta(days=1850), t0)
-                src = "Angel daily (~5 y)"
-        except Exception:
-            traceback.print_exc()
+                if df is not None and len(df) >= 120:
+                    src = "Angel daily (~5 y)"
+                    try:
+                        fp.parent.mkdir(parents=True, exist_ok=True)
+                        df.to_pickle(fp)
+                    except Exception:
+                        pass
+                    break
+            except Exception:
+                traceback.print_exc()
+            time.sleep(1.5 * (attempt + 1))
     if df is None or len(df) < 120:
         _hd_load()
         df = HD["daily"].get(sym) if sym != "NIFTY" else HD.get("nifty")
@@ -2414,16 +2495,33 @@ def _live_px(sym):
         return None, {}
 
 
+HIX_LOCKS, HIX_SEM = {}, threading.BoundedSemaphore(2)
+
+
 def hist_card(sym, opt=True):
+    """v193: one fetch per symbol at a time (other requests wait for it) · max 2 cards building at once → Angel isn't flooded."""
+    sym = str(sym).upper()
+    c = HIX["card"].get(sym)
+    if c and time.time() - c[0] < ((600 if market_open(now_ist()) else 3600) if c[1].get("ok") else 30):
+        return c[1]
+    lk = HIX_LOCKS.setdefault(sym, threading.Lock())
+    with lk:
+        c = HIX["card"].get(sym)
+        if c and time.time() - c[0] < 30:
+            return c[1]
+        with HIX_SEM:
+            return _hist_card(sym, opt)
+
+
+def _hist_card(sym, opt=True):
     """🕸 one stock / index → the full historical-intelligence card (+ option strike when the setup is confirmed). Cached 10 min."""
     from krt import histintel as HI_, chartpat as CP
     sym = str(sym).upper()
-    c = HIX["card"].get(sym)
-    if c and time.time() - c[0] < (600 if market_open(now_ist()) else 3600):
-        return c[1]
     df, src = hist_daily(sym)
     if df is None:
-        return {"ok": False, "symbol": sym, "msg": f"{sym}: daily history கிடைக்கல (Angel / holding data இன்னும் load ஆகல)"}
+        r0 = {"ok": False, "symbol": sym, "msg": f"{sym}: daily history கிடைக்கல (Angel busy / holding data இன்னும் load ஆகல) — 30 s-ல மறுபடி try பண்ணும்"}
+        HIX["card"][sym] = (time.time(), r0)
+        return r0
     px, q = _live_px(sym)
     pat = None
     try:
@@ -5882,8 +5980,17 @@ def spider_best(d, allc, tri, elite, day, hm, mo):
         BS.update(day=day, prev={}, seen=set())
     C = []
 
+    try:                                              # v193: strategies the decay monitor marks DISABLED don't reach Best Setups
+        from krt.ai import STATE as _AIS
+        _dis = {r["module"] for r in ((_AIS.get("opt") or {}).get("decay") or []) if r["status"] == "DISABLED"}
+    except Exception:
+        _dis = set()
+
     def add(src, sym, side, strike, expiry, token, exch, lot, ltp, entry, sl, T, tm, extra=None, contract=None):
         if not (sym and side in ("CE", "PE") and token and lot):
+            return
+        if any(str(src).endswith(m) or m in str(src) for m in _dis if len(m) > 6):
+            BS.setdefault("why_dis", {})[f"{sym} {side}"] = f"{src} — Strategy Health: DISABLED (நஷ்டம் தொடருது)"
             return
         C.append({"src": src, "symbol": sym, "side": side, "strike": strike, "expiry": expiry, "token": str(token), "exch": exch, "lot": lot, "contract": contract,
                   "ltp": ltp, "entry": entry, "sl": sl, "targets": [v for v in (T or []) if v], "time": tm, **(extra or {})})
@@ -6228,6 +6335,15 @@ def spider_state(force=False):
     elite = SPD.get("elite") or {}
     hm_ = t.strftime("%H:%M")
     silver = SP.silver_calls(calls, tri, elite, day, hm_)
+    for x in silver:                                  # v193: a §3.14 / §3.1 index call that already ran ≤ 15 % → called at the CURRENT premium, same SL
+        if (x.get("src") == "trident" and x["state"] == "LATE" and ("§3.14" in str(x.get("source")) or "§3.1" in str(x.get("source")))
+                and x.get("ltp") and x.get("entry") and float(x["ltp"]) <= float(x["entry"]) * 1.15 and x.get("age", 99) <= 30):
+            ltp_, sl_ = float(x["ltp"]), float(x.get("sl") or 0)
+            risk_ = (ltp_ - sl_) * float(x.get("lot") or 1)
+            if sl_ and risk_ <= 3000 and ((x.get("targets") or [0])[0] - ltp_) * float(x.get("lot") or 1) >= 1000:
+                run_ = (ltp_ / float(x["entry"]) - 1) * 100
+                x.update(state="OK", entry=round(ltp_, 2), risk=round(risk_),
+                         advice=f"⚡ strategy entry ₹{x['entry']}-ல இருந்து +{run_:.1f}% ஓடிடுச்சு — இப்போ ₹{ltp_:g}-ல entry · SL ₹{sl_:g} (risk ₹{risk_:,.0f}) · T1 ₹{x['targets'][0]}")
     for x in silver:                                  # v180: the 5-min chart must agree before a high-win call says ENTRY
         if x["state"] in ("ENTRY", "OK"):
             ck = spider_chart(x["symbol"], x["side"])
@@ -8533,6 +8649,13 @@ if __name__ == "__main__":
     threading.Thread(target=holding_loop, daemon=True, name="holding").start()
     threading.Thread(target=pat_intraday_loop, daemon=True, name="pat-intraday").start()
     threading.Thread(target=hist_loop, daemon=True, name="hist-intel").start()
+
+    def _ptd_loop():
+        time.sleep(60)
+        while True:
+            pt_daily_loader()
+            time.sleep(1800)
+    threading.Thread(target=_ptd_loop, daemon=True, name="pt-daily").start()
     threading.Thread(target=strike_watch_loop, daemon=True, name="strikewatch").start()
     try:
         from krt import predict as _PRD
