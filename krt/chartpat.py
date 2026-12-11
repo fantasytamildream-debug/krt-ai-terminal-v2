@@ -411,11 +411,252 @@ def flag(df, upto=None):
     if not best:
         return None
     sc, name, side, s, e, lvl, stop, tgt, y0, y1 = best
-    return _mk("flag", name, side, lvl, stop, tgt, sc, n, {"pts": [[int(s), y0], [int(e), y1]], "flag": [int(e), int(n)], "candles": int(n - s)})
+    ex = {}
+    if n - e >= 5:                                   # v196: converging consolidation after the pole = PENNANT (flag = parallel)
+        xs = np.arange(e + 1, n + 1)
+        mh_, bh_ = np.polyfit(xs, H[e + 1:n + 1], 1)
+        ml_, bl_ = np.polyfit(xs, L[e + 1:n + 1], 1)
+        if mh_ < 0 < ml_:
+            name = name.replace("flag", "pennant")
+            ex = {"upper": [[int(e + 1), float(mh_ * (e + 1) + bh_)], [int(n), float(mh_ * n + bh_)]],
+                  "lower": [[int(e + 1), float(ml_ * (e + 1) + bl_)], [int(n), float(ml_ * n + bl_)]]}
+    return _mk("flag", name, side, lvl, stop, tgt, sc, n, {"pts": [[int(s), y0], [int(e), y1]], "flag": [int(e), int(n)], "candles": int(n - s), **ex})
 
 
-DETECTORS = (cup_handle, range_box, double_bottom, double_top, head_shoulders, inv_head_shoulders, triangle, flag)
-REVERSAL = ("dbot", "dtop", "hs", "ihs")
+def triple_bottom(df, upto=None, top=False):
+    """v196 Triple bottom / top: three swing lows (highs) within the equal-level tolerance, ≥ 8 candles apart, after a prior move INTO them.
+    neckline = highest high (lowest low) between them · breakout = close beyond the neckline · target = neckline ± pattern height."""
+    d, H, L, C, n = _cut(df, upto)
+    if n < 60:
+        return None
+    A = H if top else L
+    s_ = PCFG.get("s", 1.0)
+    piv = _pivots(A, n, PCFG["k"], PCFG["back"], "h" if top else "l")
+    best = None
+    for k in range(len(piv) - 1, 1, -1):
+        c3 = piv[k]
+        if n - c3 > 40:
+            break
+        for j in range(k - 1, 0, -1):
+            b2 = piv[j]
+            for i in range(j - 1, -1, -1):
+                a1 = piv[i]
+                if b2 - a1 < 8 or c3 - b2 < 8 or c3 - a1 > 150:
+                    continue
+                v = [A[a1], A[b2], A[c3]]
+                if (max(v) - min(v)) / min(v) > PCFG["eq"]:
+                    continue
+                ext = max(v) if top else min(v)
+                neck = float(L[a1:c3 + 1].min()) if top else float(H[a1:c3 + 1].max())
+                h = abs(neck - ext) / neck
+                if h < max(PCFG["min_h"], 0.05 * s_):
+                    continue
+                pre = C[max(0, a1 - 25):a1]
+                if not len(pre) or (top and pre.min() > v[0] * (1 - 0.06 * s_)) or (not top and pre.max() < v[0] * (1 + 0.06 * s_)):
+                    continue
+                after = C[c3 + 1:n + 1]
+                if len(after) and ((top and after.max() > ext * (1 + 0.02 * s_)) or (not top and after.min() < ext * (1 - 0.02 * s_))):
+                    continue
+                trig = [t for t in range(c3 + 1, n + 1) if (C[t] < neck if top else C[t] > neck)]
+                if trig and n - trig[0] > 15:
+                    continue
+                sc = 62 + 15 * (1 - (max(v) - min(v)) / min(v) / PCFG["eq"]) + min(15, h * 100 / s_) + min(8, (c3 - a1) / 10)
+                if best is None or sc > best[0]:
+                    best = (sc, a1, b2, c3, neck, ext)
+    if not best:
+        return None
+    sc, a1, b2, c3, neck, ext = best
+    hgt = abs(neck - ext)
+    pts = [[int(a1), float(A[a1])], [int(b2), float(A[b2])], [int(c3), float(A[c3])]]
+    if top:
+        return _mk("ttop", "Triple top", "PE", neck, neck + 0.5 * hgt, neck - hgt, sc, n, {"pts": pts, "neck": [[int(a1), neck], [int(n), neck]], "candles": int(n - a1)})
+    return _mk("tbot", "Triple bottom", "CE", neck, neck - 0.5 * hgt, neck + hgt, sc, n, {"pts": pts, "neck": [[int(a1), neck], [int(n), neck]], "candles": int(n - a1)})
+
+
+def triple_top(df, upto=None):
+    return triple_bottom(df, upto, top=True)
+
+
+def wedge(df, upto=None):
+    """v196 two fitted trend lines through the swing highs / lows of the last 30–90 candles:
+    Rising wedge (both up, converging) → PE on a close below the lower line · Falling wedge (both down, converging) → CE above the upper line ·
+    Ascending channel (parallel, up) → PE on a lower-line break · Descending channel → CE on an upper-line break ·
+    Broadening (megaphone, diverging) → trade the side price is breaking. Target = the widest part of the pattern (measured move)."""
+    d, H, L, C, n = _cut(df, upto)
+    if n < 60:
+        return None
+    best = None
+    f = PCFG["flat"]
+    s_ = PCFG.get("s", 1.0)
+    for W in (30, 45, 60, 90):
+        s = n - W
+        hp = [i for i in _pivots(H, n, 3, W, "h") if i >= s]
+        lp = [i for i in _pivots(L, n, 3, W, "l") if i >= s]
+        if len(hp) < 2 or len(lp) < 2:
+            continue
+        hp, lp = hp[-4:], lp[-4:]
+        mh, bh = np.polyfit(hp, H[hp], 1)
+        ml, bl = np.polyfit(lp, L[lp], 1)
+        px = float(C[-1])
+        rh, rl = mh / px, ml / px
+        x0 = min(hp[0], lp[0])
+        up0, lo0, upn, lon = mh * x0 + bh, ml * x0 + bl, mh * n + bh, ml * n + bl
+        w0, wn = up0 - lo0, upn - lon
+        if w0 <= 0 or wn <= 0 or w0 / px < 0.03 * s_:
+            continue
+        tol = 0.015 * s_
+        inside = np.mean([(L[i] >= (ml * i + bl) * (1 - tol)) and (H[i] <= (mh * i + bh) * (1 + tol)) for i in range(x0, n)])
+        if inside < 0.8:
+            continue
+        ratio = wn / w0
+        name = side = None
+        if rh > f and rl > f and ratio < 0.8:
+            name, side, lvl, stp = "Rising wedge", "PE", lon, upn
+        elif rh < -f and rl < -f and ratio < 0.8:
+            name, side, lvl, stp = "Falling wedge", "CE", upn, lon
+        elif rh > f and rl > f and 0.8 <= ratio <= 1.25:
+            name, side, lvl, stp = "Ascending channel (break down)", "PE", lon, lon + 0.5 * wn
+        elif rh < -f and rl < -f and 0.8 <= ratio <= 1.25:
+            name, side, lvl, stp = "Descending channel (break up)", "CE", upn, upn - 0.5 * wn
+        elif rh > f and rl < -f and ratio > 1.3:
+            up_half = px >= (upn + lon) / 2
+            name = "Broadening (megaphone)"
+            side, lvl, stp = ("CE", upn, upn - 0.5 * wn) if up_half else ("PE", lon, lon + 0.5 * wn)
+        if not name:
+            continue
+        hgt = max(w0, wn)
+        tgt = lvl + hgt if side == "CE" else lvl - hgt
+        sc = 55 + 20 * inside + min(15, (len(hp) + len(lp)) * 2.5) + (8 if "wedge" in name else 0)
+        if best is None or sc > best[0]:
+            best = (sc, name, side, lvl, stp, tgt, x0, mh, bh, ml, bl, upn, lon)
+    if not best:
+        return None
+    sc, name, side, lvl, stp, tgt, x0, mh, bh, ml, bl, upn, lon = best
+    kind = "wedge" if "wedge" in name else "chan" if "channel" in name else "broad"
+    return _mk(kind, name, side, lvl, stp, tgt, sc, n, {"upper": [[int(x0), float(mh * x0 + bh)], [int(n), float(upn)]],
+                                                       "lower": [[int(x0), float(ml * x0 + bl)], [int(n), float(lon)]], "candles": int(n - x0)})
+
+
+def rounding(df, upto=None):
+    """v196 Rounding bottom (saucer) / rounding top: a quadratic fits the closes of the window well (R² ≥ 0.6) with the turn in the middle,
+    depth 8–35 %, price back near the rim → breakout = close beyond the rim · target = rim ± depth."""
+    d, H, L, C, n = _cut(df, upto)
+    if n < 60:
+        return None
+    s_ = PCFG.get("s", 1.0)
+    best = None
+    for W in (40, 60, 90, 120):
+        if n < W + 5:
+            continue
+        y = C[n - W:n + 1]
+        x = np.arange(len(y))
+        a2, a1, a0 = np.polyfit(x, y, 2)
+        fit = a2 * x * x + a1 * x + a0
+        ss = float(((y - y.mean()) ** 2).sum()) or 1.0
+        r2 = 1 - float(((y - fit) ** 2).sum()) / ss
+        if r2 < 0.72 or a2 == 0:
+            continue
+        vx = -a1 / (2 * a2)
+        if not (0.3 * len(y) <= vx <= 0.7 * len(y)):
+            continue
+        top = a2 < 0
+        seg_h, seg_l = H[n - W:n + 1], L[n - W:n + 1]
+        rim = float(seg_l[: max(3, W // 7)].min()) if top else float(seg_h[: max(3, W // 7)].max())
+        ext = float(seg_h.max()) if top else float(seg_l.min())
+        depth = abs(rim - ext) / rim
+        if not (0.08 * s_ <= depth <= 0.35 * s_ * 1.5):
+            continue
+        if abs(C[-1] / rim - 1) > 0.06 * s_:
+            continue
+        sc = 55 + 30 * (r2 - 0.72) / 0.28 + min(10, depth * 60 / s_) + min(5, W / 24)
+        if best is None or sc > best[0]:
+            best = (sc, W, top, rim, ext, vx, a2, a1, a0)
+    if not best:
+        return None
+    sc, W, top, rim, ext, vx, a2, a1, a0 = best
+    hgt = abs(rim - ext)
+    pts = [[int(n - W + t), float(a2 * t * t + a1 * t + a0)] for t in range(0, W + 1, max(1, W // 12))]
+    neck = [[int(n - W), rim], [int(n), rim]]
+    if top:
+        return _mk("rtop", "Rounding top", "PE", rim, rim + 0.4 * hgt, rim - hgt, sc, n, {"pts": pts, "neck": neck, "candles": int(W)})
+    return _mk("rbot", "Rounding bottom", "CE", rim, rim - 0.4 * hgt, rim + hgt, sc, n, {"pts": pts, "neck": neck, "candles": int(W)})
+
+
+HARM = {   # name: (AB/XA range, AD/XA range)   BC/AB 0.382–0.886 · CD/BC 1.13–2.618 for all
+    "Gartley": ((0.55, 0.68), (0.74, 0.83)),
+    "Bat": ((0.36, 0.52), (0.85, 0.92)),
+    "Butterfly": ((0.74, 0.83), (1.24, 1.66)),
+    "Crab": ((0.36, 0.64), (1.55, 1.70)),
+}
+
+
+def _zigzag(H, L, n, k=3, back=140):
+    hp = [(i, "H") for i in _pivots(H, n, k, back, "h")]
+    lp = [(i, "L") for i in _pivots(L, n, k, back, "l")]
+    zz = []
+    for i, t in sorted(hp + lp):
+        v = H[i] if t == "H" else L[i]
+        if zz and zz[-1][1] == t:
+            if (t == "H" and v > zz[-1][2]) or (t == "L" and v < zz[-1][2]):
+                zz[-1] = (i, t, v)
+            continue
+        zz.append((i, t, float(v)))
+    return zz
+
+
+def harmonic(df, upto=None):
+    """v196 Harmonic XABCD (Gartley · Bat · Butterfly · Crab) and plain ABCD on zig-zag swing points (k = 3).
+    D must be the latest swing (≤ 6 candles old) → buy (sell) signal = close beyond the D candle's high (low).
+    SL beyond D · target = 61.8 % retracement of AD (T1 38.2 %). Fibonacci ratio windows as on the pattern posters."""
+    d, H, L, C, n = _cut(df, upto)
+    if n < 60:
+        return None
+    zz = _zigzag(H, L, n)
+    if len(zz) < 4:
+        return None
+    best = None
+    D = zz[-1]
+    if n - D[0] > 6:
+        return None
+    bull = D[1] == "L"
+    if len(zz) >= 5:
+        X, A, B, Cc = zz[-5], zz[-4], zz[-3], zz[-2]
+        XA = abs(A[2] - X[2])
+        AB, BC, CD, AD = abs(A[2] - B[2]), abs(Cc[2] - B[2]), abs(D[2] - Cc[2]), abs(A[2] - D[2])
+        if XA > 0 and AB > 0 and BC > 0:
+            r_ab, r_bc, r_cd, r_ad = AB / XA, BC / AB, CD / BC, AD / XA
+            if 0.382 <= r_bc <= 0.886 and 1.13 <= r_cd <= 2.618:
+                for nm, ((a0, a1), (d0, d1)) in HARM.items():
+                    if a0 <= r_ab <= a1 and d0 <= r_ad <= d1:
+                        err = abs(r_ab - (a0 + a1) / 2) + abs(r_ad - (d0 + d1) / 2)
+                        sc = 72 - 40 * err + (6 if nm in ("Gartley", "Bat") else 0)
+                        if best is None or sc > best[0]:
+                            best = (sc, nm, [X, A, B, Cc, D], AD)
+    if best is None:
+        A, B, Cc = zz[-4], zz[-3], zz[-2]
+        AB, BC, CD = abs(A[2] - B[2]), abs(Cc[2] - B[2]), abs(D[2] - Cc[2])
+        if AB > 0 and BC > 0 and 0.58 <= BC / AB <= 0.82 and 1.2 <= CD / BC <= 1.7 and 0.85 <= CD / AB <= 1.2:
+            best = (62 - 30 * abs(CD / AB - 1), "ABCD", [A, B, Cc, D], abs(A[2] - D[2]))
+    if not best:
+        return None
+    sc, nm, P, AD = best
+    Di = P[-1][0]
+    lvl = float(H[Di:n + 1].max()) if bull else float(L[Di:n + 1].min())
+    a_ = float(np.mean(H[max(0, n - 14):n + 1] - L[max(0, n - 14):n + 1]))
+    stp = P[-1][2] - 0.3 * a_ if bull else P[-1][2] + 0.3 * a_
+    tgt = P[-1][2] + 0.618 * AD if bull else P[-1][2] - 0.618 * AD
+    if (bull and tgt <= lvl) or (not bull and tgt >= lvl):
+        return None
+    labs = ["X", "A", "B", "C", "D"][-len(P):]
+    full = ("Bullish " if bull else "Bearish ") + nm
+    return _mk("harm", full, "CE" if bull else "PE", lvl, stp, tgt, sc, n,
+               {"pts": [[int(i), float(v)] for i, t, v in P], "labels": labs, "candles": int(n - P[0][0]),
+                "t1": round(P[-1][2] + (0.382 if bull else -0.382) * AD, 2)})
+
+
+DETECTORS = (cup_handle, range_box, double_bottom, double_top, head_shoulders, inv_head_shoulders, triangle, flag,
+             triple_bottom, triple_top, wedge, rounding, harmonic)
+REVERSAL = ("dbot", "dtop", "hs", "ihs", "tbot", "ttop", "wedge", "rbot", "rtop", "harm", "broad")
 
 
 def _status(p, df):

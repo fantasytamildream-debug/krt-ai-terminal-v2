@@ -385,6 +385,20 @@ def _underlying(inst, c):
     return ("NSE", t) if t else None
 
 
+def _cx(df, off):
+    """v196 🧠 the confluence verdict + candlestick markers for this 5-min chart (marker i = position inside the 80 candles sent)."""
+    try:
+        from . import confluence as _CF
+        r = _CF.analyse(df, None, "5m")
+        if not r:
+            return None
+        r["markers"] = [dict(m, i=m["i"] - off) for m in r["markers"] if m["i"] >= off]
+        r.pop("checklist", None)
+        return r
+    except Exception:
+        return None
+
+
 def pick_calls(calls, day, n=12):
     """v95: Chart Room-க்கு இன்றைய எல்லா open calls (stock · index · MCX) — pink / DSK / grade A / புதுசு முதலில், symbol-க்கு ஒன்று, max 12."""
     op = [c for c in calls if c["date"] == day and c["status"] in ("OPEN", "T1 HIT", "T2 HIT") and not c.get("shadow") and c["kind"] != "PICK"]
@@ -616,7 +630,7 @@ def run_once(ag, inst, store, now, extra=None, indices=None):
                                                        "expiry", "lot", "pnl_lot", "token", "exch", "contract")},
                        "candles": [[str(i)[11:16], round(float(r.open), 2), round(float(r.high), 2), round(float(r.low), 2), round(float(r.close), 2), float(r.volume)]
                                    for i, r in tail.iterrows()],
-                       "offset": len(df) - len(tail), "analysis": a, "pred": P.get(key), "pa": _pa(df),
+                       "offset": len(df) - len(tail), "analysis": a, "pred": P.get(key), "pa": _pa(df), "cx": _cx(df, len(df) - len(tail)),
                        "entry_now": entry_now(c, a["advice"]["verdict"], a) if not c.get("is_index") or c.get("token") else None})
     for k in [k for k in P if not k.startswith(day)]:
         hist.append(P.pop(k))

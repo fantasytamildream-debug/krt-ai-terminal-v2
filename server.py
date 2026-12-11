@@ -775,7 +775,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v195"
+APP_VERSION = "v196"
 EVC = {"t": 0, "d": None}
 
 
@@ -2364,6 +2364,10 @@ def chartpat_run(t):
         jarvis_box_scan(src, t)
     except Exception:
         traceback.print_exc()
+    try:
+        confluence_scan(src, t)
+    except Exception:
+        traceback.print_exc()
     PT["src"] = (f"full-scan bars ({nfs} stocks, daily)" if nfs == len(src) else f"{len(src)} stocks daily (full-scan {nfs} · holding {len(HD['daily'])} · Angel {len(PTD['d'])}/{PTD['total'] or '–'}"
                  + (" — loading…" if PTD["busy"] else "") + ")")
     rows = []
@@ -2727,8 +2731,112 @@ def _hist_card(sym, opt=True):
         r["msg"] = f"Master compute error ({type(e).__name__}: {str(e)[:80]}) — 20 s-ல மறுபடி try"
     finally:
         r.pop("_daily", None)
+    try:                                               # v196 🧠 confluence: 60 candlestick patterns + 20 confirmation combos + 50-strategy checklist
+        r["cx"] = confluence_card(sym, df, df5_)
+    except Exception:
+        traceback.print_exc()
+        r["cx"] = None
     HIX["card"][sym] = (time.time(), r)
     return r
+
+
+CX_PAIR = {"NIFTY": "BANKNIFTY", "BANKNIFTY": "NIFTY", "FINNIFTY": "BANKNIFTY", "SENSEX": "NIFTY", "MIDCPNIFTY": "NIFTY"}
+
+
+def confluence_card(sym, df, df5_=None):
+    """v196: daily (last 400 candles) → its trend is the higher-TF for 15-min → 15-min trend is the higher-TF for 5-min.
+    SMT / relative strength against the pair (indices: NIFTY ↔ BANKNIFTY · stocks: NIFTY) when the pair's candles are cached."""
+    from krt import confluence as _CF, chartpat as _CP
+    out = {}
+    pr = CX_PAIR.get(sym, "NIFTY" if sym not in INDEX4 else None)
+    pd_ = None
+    try:
+        hit = HIX["d"].get(pr) if pr else None
+        pd_ = hit[1] if hit else None
+    except Exception:
+        pd_ = None
+    dd = df.tail(400)
+    try:
+        ch = _CP.analyze(dd, sym)
+    except Exception:
+        ch = None
+    out["1D"] = _CF.analyse(dd, sym, "1D", pair=pd_.tail(400) if pd_ is not None else None, daily=True, chart=ch)
+    if df5_ is not None and len(df5_) >= 60:
+        p5 = None
+        if pr and sym in INDEX4:
+            try:
+                p5 = _hist_df5(pr)
+            except Exception:
+                p5 = None
+        m15 = _rs(df5_, "15min")
+        try:
+            ch15 = _CP.analyze(m15, sym, tf="15m") if len(m15) >= 80 else None
+        except Exception:
+            ch15 = None
+        out["15m"] = _CF.analyse(m15, sym, "15m", htf=(out["1D"] or {}).get("trend"), pair=_rs(p5, "15min") if p5 is not None else None, chart=ch15)
+        out["5m"] = _CF.analyse(df5_.tail(300), sym, "5m", htf=(out.get("15m") or {}).get("trend"), pair=p5.tail(300) if p5 is not None else None)
+    return out
+
+
+CXS = {"list": [], "time": None, "n": 0, "seen": set(), "day": None}
+
+
+def confluence_scan(src, t):
+    """v196 every F&O daily chart → the 20 confirmation combinations → ranked CONFLUENCE SETUPS + one alert per new BUY CE / BUY PE."""
+    from krt import confluence as _CF, chartpat as _CP
+    from krt import spider as SP
+    day = str(t.date())
+    if CXS["day"] != day:
+        CXS.update(day=day, seen=set())
+    nifty = None
+    try:
+        hit = HIX["d"].get("NIFTY")
+        nifty = hit[1].tail(260) if hit else None
+    except Exception:
+        nifty = None
+    rows = []
+    for s_, df in src.items():
+        try:
+            d = df.astype("float64").tail(260)
+            if len(d) < 60:
+                continue
+            r = _CF.analyse(d, s_, "1D", pair=nifty if s_ not in INDEX4 else None, daily=True, chart=_CP.analyze(d, s_))
+            if not r or not r.get("best"):
+                continue
+            b = r["best"]
+            rows.append({"symbol": s_, "decision": r["decision"], "why": r["why"], "side": b["side"], "score": b["score"], "status": b["status"],
+                         "entry": b["entry"], "sl": b["sl"], "targets": b["targets"], "tsrc": b["tsrc"], "rr": b["rr"], "stars": b["stars"],
+                         "combos": [c["combo"] for c in b["combos"]], "whys": [c["why"] for c in b["combos"]], "tally": r["tally"],
+                         "recent": [m["name"] for m in r["recent"]], "asof": r["asof"], "conflict": r["conflict"]})
+        except Exception:
+            continue
+    rows.sort(key=lambda r: (not r["status"].startswith("BUY"), -r["score"]))
+    nopt = 0
+    for r in rows:
+        if nopt >= 10 or not r["status"].startswith("BUY") or r["symbol"] in ("CRUDEOIL", "NATURALGAS", "GOLD", "SILVER"):
+            continue
+        nopt += 1
+        try:
+            op = pat_option_plan(r["symbol"], r["side"], r["entry"], r["sl"], r["targets"][0], level=r["entry"], status="BREAKOUT", near=False)
+            if op.get("ok") and op.get("sel"):
+                s_ = op["sel"]
+                r["opt"] = {k: s_.get(k) for k in ("strike", "ltp", "lot", "token", "exch", "contract", "sl", "targets", "risk", "zone", "delta", "ok")}
+                r["opt"].update(expiry=op.get("expiry"), decision=op.get("decision"), why=op.get("why"))
+        except Exception:
+            pass
+    CXS.update(list=rows[:80], time=t.strftime("%H:%M"), n=len(src))
+    for r in rows[:20]:
+        if not r["status"].startswith("BUY"):
+            continue
+        k = f"{r['symbol']}|{r['side']}|{r['asof']}"
+        if k in CXS["seen"]:
+            continue
+        CXS["seen"].add(k)
+        o = r.get("opt") or {}
+        txt = (f"🧠 CONFLUENCE {r['status']} — {r['symbol']} (daily) · {' + '.join(r['combos'])} · score {r['score']} · entry ₹{r['entry']:,.2f} · "
+               f"SL ₹{r['sl']:,.2f} · T ₹{' / ₹'.join(f'{x:,.2f}' for x in r['targets'])} · R:R {r['rr']}"
+               + (f" → BUY {r['symbol']} {o['strike']:g} {r['side']} @ ₹{o['ltp']} · lot {o['lot']}" if o.get("ltp") else f" · {r['side']} side"))
+        SPD.setdefault("ext", []).append(SP._msg("cx", txt, "critical", f"cx|{day}|{k}"))
 
 
 def _t5(entry, stop, side, zones_mid, k=(1.0, 1.6, 2.2, 3.0, 4.0)):
@@ -8556,7 +8664,7 @@ class H(BaseHTTPRequestHandler):
                 STC.update(t=time.time(), gz=None, b=_json({
                     **{k: STATE[k] for k in ("scanning", "result", "error", "last_run", "full_error",
                                              "full_running", "full_last", "progress")}, "full": full_,
-                    "news": NEWS, "rise": HIX["rise"], "jbox": {"list": JB["list"][:30], "time": JB["time"], "n": JB.get("n")}, "gu": GU, "goki_run": GOKI_RUN, "mannan": _safe(mannan_report), "version": APP_VERSION, "keepalive": KEEP,
+                    "news": NEWS, "rise": HIX["rise"], "jbox": {"list": JB["list"][:30], "time": JB["time"], "n": JB.get("n")}, "cxs": {"list": CXS["list"][:40], "time": CXS["time"], "n": CXS.get("n")}, "gu": GU, "goki_run": GOKI_RUN, "mannan": _safe(mannan_report), "version": APP_VERSION, "keepalive": KEEP,
                     "journal": _safe(journal), "lab": _safe(lab_report), "dsk": _safe(dsk_state), "store": _safe(store_state), "events": _safe(events_state), "footprint": _safe(fp_state), "strategies": _safe(strat_state), "sniper": _safe(sniper_state), "bestpicks": _safe(bp_state), "fable": _safe(fable_state), "brain": _safe(brain_state), "mood": _safe(mood_state), "sys": _safe(sys_state), "index_diag": _safe(idx_diag_state), "highprofit": _safe(hp_state), "jarvis": _safe(jarvis_state), "dhasvanth": _safe(dhas_state), "bigvol": _safe(_swr(bigvol_state)), "jbrain": _safe(_swr(jbrain_state)), "advance": _safe(adv_state), "jv_alerts": _safe(jv_alerts), "filtered": _safe(filtered_state), "green_lane": _safe(lambda: __import__("krt.calls", fromlist=["green_list"]).green_list()),
                     "cc": _safe(_swr(cc_state)), "experts": _safe(_swr(experts_state)), "gu_runs": _safe(gu_runs_state), "loops": dict(LOOPS, mem=MEM.get("rss")), "guide": _safe(_swr(guide_state)), "jsniper": _safe(_swr(jsniper_state)), "smc": _safe(_swr(smc_state)),
                     "riser": _safe(_swr(riser_state)),
