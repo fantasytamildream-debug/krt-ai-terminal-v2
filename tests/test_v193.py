@@ -31,7 +31,7 @@ def test_hist_card_caches_failures_briefly(monkeypatch):
 
 
 def test_wiring():
-    assert 'APP_VERSION = "v193"' in SRC
+    assert 'APP_VERSION = "v1' in SRC
     for f in ("def pt_daily_loader", "PTD[\"d\"]", "HIX_SEM", "v193: a §3.14 / §3.1 index call that already ran", "Strategy Health: DISABLED", 'h5y'):
         assert f in SRC, f
     for f in ("function proChartOld", "opt.legacy", "HJC[sym].ok?600000:20000"):

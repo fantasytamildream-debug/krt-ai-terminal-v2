@@ -362,7 +362,7 @@ def decide(card, df5=None, nd=None, live=False, data_age_s=None):
     qs["Risk–reward"] = (10 if rr >= 2.5 else 7 if rr >= 2 else 3 if rr >= 1.5 else 0, 10)
     qs["Regime + news risk"] = (5 if ("Trend" in reg["name"] and di.startswith("BUY")) else 3 if reg["name"] != "Uncertain Market" else 0, 5)
     score = int(sum(v[0] for v in qs.values()))
-    cls = "ELITE SETUP" if score >= 90 else "HIGH QUALITY" if score >= 80 else "GOOD SETUP" if score >= 70 else "WATCHLIST" if score >= 60 else "REJECTED"
+    cls = "EXCELLENT" if score >= 88 else "STRONG" if score >= 76 else "MODERATE" if score >= 64 else "WEAK" if score >= 50 else "REJECTED"   # v194 simple classes
     hard = []
     if data in ("STALE", "DATA ERROR"):
         hard.append(f"data {data}")
@@ -374,7 +374,13 @@ def decide(card, df5=None, nd=None, live=False, data_age_s=None):
         hard.append("directional conflict")
     if di.startswith("BUY") and hard:
         reasons.append("⛔ hard filter: " + " · ".join(hard))
-        di = "NO TRADE" if "negative" in " ".join(hard) or "risk" in " ".join(hard) else di
+        di = ("NO TRADE" if "negative" in " ".join(hard) or "risk" in " ".join(hard) else
+              "WAIT FOR CONFIRMATION" if "data" in " ".join(hard) or "conflict" in " ".join(hard) else di)   # v194: DATA STALE / conflict never shows BUY
+    if hard and cls != "REJECTED" and ("negative" in " ".join(hard) or "data" in " ".join(hard)):
+        cls = "REJECTED"
+    best = max(qs.items(), key=lambda kv: kv[1][0] / max(kv[1][1], 1))[0]
+    worst = min(qs.items(), key=lambda kv: kv[1][0] / max(kv[1][1], 1))[0]
+    simple = (f"{cls.title()} — பலம்: {best}; பலவீனம்: {worst}" + (f"; ⛔ {hard[0]}" if hard else ""))
     why_not = ("PE பக்கம் reject: " if sim_side == "CE" else "CE பக்கம் reject: ") + ", ".join(
         f"{k} {v}" for k, v in tfmap.items() if v == sim_side) + " ஒரே பக்கம்" if max(bullN, bearN) else "எந்த பக்கமும் தெளிவு இல்லை"
     inv = intra.get("stop") if di.startswith("BUY") else (plan.get("invalid"))
@@ -384,7 +390,7 @@ def decide(card, df5=None, nd=None, live=False, data_age_s=None):
             "swing": {"decision": ds, "reasons": sw_reasons, "need": sw_need, "invalid": plan.get("invalid"), "entry": plan.get("entry"),
                       "stop": plan.get("stop"), "targets": plan.get("t5") or plan.get("targets")},
             "tf": tfmap, "regime": reg, "darvas": {"daily": box_d, "m15": box_15}, "compression": comp, "rs": rs, "z": zs, "similar": sim,
-            "quality": {"score": score, "class": cls, "parts": {k: list(v) for k, v in qs.items()}, "hard": hard,
+            "quality": {"score": score, "class": cls, "parts": {k: list(v) for k, v in qs.items()}, "hard": hard, "simple": simple,
                         "note": "Setup quality = ranking, win % இல்லை. Hard filters score-ஐ override பண்ணும்."},
             "rvol": {"x": _r(rv), "class": rvol_class(rv if rv else None)}, "why_not": why_not, "data": data, "tamil": tam}
 
@@ -413,7 +419,7 @@ def master_tamil(sym, di, ds, reasons, need, conflict, sim, box, comp, rs, intra
     else:
         L.append(f"📊 {sim.get('why')}")
     if box:
-        L.append(f"📦 Darvas box (daily) ₹{box['lo']:,.2f}–{box['hi']:,.2f}, {box['bars']} நாள், மேல {box['tests_hi']} test — {box['status']}.")
+        L.append(f"🟣 JARVIS box (daily) ₹{box['lo']:,.2f}–{box['hi']:,.2f}, {box['bars']} நாள், மேல {box['tests_hi']} test — {box['status']}.")
     if comp and comp["watch"]:
         L.append(f"🧲 Pre-breakout watch: {comp['text']} — பெரிய move வரலாம், ஆனா direction இன்னும் தெரியாது.")
     if rs:

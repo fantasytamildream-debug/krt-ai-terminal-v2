@@ -57,7 +57,7 @@ def zones(d, a):
     pts = sorted([float(d["high"].iloc[i]) for i in hi] + [float(d["low"].iloc[i]) for i in lo])
     Z = []
     for p in pts:
-        if Z and p - Z[-1]["hi"] <= 0.5 * a:
+        if Z and p - Z[-1]["hi"] <= 0.5 * a and p - Z[-1]["lo"] <= 0.8 * a:     # v194: width cap — no more 2,700-pt chain zones
             Z[-1]["hi"] = max(Z[-1]["hi"], p)
             Z[-1]["piv"] += 1
         else:
@@ -157,6 +157,16 @@ def key_lines(Z, px):
                if n else f"₹{lvl:,.2f} — இதுவரை உடையல; {z['bounce']} முறை bounce. உடைஞ்சா பெரிய இறக்கம் வரலாம் (history இல்லை)")
         out["danger"] = {"level": lvl, "lo": z["lo"], "hi": z["hi"], "n": n, "ok": ok, "avg": av, "touch": z["touch"], "bounce": z["bounce"],
                          "dates": z.get("brk_dates"), "dist": _r((px - lvl) / px * 100), "low_sample": n < 3, "text": txt}
+    for k_ in ("jackpot", "danger"):                    # v194: plain-language level history (sample size + what happened)
+        if k_ in out:
+            o = out[k_]
+            z = above[0] if k_ == "jackpot" else below[0]
+            ub, uo, db, do = z.get("up_brk_n", 0), z.get("up_brk_ok", 0), z.get("dn_brk_n", 0), z.get("dn_brk_ok", 0)
+            o["plain"] = [f"இந்த level-ஐ {z['touch']} முறை தொட்டிருக்கு",
+                          f"மேல உடைச்சது {ub} முறை → {uo} முறை தொடர்ந்தது, {ub - uo} முறை fail" + (f" (சராசரி +{z.get('up_brk_avg')}%)" if z.get("up_brk_avg") else ""),
+                          f"கீழ உடைச்சது {db} முறை → {do} முறை தொடர்ந்தது, {db - do} முறை fail" + (f" (சராசரி −{z.get('dn_brk_avg')}%)" if z.get("dn_brk_avg") else ""),
+                          f"திருப்பி அனுப்பியது {z.get('reject', 0)} · bounce {z.get('bounce', 0)}",
+                          "⚠ sample குறைவு (< 3) — நம்பிக்கை குறைவு" if (ub if k_ == "jackpot" else db) < 3 else f"sample {ub if k_ == 'jackpot' else db} breaks · 10 நாள் window"]
     return out
 
 
@@ -402,23 +412,25 @@ def analyse(sym, d, px=None, pat=None, live=None):
                 z, mode, entry, stop = s0, "bounce", px, s0["lo"] - 0.25 * a
             elif r0:
                 z, mode, entry, stop = r0, "break", (max(px, r0["hi"]) if brk == "confirmed" and side == "CE" else r0["hi"]), r0["lo"] - 0.25 * a
-            else:
-                z, mode, entry, stop = None, None, px, px - 1.5 * a
+            else:                                      # v194: no history above → trigger = 20-day high (structural), not the current price
+                hh20 = float(d["high"].iloc[-20:].max())
+                z, mode, entry, stop = None, "discovery", max(hh20, px), max(hh20, px) - 1.2 * a
         else:
             if bounce_ok and r0:
                 z, mode, entry, stop = r0, "bounce", px, r0["hi"] + 0.25 * a
             elif s0:
                 z, mode, entry, stop = s0, "break", (min(px, s0["lo"]) if brk == "confirmed" and side == "PE" else s0["lo"]), s0["hi"] + 0.25 * a
             else:
-                z, mode, entry, stop = None, None, px, px + 1.5 * a
+                ll20 = float(d["low"].iloc[-20:].min())
+                z, mode, entry, stop = None, "discovery", min(ll20, px), min(ll20, px) + 1.2 * a
         risk = abs(entry - stop)
         if risk <= 0:
             return None, None
         sgn = 1 if vs == "CE" else -1
         tg = [x["mid"] for x in sorted([x for x in Z if sgn * (x["mid"] - entry) >= 0.8 * risk], key=lambda x: sgn * x["mid"])][:3]
-        while len(tg) < 3:
-            tg.append(entry + sgn * risk * (2 + len(tg)) if not tg else tg[-1] + sgn * risk)
-        live_now = side == vs and brk is not None
+        while len(tg) < 3:                             # no history beyond → ATR price-discovery steps (labelled in the UI)
+            tg.append(entry + sgn * a * (1.5 + len(tg)) if not tg else tg[-1] + sgn * a)
+        live_now = side == vs and brk is not None and mode != "discovery"
         pl = {"side": vs, "mode": mode, "entry": _r(entry), "stop": _r(stop), "targets": [_r(t) for t in tg[:3]], "rr": round(abs(tg[0] - entry) / risk, 2),
               "rr_t2": round(abs(tg[1] - entry) / risk, 2), "invalid": _r(stop), "risk_pct": _r(risk / entry * 100),
               "trigger": (None if live_now else (f"{_f(entry)} மேல daily close" if vs == "CE" else f"{_f(entry)} கீழ daily close")),
