@@ -120,7 +120,10 @@ def analyse(df, sym=None, tf="5m", htf=None, pair=None, daily=False, chart=None)
     """→ {"decision","side","score","signals":[...],"checklist":[...],"markers":[...],"tally":{bull,bear}} or None."""
     if df is None or len(df) < 40:
         return None
-    df = df[~df.index.duplicated()].sort_index().astype("float64")
+    df = df[~df.index.duplicated()].sort_index()
+    if "volume" not in df.columns:
+        df = df.assign(volume=0.0)
+    df = df[["open", "high", "low", "close", "volume"]].astype("float64")
     O, H, L, C, V = (df[k].values for k in ("open", "high", "low", "close", "volume"))
     n = len(C)
     last = n - 1

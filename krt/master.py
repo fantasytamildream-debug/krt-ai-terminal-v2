@@ -269,6 +269,8 @@ def _intra_side(m, now_px):
 def decide(card, df5=None, nd=None, live=False, data_age_s=None):
     """ONE master decision for INTRADAY and one for HOLDING / SWING from the same snapshot. Returns every reason shown to the trader."""
     D = card.get("_daily")
+    vf = lambda x: x if x is None or "volume" in x.columns else x.assign(volume=0.0)   # v197: index spot candles can come without a volume column
+    D, df5, nd = vf(D), vf(df5), vf(nd)
     if D is None or len(D) < 120:
         return {"intraday": {"decision": "DATA INSUFFICIENT"}, "swing": {"decision": "DATA INSUFFICIENT"}, "data": "DATA ERROR"}
     px = float(card.get("px") or D["close"].iloc[-1])

@@ -250,6 +250,106 @@ def chart_once(t):
     except Exception:
         pass
     CR.run_once(ANGEL, load_inst(ROOT / "data" / "cache"), _ST, t, extra, indices)
+    try:
+        gold_zone_charts(CR, t)
+    except Exception:
+        traceback.print_exc()
+
+
+GZC = {"c": {}, "seen": set(), "day": None}
+
+
+def gold_zone_df(sym, t):
+    """5-min candles for the gold-zone history: indices → the behaviour memory (months of 5-min) · stocks / MCX → the 5-min frame."""
+    t0 = t.tz_localize(None) if getattr(t, "tzinfo", None) else t
+    if sym in WT_IDX:
+        d = _tri_d5(sym, t0)
+        if d is not None and len(d) > 200:
+            return d
+    return _wt_frame(sym, t0, load_inst(ROOT / "data" / "cache"))
+
+
+def gold_zone_card(sym, t, df=None, opt=True):
+    """v197 🟡 gold zone + its history check for one symbol (cached per last candle) · option strike for the recommended side."""
+    from krt import goldzone as GZ
+    df = df if df is not None else gold_zone_df(sym, t)
+    if df is None or len(df) < 100:
+        return None
+    key = (sym, str(df.index[-1]), len(df))
+    hit = GZC["c"].get(sym)
+    if hit and hit[0] == key:
+        return hit[1]
+    g = GZ.analyse(df, sym)
+    if g:
+        g["ago"] = 0
+        try:
+            g["ago"] = int(len(df) - 1 - df.index.get_loc(pd.Timestamp(g["at"]))) if g.get("at") else 0
+        except Exception:
+            pass
+        for e in g.get("history") or []:
+            e["ago"] = int(len(df) - 1 - e["i"])
+        if opt and g["rec"].startswith(("STRONG", "BUY", "SELL")):
+            try:
+                op = pat_option_plan(sym, g["side"], g["entry"], g["sl"], g["t1"], level=g["entry"], status="BREAKOUT", near=True)
+                if op.get("ok") and op.get("sel"):
+                    s_ = op["sel"]
+                    g["opt"] = {k: s_.get(k) for k in ("strike", "ltp", "lot", "token", "exch", "contract", "sl", "targets", "risk", "zone", "delta", "ok")}
+                    g["opt"].update(expiry=op.get("expiry"), decision=op.get("decision"), why=op.get("why"))
+            except Exception:
+                pass
+    GZC["c"][sym] = (key, g)
+    return g
+
+
+def gold_zone_charts(CR, t):
+    """every Chart Room chart gets its gold zone (+ history) · one alert per new STRONG BUY / STRONG SELL / JACKPOT."""
+    from krt import spider as SP
+    day = str(t.date())
+    if GZC["day"] != day:
+        GZC.update(day=day, seen=set())
+    for ch in CR.STATE.get("charts") or []:
+        sym = (ch.get("call") or {}).get("symbol")
+        if not sym:
+            continue
+        try:
+            g = gold_zone_card(sym, t)
+        except Exception:
+            g = None
+        ch["gz"] = g
+        if not g or not g["rec"].startswith(("STRONG", "BUY", "SELL")):
+            continue
+        k = f"{sym}|{g['at']}|{g['rec']}"
+        if k in GZC["seen"]:
+            continue
+        GZC["seen"].add(k)
+        o = g.get("opt") or {}
+        st = g["stats"].get(g["side"]) or {}
+        txt = (f"🟡 {'🎰 JACKPOT · ' if g['jackpot'] else ''}{g['rec']} — {sym} gold zone ₹{g['zone'][0]:,.2f}–₹{g['zone'][1]:,.2f} cross ({g['at'][11:16]}) · "
+               f"entry ₹{g['entry']:,.2f} · SL ₹{g['sl']:,.2f} · T1 ₹{g['t1']:,.2f} · T2 ₹{g['t2']:,.2f} · T3 ₹{g['t3']:,.2f} · "
+               f"history {st.get('n') or 0} signals, T1 {st.get('t1') if st.get('t1') is not None else '–'}%"
+               + (f" → BUY {sym} {o['strike']:g} {g['side']} @ ₹{o['ltp']} · SL ₹{o['sl']} · lot {o['lot']}" if o.get("ltp") else f" · {g['side']}"))
+        SPD.setdefault("ext", []).append(SP._msg("gz", txt, "critical", f"gz|{day}|{k}"))
+
+
+STRIP = {"t": 0, "rows": []}
+
+
+def stock_strip():
+    """v197 scrolling strip: every F&O stock — last daily close and % change (full-scan bars), biggest movers first."""
+    if time.time() - STRIP["t"] < 60:
+        return STRIP["rows"]
+    rows = []
+    try:
+        from krt import fullscan as _FS
+        for s_, b in list((_FS.C.get("bars") or {}).items()):
+            c = b.get("c") or []
+            if len(c) >= 2 and c[-2]:
+                rows.append({"s": s_, "px": round(float(c[-1]), 2), "pct": round((float(c[-1]) / float(c[-2]) - 1) * 100, 2)})
+    except Exception:
+        pass
+    rows.sort(key=lambda r: -abs(r["pct"]))
+    STRIP.update(t=time.time(), rows=rows[:220])
+    return STRIP["rows"]
 
 
 def chart_loop():
@@ -775,7 +875,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v196"
+APP_VERSION = "v197"
 EVC = {"t": 0, "d": None}
 
 
@@ -2262,7 +2362,7 @@ def jarvis_box_scan(src, t):
     rows = []
     for s_, df in srcs.items():
         try:
-            df = df.astype("float64")
+            df = (df if "volume" in df.columns else df.assign(volume=0.0)).astype("float64")
             if len(df) < 60:
                 continue
             bx = _MA.darvas(df, "1D")
@@ -2731,6 +2831,10 @@ def _hist_card(sym, opt=True):
         r["msg"] = f"Master compute error ({type(e).__name__}: {str(e)[:80]}) — 20 s-ல மறுபடி try"
     finally:
         r.pop("_daily", None)
+    try:                                               # v197 🟡 gold zone (5-min) + history check for the searched chart too
+        r["gz"] = gold_zone_card(sym, now_ist(), df5_ if sym not in WT_IDX else None, opt=False) if df5_ is not None else None
+    except Exception:
+        r["gz"] = None
     try:                                               # v196 🧠 confluence: 60 candlestick patterns + 20 confirmation combos + 50-strategy checklist
         r["cx"] = confluence_card(sym, df, df5_)
     except Exception:
@@ -2797,7 +2901,7 @@ def confluence_scan(src, t):
     rows = []
     for s_, df in src.items():
         try:
-            d = df.astype("float64").tail(260)
+            d = (df if "volume" in df.columns else df.assign(volume=0.0)).astype("float64").tail(260)
             if len(d) < 60:
                 continue
             r = _CF.analyse(d, s_, "1D", pair=nifty if s_ not in INDEX4 else None, daily=True, chart=_CP.analyze(d, s_))
@@ -8664,7 +8768,7 @@ class H(BaseHTTPRequestHandler):
                 STC.update(t=time.time(), gz=None, b=_json({
                     **{k: STATE[k] for k in ("scanning", "result", "error", "last_run", "full_error",
                                              "full_running", "full_last", "progress")}, "full": full_,
-                    "news": NEWS, "rise": HIX["rise"], "jbox": {"list": JB["list"][:30], "time": JB["time"], "n": JB.get("n")}, "cxs": {"list": CXS["list"][:40], "time": CXS["time"], "n": CXS.get("n")}, "gu": GU, "goki_run": GOKI_RUN, "mannan": _safe(mannan_report), "version": APP_VERSION, "keepalive": KEEP,
+                    "news": NEWS, "rise": HIX["rise"], "jbox": {"list": JB["list"][:30], "time": JB["time"], "n": JB.get("n")}, "strip": stock_strip(), "cxs": {"list": CXS["list"][:40], "time": CXS["time"], "n": CXS.get("n")}, "gu": GU, "goki_run": GOKI_RUN, "mannan": _safe(mannan_report), "version": APP_VERSION, "keepalive": KEEP,
                     "journal": _safe(journal), "lab": _safe(lab_report), "dsk": _safe(dsk_state), "store": _safe(store_state), "events": _safe(events_state), "footprint": _safe(fp_state), "strategies": _safe(strat_state), "sniper": _safe(sniper_state), "bestpicks": _safe(bp_state), "fable": _safe(fable_state), "brain": _safe(brain_state), "mood": _safe(mood_state), "sys": _safe(sys_state), "index_diag": _safe(idx_diag_state), "highprofit": _safe(hp_state), "jarvis": _safe(jarvis_state), "dhasvanth": _safe(dhas_state), "bigvol": _safe(_swr(bigvol_state)), "jbrain": _safe(_swr(jbrain_state)), "advance": _safe(adv_state), "jv_alerts": _safe(jv_alerts), "filtered": _safe(filtered_state), "green_lane": _safe(lambda: __import__("krt.calls", fromlist=["green_list"]).green_list()),
                     "cc": _safe(_swr(cc_state)), "experts": _safe(_swr(experts_state)), "gu_runs": _safe(gu_runs_state), "loops": dict(LOOPS, mem=MEM.get("rss")), "guide": _safe(_swr(guide_state)), "jsniper": _safe(_swr(jsniper_state)), "smc": _safe(_swr(smc_state)),
                     "riser": _safe(_swr(riser_state)),

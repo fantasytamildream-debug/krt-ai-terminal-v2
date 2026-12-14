@@ -381,7 +381,32 @@ header{position:relative}
 .diary .drow.d0,.diary .drow.d1{border-left-color:#f97316}
 .copilot{border:1px solid #3b2a1e;border-radius:16px;padding:10px;margin:10px 0;background:#141110}
 .copilot .cptf button{padding:2px 8px;margin-right:3px}.copilot .cptf button.on{border-color:#f97316;color:#fb923c}
-.copilot .cpchips{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px}
+.copilot .cpchips{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;flex-wrap:nowrap;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch}
+.copilot .cpchip{flex:0 0 auto}
+/* v197 Chart Room PRO */
+.gzpro{display:grid;gap:8px;margin-bottom:8px}
+.gzidx{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+@media (max-width:820px){.gzidx{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.gzcard{border:2px solid #334155;border-radius:12px;padding:6px 10px;background:#0b1220;cursor:pointer}
+.gzcard.up{border-color:#22c55e;box-shadow:0 0 10px rgba(34,197,94,.25)} .gzcard.dn{border-color:#ef4444;box-shadow:0 0 10px rgba(239,68,68,.25)}
+.gzstrip{overflow:hidden;white-space:nowrap;border:1px solid #334155;border-radius:10px;background:#0b1220;position:relative}
+.gzstrip .in{display:inline-block;padding:5px 0;animation:gzmq 160s linear infinite}
+.gzstrip:hover .in,.gzstrip:active .in{animation-play-state:paused}
+.gzstrip span.it{display:inline-block;margin:0 12px;cursor:pointer;font-size:13px}
+@keyframes gzmq{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+.gz3{display:grid;grid-template-columns:1fr 1.1fr 1.3fr;gap:8px}
+@media (max-width:900px){.gz3{grid-template-columns:1fr}}
+.gzbox{border:2px solid #7c3aed;border-radius:12px;padding:8px 10px;background:linear-gradient(180deg,rgba(124,58,237,.14),rgba(124,58,237,.03))}
+.gzbox.gold{border-color:#eab308;background:linear-gradient(180deg,rgba(234,179,8,.16),rgba(234,179,8,.03))}
+.gzbox h4{margin:0 0 5px;font-size:14.5px}
+.gzbox table{width:100%;border-collapse:collapse;font-size:12.5px}.gzbox td,.gzbox th{padding:3px 4px;border-bottom:1px solid rgba(148,163,184,.15);text-align:left}
+.gzpill{display:inline-block;padding:1px 8px;border-radius:8px;font-weight:800;font-size:12px}
+.gzrec{border-radius:12px;padding:8px 12px;margin-bottom:8px;border:3px solid #64748b;background:#0b1220}
+.gzrec.ce{border-color:#22c55e;background:linear-gradient(180deg,rgba(34,197,94,.18),rgba(34,197,94,.04))}
+.gzrec.pe{border-color:#ef4444;background:linear-gradient(180deg,rgba(239,68,68,.18),rgba(239,68,68,.04))}
+.gzrec .big{font-size:22px;font-weight:900;letter-spacing:.3px}
+.gzcall{border:3px solid #eab308;border-radius:12px;padding:8px 12px;margin:6px 0;background:linear-gradient(180deg,rgba(234,179,8,.20),rgba(234,179,8,.05))}
+.advfs{position:fixed!important;inset:0;z-index:9999;background:#0b1220;overflow:auto;padding:8px;margin:0!important}
 .copilot .cpchip{min-width:150px;border:1px solid #2c2420;border-radius:12px;padding:6px 10px;background:#1b1715;cursor:pointer}
 .copilot .cpchip.on{border-color:#f97316;box-shadow:0 0 10px rgba(249,115,22,.35)}
 .copilot .cpgrid{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(260px,1fr);gap:10px}
@@ -1654,7 +1679,7 @@ function bellItems(){
   return [...T].sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).map((c,i)=>({n:i+1,c}));
 }
 /* v194 🔔 priority alerts — Spider feed sorted into categories; CE jackpot = green blink, PE jackpot = red blink */
-const BCAT={cx:["🧠 Confluence",1],rise_jackpot:["🎰 Jackpot",1],silver:["🥈 High-win",2],best:["🕸 JARVIS / Spider best",3],jbox:["🟣 JARVIS box",2],ready:["⏳ Forming / approaching",4],
+const BCAT={gz:["🟡 Gold zone",1],cx:["🧠 Confluence",1],rise_jackpot:["🎰 Jackpot",1],silver:["🥈 High-win",2],best:["🕸 JARVIS / Spider best",3],jbox:["🟣 JARVIS box",2],ready:["⏳ Forming / approaching",4],
   pulse:["🕸 Update",6],inst:["🐋 Institutional (proxy)",5],t1:["🎯 Target hit",2],exit:["🚪 Exit",1],sl:["🛑 Stoploss",1],invalid:["⛔ Invalidated",2]};
 let BTAB="pri", BFLASH=0;
 function bellPri(){ const F=((typeof SPS!=="undefined"&&SPS)?SPS.feed:null)||[], today=String((LAST_S||{}).now||"").slice(0,10);
@@ -2337,10 +2362,13 @@ function hChart(h,id){ const tf=HTF[id]||(h.intra?"15m":"1D"), cached=HTFH[id+"|
 /* v196 🕯 candlestick markers (≥ 3★ or the last 3 candles) — short code under / over the candle · tap the Confluence panel for the full name */
 function cxMarkOv(M,K,daily){ M=M||[]; if(!M.length||!K||!K.length) return ()=>"";
   const ix={}; K.forEach((k,i)=>{ ix[String(k[0]).slice(0,daily?10:16)]=i; });
-  const P=M.map(m=>({...m,j:ix[String(m.t).slice(0,daily?10:16)]})).filter(m=>m.j!=null);
+  const N=K.length, best={};
+  M.map(m=>({...m,j:ix[String(m.t).slice(0,daily?10:16)]})).filter(m=>m.j!=null).forEach(m=>{ const recent=m.j>=N-3; if(!m.side&&m.j<N-1) return; if(!recent&&m.stars<4) return;
+    const b=best[m.j]; if(!b||m.stars>b.stars||(m.stars===b.stars&&!!m.side&&!b.side)) best[m.j]={...m,more:(b?(b.more||0)+1:0)}; else b.more=(b.more||0)+1; });
+  const P=Object.values(best);
   return (x,y,off,bw,plotW)=>{ let g=""; const used={};
     P.forEach(m=>{ const k=K[m.j]; if(!k) return; const up=m.side==="CE", c=up?"#22c55e":m.side==="PE"?"#ef4444":"#94a3b8";
-      const slot=(used[m.j]=(used[m.j]||0)+1)-1, lab=m.short+(m.stars>=4?"★":""), w=lab.length*6+6, cx=x(m.j);
+      const slot=(used[m.j]=(used[m.j]||0)+1)-1, lab=m.short+(m.stars>=4?"★":"")+(m.more?"+":""), w=lab.length*6+6, cx=x(m.j);
       const yy=up||!m.side?y(k[3])+12+slot*13:y(k[2])-14-slot*13;
       g+=`<g opacity="${m.side?1:.75}"><rect x="${(cx-w/2).toFixed(1)}" y="${(yy-9).toFixed(1)}" width="${w}" height="12" rx="3" fill="${c}" opacity=".9"/><text x="${cx.toFixed(1)}" y="${(yy).toFixed(1)}" font-size="9" font-weight="900" fill="#fff" text-anchor="middle"><title>${esc(m.name)} ${"★".repeat(m.stars)}${m.confirmed===true?" · confirmed":m.confirmed===false?" · not confirmed":" · WAIT confirm"}</title>${esc(lab)}</text></g>`; });
     return g; }; }
@@ -2419,6 +2447,7 @@ function hCardHTML(h,id){ if(!h) return `<div class="hint">⏳ historical data �
    ${(h.why||[]).length?`<div style="margin-top:4px;font-size:13px">👉 ${h.why.map(esc).join(" · ")}</div>`:""}
    ${hMasterPanel(h)}
    <div id="cxp_${id}">${cxPanel(h,id)}</div>
+   ${h.gz&&h.gz.zone?`<div style="margin-top:8px">${gzSideHTML({gz:h.gz,call:{symbol:h.symbol},analysis:{}})}</div>`:""}
    <div id="hsim_${id}" style="margin-top:8px;border:3px solid #475569;border-radius:14px;padding:10px 12px">${hSimple(h)}</div>
    ${hChart(h,id)}
    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
@@ -3686,11 +3715,11 @@ function advChart(id,K,o){ o=o||{}; K=K||[]; const n=K.length; const prev=ADV[id
   const rng=o.daily?[["3M",65],["6M",130],["1Y",250]]:[["1D",76],["2D",152],["All",9999]];
   return `<div class="advwrap" style="position:relative;user-select:none;margin-top:6px">
    ${o.sym&&!o.noMaster?`<div id="mb_${id}">${masterBanner(o.sym)}</div>`:""}
-   <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-bottom:4px">${b("＋",`advZoom('${id}',0.7)`,"zoom in")}${b("−",`advZoom('${id}',1.4)`,"zoom out")}${b("⟲",`advReset('${id}')`,"reset")}
+   <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-bottom:4px">${b("⛶ பெரிசா",`advFS('${id}')`,"full screen")}${b("＋",`advZoom('${id}',0.7)`,"zoom in")}${b("−",`advZoom('${id}',1.4)`,"zoom out")}${b("⟲",`advReset('${id}')`,"reset")}
     ${rng.map(([t,v])=>b(t,`advRange('${id}',${v})`)).join("")}
     ${o.tfSym?`<span style="margin-left:6px">⏱ ${["5m","15m","1h","1D"].map(t=>`<button class="pickbtn" style="padding:1px 9px;font-size:12px;${(o.tf||"5m")===t?"background:#facc15;color:#0f172a":""}" onclick="crTF('${id}','${esc(o.tfSym)}','${t}')">${t}</button>`).join("")}</span>`:""}${b("🟢🔴 signals",`ADV['${id}'].show=!ADV['${id}'].show;advRedraw('${id}')`,"auto buy / sell markers on/off")}
     <small class="hint">scroll / pinch = zoom · drag = move · hover = date · time · price</small></div>
-   <div id="adv_${id}" style="cursor:crosshair;touch-action:pan-y" onmousedown="advDown(event,'${id}')" ontouchstart="advDown(event,'${id}')" onwheel="advWheel(event,'${id}')" onmousemove="advHover(event,'${id}')" onmouseleave="advLeave('${id}')">${advSvg(id)}</div>
+   <div id="adv_${id}" style="cursor:crosshair;touch-action:pan-y pinch-zoom" onmousedown="advDown(event,'${id}')" ontouchstart="advDown(event,'${id}')" onwheel="advWheel(event,'${id}')" onmousemove="advHover(event,'${id}')" onmouseleave="advLeave('${id}')">${advSvg(id)}</div>
    <div id="advx_${id}">${advFoot(id)}</div>${o._tg?tgPanel(o._tg,o.tf||(o.daily?"1D":""),o._tgs):""}</div>`; }
 /* v182 Chart Room timeframes: 5m (live lookup) · 15m · 1h · 1D (same pattern engine data) — levels, auto STRONG BUY/SELL, breaks on each */
 const CRTF={sym:null,tf:"5m",html:null,n:0};
@@ -3714,8 +3743,17 @@ function advRange(id,b){ const P=ADV[id]; if(!P) return; P.v1=P.n; P.v0=Math.max
 function advReset(id){ const P=ADV[id]; if(!P) return; P.v1=P.n; P.v0=Math.max(0,P.n-(P.o.bars||(P.o.daily?170:110))); advRedraw(id); }
 function advWheel(e,id){ e.preventDefault(); advZoom(id,e.deltaY<0?0.85:1.18); }
 function advDown(e,id){ const P=ADV[id]; if(!P) return; const t=e.touches?e.touches[0]:e; const el=document.getElementById("adv_"+id);
-  ADVD={id,x:t.clientX,v0:P.v0,v1:P.v1,w:(el?el.getBoundingClientRect().width:800)}; }
-function advMove(e){ if(!ADVD) return; const P=ADV[ADVD.id]; if(!P) return; const t=e.touches?e.touches[0]:e;
+  ADVD={id,x:t.clientX,v0:P.v0,v1:P.v1,w:(el?el.getBoundingClientRect().width:800),pd:e.touches&&e.touches.length>=2?Math.abs(e.touches[0].clientX-e.touches[1].clientX)||1:null}; }
+/* v197 ⛶ full-screen chart (phone: rotate for a wider view) · Esc / ✕ closes */
+function advFS(id){ const el=document.getElementById("adv_"+id); const w=el&&el.closest(".advwrap"); if(!w) return; const on=!w.classList.contains("advfs");
+  w.classList.toggle("advfs",on); const P=ADV[id]; if(P){ P.fs=on; advRedraw(id); }
+  let x=w.querySelector(".advfsx"); if(on&&!x){ x=document.createElement("button"); x.className="pickbtn advfsx"; x.textContent="✕ மூடு"; x.style.cssText="position:sticky;top:0;float:right;z-index:2;background:#ef4444;color:#fff"; x.onclick=()=>advFS(id); w.prepend(x); }
+  if(!on&&x) x.remove(); document.body.style.overflow=on?"hidden":""; }
+document.addEventListener("keydown",e=>{ if(e.key==="Escape"){ const w=document.querySelector(".advfs"); if(w){ const el=w.querySelector("[id^=adv_]"); if(el) advFS(el.id.slice(4)); } } });
+function advMove(e){ if(!ADVD) return; const P=ADV[ADVD.id]; if(!P) return;
+  if(e.touches&&e.touches.length>=2){ const d=Math.abs(e.touches[0].clientX-e.touches[1].clientX)||1; if(!ADVD.pd){ ADVD.pd=d; return; }   /* v197 pinch = zoom */
+    if(Math.abs(d/ADVD.pd-1)>0.06){ const f=ADVD.pd/d, span=Math.max(12,Math.min(P.n,Math.round((P.v1-P.v0)*f))); P.v0=Math.max(0,P.v1-span); ADVD.pd=d; ADVD.v0=P.v0; ADVD.v1=P.v1; advRedraw(ADVD.id); } return; }
+  const t=e.touches?e.touches[0]:e;
   const span=ADVD.v1-ADVD.v0, bars=Math.round((t.clientX-ADVD.x)/(ADVD.w*0.88)*(span+6));
   const v1=Math.min(P.n,Math.max(Math.min(P.n,12),ADVD.v1-bars)); if(v1!==P.v1){ P.v1=v1; P.v0=Math.max(0,v1-span); advRedraw(ADVD.id); } }
 window.addEventListener("mousemove",advMove); window.addEventListener("touchmove",advMove,{passive:true});
@@ -3727,8 +3765,18 @@ function advHover(e,id){ if(ADVD) return; const P=ADV[id], el=document.getElemen
 function advLeave(id){ const P=ADV[id]; if(!P) return; P.hx=null; P.hy=null; const el=document.getElementById("adv_"+id); if(el) el.innerHTML=advSvg(id); }
 function advLbl(k,daily){ const t=String(k[0]); if(daily) return t.slice(5); return t.length>5?t.slice(-5):t; }
 function advDate(k,daily){ return daily?String(k[0]):(String(k[6]||"").slice(0,10)+" "+String(k[0]).slice(-5)); }
+/* v197 ⚡ a level the LAST closed candle just crossed lights up: green glow + "BREAKOUT ↑ CE" / red glow + "BREAKDOWN ↓ PE" */
+function advBreakGlow(P,o,x,y,plotW,inR){ const N=P.K.length; if(N<3) return ""; const c1=P.K[N-1][4], c0=P.K[N-2][4];
+  const L=[...(o.lines||[]).filter(l=>l&&l.v!=null).map(l=>({v:+l.v,t:String(l.t||"level")})),...(o._tg&&o._tg.jack?[{v:o._tg.jack.v,t:"JACKPOT line"}]:[]),...(o._tg&&o._tg.danger?[{v:o._tg.danger.v,t:"DANGER line"}]:[])];
+  const seen=new Set(); let g="";
+  L.forEach(l=>{ if(!inR(l.v)) return; const up=c0<=l.v&&c1>l.v, dn=c0>=l.v&&c1<l.v; if(!up&&!dn) return; const k=Math.round(l.v*100); if(seen.has(k)) return; seen.add(k);
+    const c=up?"#22c55e":"#ef4444", yy=y(l.v).toFixed(1), lab=`⚡ ${up?"BREAKOUT ↑ CE":"BREAKDOWN ↓ PE"} · ${l.t} ₹${n2(l.v)}`, w=lab.length*6.6+12;
+    g+=`<line x1="0" x2="${plotW}" y1="${yy}" y2="${yy}" stroke="${c}" stroke-width="9" opacity=".35"><animate attributeName="opacity" values=".55;.1;.55" dur="1s" repeatCount="indefinite"/></line>`
+      +`<line x1="0" x2="${plotW}" y1="${yy}" y2="${yy}" stroke="${c}" stroke-width="2.5"/>`
+      +`<g><rect x="${(x(N-1)-w-6).toFixed(1)}" y="${(+yy+(up?-24:6)).toFixed(1)}" width="${w.toFixed(1)}" height="17" rx="5" fill="${c}"><animate attributeName="opacity" values="1;.45;1" dur="1s" repeatCount="indefinite"/></rect><text x="${(x(N-1)-w).toFixed(1)}" y="${(+yy+(up?-12:18)).toFixed(1)}" font-size="11" font-weight="900" fill="#fff">${esc(lab)}</text></g>`; });
+  return g; }
 function advSvg(id){ const P=ADV[id]; if(!P||!P.K.length) return '<div class="hint" style="padding:20px">No candles yet.</div>';
-  const o=P.o, K=P.K.slice(P.v0,P.v1), off=P.v0, W=900, H=440, VH=58, PR=104, PADR=o.padR!=null?o.padR:(o.daily?6:10), plotW=W-PR, ph=H-VH-22;
+  const o=P.o, K=P.K.slice(P.v0,P.v1), off=P.v0, W=900, H=P.fs?Math.max(440,Math.min(900,Math.round(900*(innerHeight-90)/Math.max(320,innerWidth-20)))):440, VH=58, PR=104, PADR=o.padR!=null?o.padR:(o.daily?6:10), plotW=W-PR, ph=H-VH-22;
   P.W=W; P.H=H; const bw=plotW/(K.length+PADR), x=i=>(i-off)*bw+bw/2;
   let lo=Math.min(...K.map(k=>k[3])), hi=Math.max(...K.map(k=>k[2])); const r0=(hi-lo)||hi*0.01;
   const S=P.sig||{list:[]}, last=P.K[P.K.length-1];
@@ -3749,6 +3797,7 @@ function advSvg(id){ const P=ADV[id]; if(!P||!P.K.length) return '<div class="hi
   (o.lines||[]).forEach(l=>{ if(!l||!inR(l.v)) return; if(l.pa&&l.hi!=null) g+=`<rect x="0" width="${plotW}" y="${y(Math.min(hi,l.hi)).toFixed(1)}" height="${Math.max(2,y(Math.max(lo,l.lo))-y(Math.min(hi,l.hi))).toFixed(1)}" fill="${l.c}" opacity=".12"/>`;
     g+=`<line x1="0" x2="${plotW}" y1="${y(l.v).toFixed(1)}" y2="${y(l.v).toFixed(1)}" stroke="${l.c}" stroke-width="${l.pa?2:1.2}" ${l.pa?"":'stroke-dasharray="5 4"'} opacity=".9"/>`+(l.pa?`<text x="${(plotW*0.3).toFixed(1)}" y="${(y(l.v)-4).toFixed(1)}" font-size="11.5" font-weight="800" fill="${l.c}">${esc(l.t)}</text>`:""); });
   if(o.overlay) try{ g+=o.overlay(x,y,off,bw,plotW); }catch(e){}
+  try{ g+=advBreakGlow(P,o,x,y,plotW,inR); }catch(e){}
   /* EMA / VWAP */
   const poly=(arr,c,w)=>{ const pts=[]; for(let i=off;i<P.v1;i++){ if(arr&&arr[i]!=null) pts.push(`${x(i).toFixed(1)},${y(arr[i]).toFixed(1)}`); } return pts.length>1?`<polyline points="${pts.join(" ")}" fill="none" stroke="${c}" stroke-width="${w}" opacity=".85"/>`:""; };
   g+=poly(S.e9,"#f59e0b",1.1)+poly(S.e21,"#38bdf8",1.1)+(o.daily?"":poly(S.vw,"#a78bfa",1.3));
@@ -4587,8 +4636,10 @@ function proChart(id,K,opt){ opt=opt||{}; if(opt.legacy) return proChartOld(id,K
   (opt.lines||[]).forEach(l=>l&&l.y!=null&&L.push({v:l.y,c:l.c||l.color||"#94a3b8",t:String(l.label||l.t||"").slice(0,14)}));
   if(!opt.fib) (opt.pa||[]).forEach(z=>z&&z.v!=null&&L.push({v:z.v,c:z.c||"#a78bfa",t:String(z.label||z.t||"").slice(0,14)}));
   const daily=K2.length>1&&!/\d\d:\d\d/.test(String(K2[K2.length-1][0]));
-  if(opt.fib){ const F=fibCalc(K2,daily?60:75); opt._fib=F;   /* v194 clean chart: only Fibonacci + golden zone + plan (no zone / label clutter) */
-    const fo=fibOv(F), mk=opt.cxm?cxMarkIdx(opt.cxm,K2):()=>"";
+  if(opt.fib){ const G=opt.gz; let F=fibCalc(K2,daily?60:75);   /* v194 clean chart: only Fibonacci + golden zone + plan (no zone / label clutter) */
+    if(G&&G.zone&&G.fib){ F=gzToFib(G,K2,F); if(gzActive(G)){ L.length=0; L.push({v:G.entry,c:"#3b82f6",t:"ENTRY"},{v:G.sl,c:"#ef4444",t:"SL"},{v:G.t1,c:"#22c55e",t:"T1"},{v:G.t2,c:"#22c55e",t:"T2"},{v:G.t3,c:"#22c55e",t:"T3"}); } }
+    opt._fib=F;
+    const fo0=fibOv(F,G), gm=G?gzMarkOv(G,K2):()=>"", fo=(...a)=>fo0(...a)+gm(...a), mk=opt.cxm?cxMarkIdx(opt.cxm,K2):()=>"";
     return advChart("p"+id,K2,{key:String(opt.key||"")+K2.length+"f",sym:opt.sym,daily,lines:L,bars:opt.bars||(daily?120:90),tgt:false,_hz:1,clean:true,noMaster:!opt.sym,
       overlay:(...a)=>fo(...a)+mk(...a),want:F?[F.hi,F.lo,F.e1]:[]}); }
 function cxMarkIdx(M,K){ const T=(M||[]).filter(m=>m.i>=0&&m.i<K.length).map(m=>({...m,t:"#"+m.i})); const K2=K.map((k,i)=>["#"+i,...k.slice(1)]); return cxMarkOv(T,K2,false); }
@@ -4602,14 +4653,16 @@ function fibCalc(K,look){ const n=K.length; if(n<30) return null; const s=Math.m
   const inZ=px>=gz[0]-r*0.02&&px<=gz[1]+r*0.02, conf=inZ&&(up?last[4]>last[1]:last[4]<last[1]);
   const e1=up?hi+r*0.272:lo-r*0.272, e2=up?hi+r*0.618:lo-r*0.618, sl=at(0.786)+(up?-1:1)*r*0.03;
   return {up,hi,lo,ih,il,lv,gz,inZ,conf,px,sl,e1,e2,t1:up?hi:lo,entry:up?gz[1]:gz[0],side:up?"CE":"PE"}; }
-function fibOv(F){ return (x,y,off,bw,plotW)=>{ if(!F) return ""; const xs=x(Math.min(F.ih,F.il))-bw/2, gc=F.up?"#22c55e":"#ef4444";
+function fibOv(F,G){ return (x,y,off,bw,plotW)=>{ if(!F) return ""; const xs=x(Math.min(F.ih,F.il))-bw/2, gc=F.up?"#22c55e":"#ef4444";
   let g=`<line x1="${x(F.il).toFixed(1)}" y1="${y(F.lo).toFixed(1)}" x2="${x(F.ih).toFixed(1)}" y2="${y(F.hi).toFixed(1)}" stroke="#94a3b8" stroke-dasharray="3 4" opacity=".7"/>`;
   g+=`<rect x="${xs.toFixed(1)}" y="${y(F.gz[1]).toFixed(1)}" width="${(plotW-xs).toFixed(1)}" height="${Math.max(3,y(F.gz[0])-y(F.gz[1])).toFixed(1)}" fill="#facc15" opacity="${F.inZ?.30:.16}" stroke="#facc15" stroke-width="1.5">${F.conf?'<animate attributeName="opacity" values=".45;.12;.45" dur="1s" repeatCount="indefinite"/>':""}</rect>`;
   F.lv.forEach(l=>{ const gold=l.f===0.5||l.f===0.618; g+=`<line x1="${xs.toFixed(1)}" x2="${plotW}" y1="${y(l.v).toFixed(1)}" y2="${y(l.v).toFixed(1)}" stroke="${gold?"#facc15":"#64748b"}" stroke-width="${gold?1.4:0.8}" ${gold?"":'stroke-dasharray="2 4"'}/>`
     +`<text x="${(xs+3).toFixed(1)}" y="${(y(l.v)-3).toFixed(1)}" font-size="9.5" font-weight="700" fill="${gold?"#fde047":"#94a3b8"}">${(l.f*100).toFixed(1)}% ₹${n2(l.v)}</text>`; });
-  const lab=F.conf?`${F.up?"🟢 BUY CE":"🔴 BUY PE"} — GOLDEN ZONE ENTRY ₹${n2(F.px)}`:F.inZ?`🟡 price in GOLDEN ZONE — ${F.up?"green":"red"} candle close-க்கு wait`:`🟡 GOLDEN ZONE ${F.up?"BUY":"SELL"} ₹${n2(F.gz[0])}–${n2(F.gz[1])}`;
+  const GA=G&&gzActive(G), JK=GA&&G.jackpot;
+  if(GA){ const zc=JK?"#f59e0b":gc; g+=`<rect x="${xs.toFixed(1)}" y="${y(F.gz[1]).toFixed(1)}" width="${(plotW-xs).toFixed(1)}" height="${Math.max(3,y(F.gz[0])-y(F.gz[1])).toFixed(1)}" fill="${zc}" opacity=".35" stroke="${zc}" stroke-width="3"><animate attributeName="opacity" values=".55;.08;.55" dur="${JK?0.6:1}s" repeatCount="indefinite"/></rect>`; }
+  const lab=JK?`🎰 JACKPOT ${G.side} — GOLD ZONE ${G.side==="CE"?"BREAKOUT":"BREAKDOWN"}`:GA?`${G.rec} · gold zone ₹${n2(F.gz[0])}–${n2(F.gz[1])}`:F.conf?`${F.up?"🟢 BUY CE":"🔴 BUY PE"} — GOLDEN ZONE ENTRY ₹${n2(F.px)}`:F.inZ?`🟡 price in GOLDEN ZONE — ${F.up?"green":"red"} candle close-க்கு wait`:`🟡 GOLDEN ZONE ${F.up?"BUY":"SELL"} ₹${n2(F.gz[0])}–${n2(F.gz[1])}`;
   const w=lab.length*6.6+14, ly=(y(F.gz[1])+y(F.gz[0]))/2;
-  g+=`<g><rect x="${(plotW-w-6).toFixed(1)}" y="${(ly-9).toFixed(1)}" width="${w.toFixed(1)}" height="18" rx="5" fill="${F.conf?gc:"#a16207"}">${F.conf?'<animate attributeName="opacity" values="1;.4;1" dur="0.9s" repeatCount="indefinite"/>':""}</rect><text x="${(plotW-w).toFixed(1)}" y="${(ly+4).toFixed(1)}" font-size="11" font-weight="900" fill="#fff">${esc(lab)}</text></g>`;
+  g+=`<g><rect x="${(plotW-w-6).toFixed(1)}" y="${(ly-9).toFixed(1)}" width="${w.toFixed(1)}" height="18" rx="5" fill="${JK?"#d97706":GA?gc:F.conf?gc:"#a16207"}">${F.conf||GA?'<animate attributeName="opacity" values="1;.4;1" dur="0.9s" repeatCount="indefinite"/>':""}</rect><text x="${(plotW-w).toFixed(1)}" y="${(ly+4).toFixed(1)}" font-size="11" font-weight="900" fill="#fff">${esc(lab)}</text></g>`;
   [[F.e1,"T2 ext 1.272"],[F.sl,"SL (0.786 கீழ)"]].forEach(([v,t])=>{ g+=`<line x1="${xs.toFixed(1)}" x2="${plotW}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="${t.startsWith("SL")?"#ef4444":"#22c55e"}" stroke-dasharray="6 4"/><text x="${(plotW-110).toFixed(1)}" y="${(y(v)-3).toFixed(1)}" font-size="10" font-weight="800" fill="${t.startsWith("SL")?"#f87171":"#4ade80"}">${t} ₹${n2(v)}</text>`; });
   return g; }; }
 function cxMini(r){ if(!r) return ""; const b=r.best, c=r.decision.startsWith("BUY CE")?"#16a34a":r.decision.startsWith("BUY PE")?"#dc2626":r.decision.startsWith("WAIT")?"#ca8a04":"#475569";
@@ -4617,6 +4670,71 @@ function cxMini(r){ if(!r) return ""; const b=r.best, c=r.decision.startsWith("B
    <b style="color:${c==="#475569"?"#cbd5e1":c};font-size:15px">🧠 ${esc(r.decision)}</b> <small>(5m confluence)</small> — ${esc(r.why)}
    ${b?`<br>Entry ₹<b>${n2(b.entry)}</b> · SL ₹${n2(b.sl)} · T ₹${b.targets.map(n2).join(" / ₹")} · R:R ${b.rr}<br>${b.combos.map(x=>"✅ "+esc(x.combo)).join(" · ")}`:""}
    ${(r.recent||[]).length?`<br>🕯 ${(r.recent||[]).map(m=>`${esc(m.name)} ${"★".repeat(m.stars)}`).join(" · ")}`:""}</div>`; }
+/* v197 🟡 GOLD ZONE PRO — server gold zone (same rule live + in history) drives the chart, the recommendation and the call box */
+function gzActive(G){ return !!(G&&/^(STRONG|BUY|SELL)/.test(G.rec||"")); }
+function gzToFib(G,K,F0){ const n=K.length, up=!!G.up; const r=G.hi-G.lo; if(!(r>0)) return F0;
+  let ih=n-1, il=n-1; for(let i=Math.max(0,n-120);i<n;i++){ if(Math.abs(K[i][2]-G.hi)<1e-6*G.hi+0.001) ih=i; if(Math.abs(K[i][3]-G.lo)<1e-6*G.lo+0.001) il=i; }
+  const fx=G.fib, lv=[["f0",0],["f236",0.236],["f382",0.382],["f50",0.5],["f618",0.618],["f786",0.786],["f100",1]].map(([k,f])=>({f,v:fx[k]}));
+  const px=K[n-1][4], z=G.zone, inZ=px>=z[0]-r*0.02&&px<=z[1]+r*0.02;
+  return {up,hi:G.hi,lo:G.lo,ih,il,lv,gz:z,inZ,conf:/^STRONG/.test(G.rec||""),px,sl:G.sl,e1:G.t2,e2:G.t3,t1:G.t1,entry:G.entry,side:G.side}; }
+function gzMarkOv(G,K){ const n=K.length; return (x,y,off,bw,plotW)=>{ let g="";
+  (G.history||[]).forEach(e=>{ const j=n-1-(e.ago??999); if(j<0||j>=n) return; const ok=e.best>=1, c=ok?"#22c55e":"#ef4444", lab=(e.side==="CE"?"▲":"▼")+(ok?` ✓T${e.best}`:" ✗SL"), cx=x(j), yy=e.side==="CE"?y(K[j][3])+16:y(K[j][2])-8;
+    g+=`<g opacity=".85"><rect x="${(cx-lab.length*3.2-3).toFixed(1)}" y="${(yy-10).toFixed(1)}" width="${(lab.length*6.4+6).toFixed(1)}" height="13" rx="3" fill="${c}"/><text x="${cx.toFixed(1)}" y="${yy.toFixed(1)}" font-size="9.5" font-weight="900" fill="#fff" text-anchor="middle"><title>${esc(e.t)} · entry ₹${n2(e.entry)} · ${esc(e.result)} · move ${n2(e.move)}</title>${esc(lab)}</text></g>`; });
+  if(gzActive(G)){ const j=n-1-(G.ago||0); if(j>=0&&j<n){ const ce=G.side==="CE", c=ce?"#16a34a":"#dc2626", cx=x(j), lab=`${ce?"▲":"▼"} ${/^STRONG/.test(G.rec)?"STRONG ":""}${ce?"BUY":"SELL"}${G.jackpot?" 🎰":""}`, w=lab.length*8+14, yy=ce?y(K[j][3])+34:y(K[j][2])-40;
+    g+=`<g><rect x="${(cx-w/2).toFixed(1)}" y="${yy.toFixed(1)}" width="${w.toFixed(1)}" height="22" rx="7" fill="${c}" stroke="#fff" stroke-width="1.5"><animate attributeName="opacity" values="1;.45;1" dur="0.9s" repeatCount="indefinite"/></rect><text x="${cx.toFixed(1)}" y="${(yy+15.5).toFixed(1)}" font-size="13" font-weight="900" fill="#fff" text-anchor="middle">${esc(lab)}</text>`
+      +`<line x1="${cx.toFixed(1)}" x2="${cx.toFixed(1)}" y1="${(ce?yy:yy+22).toFixed(1)}" y2="${y(ce?K[j][3]:K[j][2]).toFixed(1)}" stroke="${c}" stroke-width="2"/></g>`; } }
+  return g; }; }
+function gzPill(G){ if(!G) return '<span class="gzpill" style="background:#334155">–</span>'; const r=G.rec||"WAIT";
+  const c=/^STRONG BUY|^BUY/.test(r)?"#16a34a":/^STRONG SELL|^SELL/.test(r)?"#dc2626":/^GET READY/.test(r)?"#ca8a04":/^NO TRADE|^MISSED/.test(r)?"#475569":"#334155";
+  return `<span class="gzpill ${gzActive(G)?(G.side==="CE"?"blinkbuy":"blinksell"):""}" style="background:${c};color:#fff">${G.jackpot?"🎰 ":""}${esc(r.replace(" — setup fail","").replace(" — chase வேண்டாம்",""))}</span>`; }
+function crProHTML(R,s){ const CH=(R.charts||[]), byS={}; CH.forEach(ch=>{ byS[(ch.call||{}).symbol]=ch; });
+  const IX=["NIFTY","BANKNIFTY","SENSEX","FINNIFTY"], I=((s.full||{}).index||[]);
+  const card=n=>{ const t=TICKS[n]||{}, x=I.find(y=>y.index===n)||{}, px=t.ltp??x.spot, pc=t.pct??x.pct, ch=byS[n], G=ch&&ch.gz;
+    return `<div class="gzcard ${pc>=0?"up":"dn"}" onclick="COPSEL='${n}';$('p-cr').innerHTML=crHTML(LAST_S)"><div style="display:flex;justify-content:space-between"><b>${symIcon(n,16)}${n}</b><small class="${pc>=0?"up":"dn"}">${pc!=null?(pc>=0?"+":"")+n2(pc)+"%":""}</small></div><div style="font-size:19px;font-weight:900">${px!=null?n2(px):"–"}</div>${gzPill(G)}</div>`; };
+  const TT=(((s.full||{}).tracking||{}).today||[]), callS=[...new Set(TT.map(c=>c.symbol).filter(Boolean))];
+  const st=(s.strip||[]), items=[...callS.map(c=>{ const x=TT.find(z=>z.symbol===c)||{}; return {s:c,call:`${x.strike?n2(x.strike)+" ":""}${x.side||""}`,st:x.status}; }),...st];
+  const it=x=>`<span class="it" onclick="lkGo('${esc(x.s)}');setTimeout(()=>{const e=$('lkres');if(e)e.scrollIntoView({behavior:'smooth'})},300)">${x.call!=null?`📣 <b>${esc(x.s)} ${esc(x.call)}</b> <small class="hint">${esc(x.st||"")}</small>`:`<b>${esc(x.s)}</b> <span class="${x.pct>=0?"up":"dn"}">${x.pct>=0?"▲ +":"▼ "}${n2(x.pct)}%</span> <small class="hint">${n2(x.px)}</small>`}</span>`;
+  const strip=items.length?`<div class="gzstrip" title="tap = chart"><div class="in">${items.map(it).join("")}${items.map(it).join("")}</div></div>`:"";
+  const act=CH.filter(ch=>gzActive(ch.gz)).sort((a,b)=>(!!b.gz.jackpot-!!a.gz.jackpot)||(/^STRONG/.test(b.gz.rec)-/^STRONG/.test(a.gz.rec)));
+  const J=act[0], JG=J&&J.gz, jc=JG&&JG.side==="CE";
+  const bias=IX.map(n=>{ const ch=byS[n], G=ch&&ch.gz, sm=((ch||{}).analysis||{}).smart||{}, sd=G&&gzActive(G)?G.side:sm.side==="UP"?"CE":sm.side==="DOWN"?"PE":null;
+    return `<tr><td><b>${n}</b></td><td class="${sd==="CE"?"up":sd==="PE"?"dn":""}">${sd==="CE"?"➜ BULLISH":sd==="PE"?"➜ BEARISH":"↔ SIDEWAYS"}</td><td>${gzPill(G)}</td></tr>`; }).join("");
+  const chk=(ok,t)=>`<span class="gzpill" style="background:${ok?"#14532d":"#334155"};color:#fff;margin:2px">${ok?"✅":"▫️"} ${t}</span>`;
+  const jbox=JG?(()=>{ const o=JG.opt||{}, h=(JG.stats||{})[JG.side]||{}, sm=((J.analysis||{}).smart||{}).side;
+      return `<div class="gzbox gold ${JG.jackpot?(jc?"blinkbuy":"blinksell"):""}"><h4>🔥 ${JG.jackpot?"JACKPOT SETUP ALERT":"GOLD ZONE SIGNAL"} <span class="gzpill" style="background:${jc?"#16a34a":"#dc2626"};color:#fff;float:right">${JG.jackpot?"🎰 JACKPOT":esc(JG.rec)}</span></h4>
+       <div style="font-size:22px;font-weight:900;color:${jc?"#4ade80":"#f87171"}">${esc((J.call||{}).symbol)} ${o.strike?n2(o.strike)+" ":""}${JG.side} ${jc?"🚀":"📉"}</div>
+       <div style="font-size:13px">✅ ${jc?"Breakout":"Breakdown"} from Gold Zone ₹${n2(JG.zone[0])}–${n2(JG.zone[1])} (${esc(String(JG.at).slice(11,16))})${o.ltp?` · option ₹${n2(o.ltp)} · SL ₹${n2(o.sl)} · lot ${o.lot}`:""}</div>
+       <div style="margin-top:3px">${chk(true,"Gold zone cross")}${chk((h.t1||0)>=55&&(h.n||0)>=5,`History T1 ${h.t1??"–"}% (${h.n||0})`)}${chk(JG.vol_x==null||JG.vol_x>=1.2,"Volume"+(JG.vol_x?` ${JG.vol_x}×`:" (index)"))}${chk((sm==="UP")===jc&&!!sm,"Trend")}${chk(JG.rr>=1.4,"R:R "+JG.rr)}</div></div>`; })()
+    :`<div class="gzbox gold"><h4>🔥 JACKPOT SETUP ALERT</h4><div class="hint">இப்போ gold zone signal இல்லை — price gold zone-க்கு வந்து ${"பச்சை / சிவப்பு"} candle zone-ஐ தாண்டி close ஆனதும் இங்க blink ஆகும் + bell.</div></div>`;
+  const tbl=CH.filter(ch=>ch.gz&&ch.gz.zone).map(ch=>{ const G=ch.gz, sym=(ch.call||{}).symbol, a=gzActive(G);
+    return `<tr style="cursor:pointer" onclick="COPSEL='${esc(sym)}';$('p-cr').innerHTML=crHTML(LAST_S)"><td><b>${esc(sym)}</b></td><td>${n2(G.zone[0])} – ${n2(G.zone[1])}</td><td>${a?`<b class="${G.side==="CE"?"up":"dn"}">✅ Active</b>`:/^GET READY/.test(G.rec)?"⏳ In zone":/^NO TRADE/.test(G.rec)?"❌ Failed":"Wait"}</td><td>${a||/^GET READY/.test(G.rec)?`<span class="gzpill" style="background:${G.side==="CE"?"#16a34a":"#dc2626"};color:#fff">${G.side} Only</span>`:"–"}</td></tr>`; }).join("");
+  return `<div class="gzpro"><div class="gzidx">${IX.map(card).join("")}</div>${strip}
+   <div class="gz3"><div class="gzbox"><h4>🚀 MARKET BIAS (gold zone + structure)</h4><table>${bias}</table></div>${jbox}
+    <div class="gzbox gold"><h4>🟡 GOLD ZONE (Entry Block)</h4><table><tr><th>Chart</th><th>Gold Zone</th><th>Signal</th><th>Trade</th></tr>${tbl||'<tr><td colspan="4" class="hint">gold zone data வருது… (5-min chart run)</td></tr>'}</table></div></div></div>`; }
+/* right column: recommendation + history of the SAME rule on this chart + both plans */
+function gzSideHTML(ch){ const G=ch&&ch.gz; if(!G||!G.zone) return ""; const a=gzActive(G), ce=G.side==="CE", h=(G.stats||{})[G.side]||{}, S=G.stats||{};
+  const q=Math.max(0,Math.min(100,Math.round((h.t1||0)*0.6+(G.vol_x==null||G.vol_x>=1.2?10:0)+((((ch.analysis||{}).smart||{}).side==="UP")===ce?15:0)+(G.rr>=1.4?15:0))));
+  const H=(G.history||[]).slice(0,8);
+  return `<div class="gzrec ${a?(ce?"ce":"pe"):""} ${a?(ce?"blinkbuy":"blinksell"):""}"><div class="hint">TRADE RECOMMENDATION (${esc((ch.call||{}).symbol)} · 5m gold zone)</div>
+    <div class="big" style="color:${a?(ce?"#4ade80":"#f87171"):"#e2e8f0"}">${a?(ce?"✅ ":"🔻 "):""}${esc(G.rec)}${G.jackpot?" 🎰":""}</div><div style="font-size:12.5px">${esc(G.why||"")}</div>
+    <table style="width:100%;font-size:13.5px;margin-top:4px"><tr><td>➕ Entry zone</td><td><b>${n2(G.zone[0])} – ${n2(G.zone[1])}</b>${a?` <small class="hint">(cross ₹${n2(G.entry)} @ ${esc(String(G.at).slice(11,16))})</small>`:""}</td></tr>
+     <tr><td>🎯 Target (T1)</td><td class="up"><b>${n2(G.t1)}</b></td></tr><tr><td>🎯 Target (T2)</td><td class="up"><b>${n2(G.t2)}</b></td></tr><tr><td>🎯 Target (T3)</td><td class="up"><b>${n2(G.t3)}</b></td></tr>
+     <tr><td>⛔ Stoploss</td><td class="dn"><b>${n2(G.sl)}</b></td></tr></table>
+    <div style="display:flex;gap:8px;margin-top:5px"><div class="gzbox" style="flex:1;padding:4px 8px"><div class="hint">Setup quality</div><b style="font-size:18px">${q}%</b><div style="height:6px;background:#334155;border-radius:4px"><i style="display:block;height:6px;width:${q}%;background:#22c55e;border-radius:4px"></i></div></div>
+     <div class="gzbox" style="flex:1;padding:4px 8px"><div class="hint">RR (T1)</div><b style="font-size:18px">1 : ${G.rr}</b></div></div></div>
+   <div class="gzbox" style="margin-bottom:8px"><h4>📊 HISTORICAL ANALYSIS (same rule · this chart)</h4>
+    <div style="font-size:12.5px">${S.n||0} signals (${esc(S.span||"")}) · CE ${(S.CE||{}).n||0} → T1 ${(S.CE||{}).t1??"–"}% · PE ${(S.PE||{}).n||0} → T1 ${(S.PE||{}).t1??"–"}% · all: T1 ${S.t1??"–"}% · T2 ${S.t2??"–"}% · T3 ${S.t3??"–"}% · SL ${S.sl??"–"}%${(S.n||0)<5?' · <b class="dn">⚠ LOW SAMPLE</b>':""}</div>
+    ${H.length?`<div style="overflow-x:auto"><table style="font-size:11.5px"><tr><th>Date</th><th>Zone</th><th>Type</th><th>Move</th><th>Result</th></tr>${H.map(e=>`<tr><td>${esc(String(e.t).slice(5,16))}</td><td>${n2(e.zone[0])}</td><td><span class="gzpill" style="background:${e.side==="CE"?"#16a34a":"#dc2626"};color:#fff">${e.side==="CE"?"Buy":"Sell"}</span></td><td class="${e.best>=1?"up":"dn"}">${e.side==="CE"?"+":"−"}${n2(e.move)} pts</td><td>${e.best>=1?`✅ T${e.best}`:/SL/.test(e.result)?"❌ SL":"⏳ "+esc(e.result)}</td></tr>`).join("")}</table></div>`:'<div class="hint">இந்த chart history-ல இன்னும் signal இல்லை.</div>'}</div>
+   <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">
+    <div class="gzbox" style="border-color:#22c55e"><b class="up">↗ CE (Buy plan)</b><div style="font-size:12.5px">${G.up?`Entry ${n2(G.zone[0])}–${n2(G.zone[1])} (பச்சை candle zone மேல close)<br>T1 ${n2(G.t1)} · T2 ${n2(G.t2)} · T3 ${n2(G.t3)} · SL ${n2(G.sl)}`:`₹${n2(G.fib.f786)} (78.6%) மேல close ஆனா மட்டும் — down-swing fail → CE<br>T1 ${n2(G.hi)}`}</div></div>
+    <div class="gzbox" style="border-color:#ef4444"><b class="dn">↘ PE (Sell plan)</b><div style="font-size:12.5px">${!G.up?`Entry ${n2(G.zone[0])}–${n2(G.zone[1])} (சிவப்பு candle zone கீழ close)<br>T1 ${n2(G.t1)} · T2 ${n2(G.t2)} · T3 ${n2(G.t3)} · SL ${n2(G.sl)}`:`₹${n2(G.fib.f786)} (78.6%) கீழ close ஆனா மட்டும் — up-swing fail → PE<br>T1 ${n2(G.lo)}`}</div></div></div>`; }
+/* the call box below the chart = the gold-zone side only (gold colour) */
+function gzCallBox(ch){ const G=ch&&ch.gz; if(!gzActive(G)) return ""; const o=G.opt||{}, ce=G.side==="CE", sym=(ch.call||{}).symbol;
+  const i=o.token?(window.GZO=window.GZO||[]).push({symbol:sym,side:G.side,strike:o.strike,expiry:o.expiry,contract:o.contract,token:o.token,exch:o.exch||"NFO",lot:o.lot,ltp:o.ltp,sl:o.sl,from_src:"🟡 Gold zone",src_modules:["🟡 Gold zone"]})-1:-1;
+  return `<div class="gzcall ${ce?"blinkbuy":"blinksell"}"><b style="font-size:16px">🟡 GOLD ZONE CALL — ${G.jackpot?"🎰 JACKPOT · ":""}${o.strike?`BUY ${esc(sym)} ${n2(o.strike)} ${G.side}`:`${esc(sym)} ${G.side} side`}</b> <small class="hint">${esc(String(o.expiry||""))}</small>
+    ${o.ltp?`<div style="display:flex;flex-wrap:wrap;gap:12px;font-size:14px;margin-top:3px"><span>Entry <b>₹${n2(o.ltp)}</b></span><span class="dn">SL ₹${n2(o.sl)}</span>${(o.targets||[]).slice(0,3).map((t,j)=>`<span class="up">T${j+1} ₹${n2(t)} <small>+₹${n2(Math.round((t-o.ltp)*(o.lot||1)))}</small></span>`).join("")}<span>lot ${o.lot} · risk ₹${n2(o.risk)}</span></div>`:`<div class="hint">option premium market நேரத்துல வரும் · underlying: entry ₹${n2(G.entry)} · SL ₹${n2(G.sl)} · T1 ₹${n2(G.t1)} · T2 ₹${n2(G.t2)} · T3 ₹${n2(G.t3)}</div>`}
+    ${i>=0?`<button class="pickbtn pp" style="margin-top:4px" onclick="paperGo(GZO[${i}])">📝 Paper trade</button>`:""}
+    <div class="hint">${ce?"STRONG BUY → CE மட்டும்":"STRONG SELL → PE மட்டும்"} · history ${((G.stats||{})[G.side]||{}).n||0} signals, T1 ${((G.stats||{})[G.side]||{}).t1??"–"}% · guarantee இல்லை, paper first</div></div>`; }
 function fibPanel(F){ if(!F) return ""; const ce=F.up;
   return `<div style="margin:5px 0;padding:7px 10px;border-radius:10px;border:2px solid #facc15;background:rgba(250,204,21,.08);font-size:13px">
    <b style="color:#fde047">📐 Fibonacci + 🟡 Golden zone</b> — swing ${ce?"low":"high"} ₹${n2(ce?F.lo:F.hi)} → ${ce?"high":"low"} ₹${n2(ce?F.hi:F.lo)} (${ce?"ஏற்றம்":"இறக்கம்"})<br>
@@ -4983,7 +5101,7 @@ function spMic(){ const R=window.SpeechRecognition||window.webkitSpeechRecogniti
 async function spFetch(){ try{ const r=await fetch("/api/spider",{cache:"no-store"}); const j=await r.json(); if(!j||j.ok===false){ const el=$("spiderBox"); if(el) el.innerHTML=`<div class="hint">🕸 Spider: server error — ${esc((j&&j.msg)||r.status)}</div>`; return; }
   const keep=($("spQ")||{}).value, ans=($("spA")||{}).innerHTML; SPS=j; spRender(); if(keep&&$("spQ")) $("spQ").value=keep; if(ans&&$("spA")) $("spA").innerHTML=ans;
   const F=j.feed||[]; if(SPSEEN===null){ SPSEEN=new Set(F.map(m=>m.id)); }
-  else { F.filter(m=>!SPSEEN.has(m.id)).reverse().forEach(m=>{ SPSEEN.add(m.id); if(SPV.mode==="all"||(SPV.mode==="critical"&&m.level==="critical")) spSpeak(m.text); if(m.level==="critical"){ try{ bellSound(2); }catch(e){} } if(["rise_jackpot","silver","best","jbox","cx"].includes(m.kind)) bellFlash(m); }); }
+  else { F.filter(m=>!SPSEEN.has(m.id)).reverse().forEach(m=>{ SPSEEN.add(m.id); if(SPV.mode==="all"||(SPV.mode==="critical"&&m.level==="critical")) spSpeak(m.text); if(m.level==="critical"){ try{ bellSound(2); }catch(e){} } if(["rise_jackpot","silver","best","jbox","cx","gz"].includes(m.kind)) bellFlash(m); }); }
   if(!$("p-spw").hidden&&!(document.activeElement&&document.activeElement.id==="hsq")) $("p-spw").innerHTML=spwHTML(j); }catch(e){} }
 setTimeout(spFetch,2500); setInterval(spFetch,10000);
 function spCand(c){ const p=c.plan||{}, T=p.targets||[], g=c.gate||{}, r=c.record;
@@ -5722,7 +5840,7 @@ function cpChart(ch){
     const t5=proT5(ent,sl,(c0.ul_targets&&c0.ul_targets.length?c0.ul_targets:(F0?[F0.tp]:[])),side);
     const fc=F0?{tp:F0.tp,sl:F0.sl,bars:F0.bars,pts:(F0.path||[]).map(p=>({i:p.i,y:p.y,w:p.w})),label:`AI projection ${F0.tp_pct>=0?"+":""}${F0.tp_pct}% · ${F0.conf!=null?F0.conf+"% of "+F0.matches+" past setups hit":"no history"}`}:null;
     const ahead=F0?`<div style="margin:6px 0;padding:8px 10px;border-radius:10px;background:#fff7ed;color:#7c2d12;font-size:13px"><b>🔮 AI says what can come next:</b> price projected to <b>${n2(F0.tp)}</b> (${F0.tp_pct>=0?"+":""}${F0.tp_pct}%) in about ${F0.bars} candles · invalid beyond <b>${n2(F0.sl)}</b> · based on ${F0.matches||0} similar past setups (${F0.hits||0} hit target${F0.small?" — small sample, low trust":""}). A projection, not a promise.</div>`:"";
-    const po={sym:c0.symbol,key:(c0.symbol||"")+K0.length,fib:true,plan:sl!=null?{entry:ent,sl,targets:t5.T.slice(0,2)}:null,cxm:(ch.cx||{}).markers};
+    const po={sym:c0.symbol,key:(c0.symbol||"")+K0.length,fib:true,plan:sl!=null?{entry:ent,sl,targets:t5.T.slice(0,2)}:null,cxm:(ch.cx||{}).markers,gz:ch.gz};
     const htm=proChart("cr"+(c0.symbol||""),K0,po);
     return htm+cxMini(ch.cx)+fibPanel(po._fib)+`<details style="margin-top:3px"><summary class="hint" style="cursor:pointer">🔮 AI projection + price-action levels (விவரம்)</summary>${ahead}${paPanel(ch.pa,{ul:c0.symbol})}</details>`; }
   const K=(ch.candles||[]).slice(-60), a=ch.analysis||{}, F=a.forecast, c=ch.call||{};
@@ -5784,13 +5902,16 @@ function copilotHTML(R,s){
     return `<div class="cpbox"><div class="hint">OPEN POSITION (paper)</div><div class="cprow"><span><b class="${ce?"up":"dn"}">${ce?"LONG":"SHORT"}</b> ${esc(c.symbol)} ${n2(c.strike)} ${esc(c.side)} · lot ${c.lot}</span><b class="${pl>=0?"up":"dn"}">${pl>=0?"+":"−"}₹${n2(Math.abs(pl))}</b></div><div class="pbar"><i style="left:${pct.toFixed(0)}%"></i></div><div class="cprow hint"><span>SL ₹${n2(c.sl)}</span><span>LTP ₹${n2(c.ltp)}</span><span>T1 ₹${n2(tp)}</span></div></div>`; })():"";
   const TT=(((s.full||{}).tracking||{}).today||[]), done=TT.filter(x=>!OPEN_ST.includes(x.status)), w=done.filter(x=>(x.pnl_lot||0)>0).length, net=done.reduce((q,x)=>q+(x.pnl_lot||0),0);
   const tfb=`<span class="cptf">${["1","5","15"].map(t=>`<button class="pickbtn ${COPTF===t?"on":""}" onclick="cpTF('${t}')">${t}m</button>`).join("")}</span>`;
-  return `<div class="copilot" id="copilotBox"><div class="cpchips">${chips}</div>
+  const TTc=(((s.full||{}).tracking||{}).today||[]), have=new Set(CH.map(x=>(x.call||{}).symbol)), more=[...new Map(TTc.filter(x=>x.symbol&&!have.has(x.symbol)).map(x=>[x.symbol,x])).values()];
+  const chips2=more.map(x=>`<div class="cpchip" onclick="lkGo('${esc(x.symbol)}');setTimeout(()=>{const e=$('lkres');if(e)e.scrollIntoView({behavior:'smooth'})},300)"><div class="hint">📣 ${esc(x.symbol)} ${x.strike?n2(x.strike):""} ${esc(x.side||"")}</div><b>${esc(x.status||"")}</b><div class="hint">tap = chart</div></div>`).join("");
+  const G0=ch.gz, opp=gzActive(G0)&&c.side&&c.side!==G0.side;
+  return `<div class="copilot" id="copilotBox">${crProHTML(R,s)}<div class="cpchips">${chips}${chips2}</div>
    <div class="cpgrid"><div class="cpbox">
      <div class="cprow"><span><b style="font-size:18px">${esc(c.symbol)}</b> <b style="font-size:18px">${n2(last[4])}</b> <small class="${last[4]>=base?"up":"dn"}">${last[4]>=base?"+":""}${((last[4]/base-1)*100).toFixed(2)}%</small></span><span class="hint">${tfb} <b class="dn">● LIVE</b> ${COPTF}m · ${esc(COPK.t||R.time||"")}</span></div>
      <div class="cpbanner"><b>${esc(follow)}</b>${c.strike?` <span class="hint">· ${esc(c.symbol)} ${n2(c.strike)} ${esc(c.side)} · ${esc(c.source||"")}</span>`:""}${c.is_setup?` <span class="hint">· 🧩 setup — இன்னும் call இல்லை (${esc(c.source||"")})</span>`:""}</div>
      <div class="hint">O ${n2(last[1])} H ${n2(last[2])} L ${n2(last[3])} C ${n2(last[4])} · — EMA 21 ${n2(em[em.length-1])}</div>
-     ${cpChart(COPK.c&&COPK.sym===COPSEL&&COPK.tf===COPTF?{...ch,candles:COPK.c,analysis:COPTF==="5"?a:{...a,forecast:null}}:ch)}${COPTF!=="5"?'<div class="hint">🔮 Projection only on the 5m chart (its history comes from 5m setups)</div>':""}${chartPanel(ch,s)}</div>
-    <div>
+     ${cpChart(COPK.c&&COPK.sym===COPSEL&&COPK.tf===COPTF?{...ch,candles:COPK.c,analysis:COPTF==="5"?a:{...a,forecast:null},gz:null}:ch)}${COPTF!=="5"?'<div class="hint">🔮 Projection only on the 5m chart (its history comes from 5m setups)</div>':""}${gzCallBox(ch)}${opp?`<div class="hint" style="padding:4px 8px;border:1px dashed #ef4444;border-radius:8px">⚠ பழைய call ${esc(c.symbol)} ${c.strike?n2(c.strike):""} ${esc(c.side)} — gold zone ${esc(G0.side)} side-க்கு எதிர் → அதை skip பண்ணுங்க (மறைச்சாச்சு)</div>`:chartPanel(ch,s)}</div>
+    <div>${gzSideHTML(ch)}
      <div class="cpbox"><div class="cprow"><b>🔮 KRT Copilot</b><span class="hint">15 methods · ${esc(M.regime||"")}</span></div>
       <div class="hint" style="margin-top:4px">MARKET SCAN</div>${scan.map(([n,v,r])=>`<div class="cprow"><span>${okRow(r)?"✅":"▫️"} ${esc(n)}</span><span class="cpo">${esc(v)}</span></div>`).join("")}
       <div class="hint" style="margin-top:6px">AI OVERVIEW</div><div style="font-size:13px">${esc(overview)}</div></div>
@@ -5921,7 +6042,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v196";
+const APPV="v197";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
