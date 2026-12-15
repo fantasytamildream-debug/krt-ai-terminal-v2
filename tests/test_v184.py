@@ -18,6 +18,7 @@ def _c(sym, side, ltp, entry, sl, lot=300, src="👑 Money Machine"):
 def test_best_ranks_and_filters(monkeypatch):
     monkeypatch.setattr(S, "spider_chart", lambda s, sd, ttl=60: {"verdict": "CONFIRMED" if s != "BAD" else "WAIT", "ok": 6 if s != "BAD" else 3,
                                                                   "text": "t", "checks": [["VWAP", True, "x"]]})
+    monkeypatch.setitem(S.BS_CFG, "only_wl", False)       # v198: live = winning list only; this test checks the ranking engine itself
     S.BS.update(day=None)
     S.PJ.update(list=[], scan=[])
     S.APC["d"] = {}

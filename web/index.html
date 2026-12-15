@@ -5005,7 +5005,7 @@ function bestCard(r){ const bull=r.side==="CE", c=bull?"#16a34a":"#dc2626", T=r.
 function rjBlock(R){ if(!R) return ""; const L=(R.list||[]).slice().reverse(), W=Object.entries(R.why||{}).slice(-4).reverse();
   const OP=["OPEN","T1 HIT"];
   return `<div style="margin:6px 0;padding:8px 10px;border-radius:12px;border:3px solid #f472b6;background:linear-gradient(90deg,rgba(244,114,182,.16),rgba(250,204,21,.08))">
-   <b style="font-size:16px;color:#f9a8d4">🚀🎰 RISING JACKPOT → SPIDER CALLS</b> <small class="hint">premium வேகமா ஏறுது + buyers lots அதிகம் + market பக்கம் → Spider full chart (≥5/7) + risk ≤ ₹2,500 + T1 ≥ ₹1,000</small>
+   <b style="font-size:16px;color:#f9a8d4">🚀🎰 RISING JACKPOT → SPIDER CALLS</b> <small class="hint">premium வேகமா ஏறுது + buyers lots அதிகம் + market பக்கம் → Spider full chart (≥5/7) + sector + volume + risk ≤ ₹2,500 + T1 ≥ ₹2,500 · T1 → SL entry · T2 → SL T1 · max 3 / day</small>
    ${L.length?`<div class="earlygrid" style="margin-top:5px">${L.map(x=>{ const op=OP.includes(x.status), ce=x.side==="CE";
      return `<div class="earlycard" style="border-color:${op?(ce?"#22c55e":"#ef4444"):"#475569"}"><div class="ctop"><b style="font-size:15px" class="${ce?"up":"dn"}">${op?"👉 BUY":""} ${esc(x.symbol)} ${n2(x.strike)} ${esc(x.side)}</b><span class="cb-stat ${(x.pnl||0)>=0?"up":"dn"}">${(x.pnl||0)>=0?"+":"−"}₹${n2(Math.abs(x.pnl||0))}</span></div>
       <div style="font-size:13px">⏰ ${esc(x.time)} · Entry <b>₹${n2(x.entry)}</b> · SL <b class="dn">₹${n2(x.sl)}</b> · T <b class="up">₹${(x.targets||[]).map(n2).join(" / ₹")}</b></div>
@@ -5024,13 +5024,16 @@ function bestBlock(B,full){ if(!B) return ""; const L=B.best||[], W=B.watch||[];
 function spRecordBlock(R,full){ if(!R) return ""; const a=R.all||{}, td=R.today||{}, F=R.fam||{}, rows=R.rows||[], OP=["OPEN","T1 HIT","T2 HIT","RUNNING","LIVE"];
   const k=(t,v,c)=>`<div class="kpi"><span>${t}</span><b class="${c||""}">${v}</b></div>`;
   return `<div style="margin:8px 0;padding:8px 10px;border-radius:12px;border:2px solid #38bdf8;background:rgba(56,189,248,.07)">
-   <b style="font-size:15px">🕸 Spider calls record <small class="hint">— Spider கொடுத்த எல்லா calls · 1 lot · tracked premium, not broker fills</small></b>
+   <b style="font-size:15px">🕸 Spider calls record <small class="hint">— ${R.since?`${esc(R.since)} முதல் புது record · `:""}1 lot · tracked premium, not broker fills</small></b>
+   ${R.rule?`<div class="hint" style="font-size:12px">✅ ${esc(R.rule)}</div>`:""}
    <div class="kpis" style="margin-top:5px">${k("இன்று",`${td.n||0} calls · ${td.closed?`${td.wins}/${td.closed} win`:"–"}`)}${k("இன்று P/L",`₹${n2((td.net||0)+(td.open_pl||0))}`,((td.net||0)+(td.open_pl||0))>=0?"up":"dn")}
-     ${k("Win ratio (45 days)",a.closed?`${a.win}% (${a.wins}/${a.closed})`:"–")}${k("Net closed",`₹${n2(a.net||0)}`,(a.net||0)>=0?"up":"dn")}${k("Open P/L",`₹${n2(a.open_pl||0)}`,(a.open_pl||0)>=0?"up":"dn")}</div>
+     ${k(R.since?"Win ratio (v198 முதல்)":"Win ratio (45 days)",a.closed?`${a.win}% (${a.wins}/${a.closed})`:"–")}${k("Net closed",`₹${n2(a.net||0)}`,(a.net||0)>=0?"up":"dn")}${k("Open P/L",`₹${n2(a.open_pl||0)}`,(a.open_pl||0)>=0?"up":"dn")}</div>
+   ${R.old&&R.old.closed?`<details style="margin-top:3px"><summary class="hint" style="cursor:pointer">📦 பழைய record (${esc(R.since)}-க்கு முன், எல்லா பழைய strategies): ${R.old.closed} closed · ${R.old.win}% win · <span class="${R.old.net>=0?"up":"dn"}">₹${n2(R.old.net)}</span> — மறைக்கல, தனியா வச்சிருக்கேன்</summary>
+     <table class="tbl" style="width:100%;font-size:11.5px">${(R.old_rows||[]).map(r=>`<tr><td>${esc(String(r.date||"").slice(5))} ${esc(r.time||"")}</td><td>${esc(r.kind)}</td><td>${esc(r.symbol)} ${r.strike!=null?n2(r.strike):""} ${esc(r.side)}</td><td class="${(r.pnl||0)>=0?"up":"dn"}">${r.pnl!=null?n2(r.pnl):"–"}</td><td>${esc(r.status||"")}</td></tr>`).join("")}</table></details>`:""}
    <div class="hint" style="margin-top:3px">${Object.entries(F).map(([n,f])=>`${esc(n)}: ${f.closed?`<b>${f.win}%</b> win (${f.wins}/${f.closed}) · <span class="${f.net>=0?"up":"dn"}">₹${n2(f.net)}</span>`:"no closed call yet"}${f.n-f.closed?` · ${f.n-f.closed} open`:""}`).join(" &nbsp;|&nbsp; ")}</div>
    ${rows.length?`<div class="ptbl" style="max-height:${full?520:230}px;overflow:auto;margin-top:5px"><table class="tbl" style="width:100%;font-size:12px"><tr><th>Date</th><th>Time</th><th>Type</th><th>Call</th><th>P/L 1 lot</th><th>Status</th><th>Entry</th><th>SL</th><th>Now / exit</th><th>From</th></tr>
      ${rows.slice(0,full?80:12).map(r=>`<tr><td>${esc(String(r.date||"").slice(5))}</td><td>${esc(r.time||"")}</td><td>${esc(r.kind)}</td><td class="${r.side==="CE"?"up":"dn"}" style="text-align:left"><b>${esc(r.symbol)} ${r.strike!=null?n2(r.strike):""} ${esc(r.side)}</b>${r.big?' <small class="dn">BIG LOT</small>':""}</td>
-       <td><b class="${(r.pnl||0)>=0?"up":"dn"}">${r.pnl!=null?((r.pnl>=0?"+":"−")+"₹"+n2(Math.abs(r.pnl))):"–"}</b></td><td>${OP.includes(r.status)?`<b style="color:#38bdf8">${esc(r.status)}</b>`:esc(r.status||"")}</td><td>₹${n2(r.entry)}</td><td>₹${n2(r.sl)}</td><td>₹${n2(r.exit??r.ltp)}</td><td style="white-space:normal;max-width:220px" class="hint">${esc(r.source||"")}</td></tr>`).join("")}</table></div>`:`<div class="hint" style="margin-top:4px">இன்னும் Spider call இல்லை — வந்த உடனே இங்கே date · time · P/L-ஓட வரும்.</div>`}</div>`; }
+       <td><b class="${(r.pnl||0)>=0?"up":"dn"}">${r.pnl!=null?((r.pnl>=0?"+":"−")+"₹"+n2(Math.abs(r.pnl))):"–"}</b></td><td>${OP.includes(r.status)?`<b style="color:#38bdf8">${esc(r.status)}</b>`:esc(r.status||"")}</td><td>₹${n2(r.entry)}</td><td>₹${n2(r.sl)}</td><td>₹${n2(r.exit??r.ltp)}</td><td style="white-space:normal;max-width:220px" class="hint">${esc(r.source||"")}</td></tr>`).join("")}</table></div>`:`<div class="hint" style="margin-top:4px">${R.since?"v198 winning-list-லிருந்து இன்னும் call இல்லை — ":""}இன்னும் Spider call இல்லை — வந்த உடனே இங்கே date · time · P/L-ஓட வரும்.</div>`}</div>`; }
 /* v178 🥈 HIGH-WIN SILVER BOX — calls from the strategies winning most in the live record (last 30 days) + the ones மனன் pinned. */
 /* v180 🛢 commodity guidance box */
 function spComBlock(C){ if(!C||!C.length) return "";
@@ -5047,10 +5050,10 @@ function silverCard(x){ const T=x.targets||[], st=x.state, live=st==="ENTRY"||st
    <div class="hint">${esc(x.source||"")} · 📊 ${esc(r.why||"")}</div>
    ${live&&x.token?`<div>${paperOpt({symbol:x.symbol,side:x.side,strike:x.strike,expiry:x.expiry,contract:x.contract,token:x.token,exch:x.exch,lot:x.lot,ltp:x.ltp||x.entry,sl:x.sl,from_src:"🥈 High-win",src_modules:["High-win box"]})}</div>`:""}</div>`; }
 function silverBlock(S,full){ const A=(S&&S.silver)||[], E=(S&&S.elite)||[], live=A.filter(x=>x.state==="ENTRY"||x.state==="OK");
-  return `<div class="silverbox${live.length?" on":""}"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><b style="font-size:16px;color:#f1f5f9">🥈 HIGH-WIN CALLS <small style="color:#cbd5e1">— உங்க 7 strategies மட்டும்</small></b><small class="hint">${live.length} entry-ready · ${A.length} today</small></div>
+  return `<div class="silverbox${live.length?" on":""}"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><b style="font-size:16px;color:#f1f5f9">🥈 HIGH-WIN CALLS <small style="color:#cbd5e1">— உங்க winning list (${E.length} rules) மட்டும்</small></b><small class="hint">${live.length} entry-ready · ${A.length} today</small></div>
    ${A.length?A.slice(0,full?20:4).map(silverCard).join(""):`<div class="hint" style="margin-top:4px">இப்ப high-win strategy-லிருந்து open call இல்லை. வந்த உடனே 🔔 + voice-ல சொல்றேன்.</div>`}
-   <details style="margin-top:4px"${full?" open":""}><summary class="hint" style="cursor:pointer">which strategies count as high-win (${E.length})</summary>${E.map(e=>`<div class="hint" style="font-size:12px;${e.drop?"opacity:.6;text-decoration:line-through":""}">${e.drop?"❌":e.pinned?"📌":"⭐"} <b>${esc(e.key)}</b> — ${esc(e.why)}</div>`).join("")}
-   <div class="hint" style="font-size:11px">📌 only your 7 strategies: Commodity Order Flow + Profile · Mannan Commodity + CQSMC PRO · V4 ICT Silver Bullet · V4 ICT Silver Bullet + Index OI · Index Jackpot · Trident INDEX Price momentum §3.1 · Trident INDEX Support & resistance §3.14 — records are the last 30 days, 1 lot. Every ENTRY also needs the 5-min chart to confirm (≥ 5 of 7). Past win % is not a promise.</div></details></div>`; }
+   <details style="margin-top:4px"${full?" open":""}><summary class="hint" style="cursor:pointer">which strategies count as high-win (${E.length})</summary>${E.map(e=>`<div class="hint" style="font-size:12px;${e.drop?"opacity:.6;text-decoration:line-through":""}">${e.drop?"⛔":"✅"} <b>${esc(e.key)}</b> — ${esc(e.why)}</div>`).join("")}
+   <div class="hint" style="font-size:11px">v198: உங்க record-ல (08-Oct → 15-Dec) லாபம் தந்த strategies + அவற்றோட லாபமான பகுதி மட்டும் (side / symbol / நேரம்). Desk SKIP = skip · 1-lot risk ≤ ₹2,500 · கடைசி 30 நாள் நஷ்டம் (≥ 8 calls) ஆனா அந்த rule தானா ⛔ OFF. Past win % is not a promise.</div></details></div>`; }
 function sugBlock(G,full){ if(!G) return ""; const T=G.today||[], R=G.record||{};
   return `<div style="margin-top:6px"><b style="color:#fdba74">🟠 Suggested calls — every 5 min</b> <small class="hint">today ${T.length} · all closed: ${R.n||0} · ${R.wins||0} wins · net <span class="${(R.net||0)>=0?"up":"dn"}">${(R.net||0)>=0?"+":"−"}₹${n2(Math.abs(R.net||0))}</span> · last check ${esc(G.slot||"–")}</small>
    ${G.paused?`<div style="margin:4px 0;padding:4px 8px;border-radius:8px;background:#7f1d1d;color:#fff;font-weight:700">⛔ loss guard: ${esc(G.paused)}</div>`:""}
@@ -6042,7 +6045,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v197";
+const APPV="v198";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

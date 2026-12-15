@@ -60,6 +60,9 @@ def _cand(sym="TATASTEEL", ok=True, **k):
 
 def test_suggestions_every_5_min_with_alt_strike(monkeypatch):
     monkeypatch.setitem(S.SUG_CFG, "min_t1", 0)
+    monkeypatch.setitem(S.SUG_CFG, "day_max", 8)          # v198: Suggested is OFF by default — the engine itself still works
+    from krt import spider as _SPm
+    monkeypatch.setattr(_SPm, "_rec", lambda e, k, key: {"n": 1, "why": "test"})   # v198 rules are keyed by label
     monkeypatch.setattr(S, "market_open", lambda t: True)
     monkeypatch.setattr(S, "opt_quotes", lambda items, **k: {"T1": {"ltp": 6.6}, "T9": {"ltp": 3.0}})
     from krt.calls import STORE

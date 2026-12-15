@@ -24,11 +24,10 @@ def test_key_lines_from_real_visits():
 def test_commodity_names_match_whitelist():
     for k in ("🛢 🥈 Order Flow + Profile", "🛢 🥇 CQSMC PRO"):
         assert SP.in_wl("calls", k), k
-    assert not SP.in_wl("calls", "V4 🥈 Order Flow + Profile")       # the stock version is NOT the commodity strategy
+    # v198: the index version only on NIFTY; the commodity rule needs an MCX call; MCX Momentum Breakout is out (−₹2.2 lakh)
+    assert SP.wl_rule({"source": "V4 🥈 Order Flow + Profile", "symbol": "NIFTY", "side": "CE", "time": "10:00", "exch": "NFO"})
+    assert not SP.wl_rule({"source": "V4 🥈 Order Flow + Profile", "symbol": "BANKNIFTY", "side": "CE", "time": "10:00", "exch": "NFO"})
     assert not SP.in_wl("calls", "🛢 🔥 MCX Momentum Breakout")
-    SP.DYN_WL = {"🛢 🔥 MCX Momentum Breakout"}
-    assert SP.in_wl("calls", "🛢 🔥 MCX Momentum Breakout")
-    SP.DYN_WL = set()
 
 
 def test_mcx_risk_cap_tightens_or_skips():

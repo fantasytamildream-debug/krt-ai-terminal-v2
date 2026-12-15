@@ -818,7 +818,8 @@ def report(D, now):
             rej = [dict(r) for r in (_SK.get("log") or []) if _SK.get("day") == day and strat_of({"source": r.get("source"), "kind": r.get("kind")}) == S["key"]][-12:]
         except Exception:
             rej = []
-        boxes.append({**{k: S[k] for k in ("key", "name", "icon", "markets", "how", "rules")}, "today": today, "history": hist[:60], "stats": st,
+        slim = [dict(r, ev=({"grade": r["ev"].get("grade"), "rating": r["ev"].get("rating")} if r.get("ev") else None)) for r in hist[:30]]
+        boxes.append({**{k: S[k] for k in ("key", "name", "icon", "markets", "how", "rules")}, "today": today, "history": slim, "stats": st,
                       "ai": box_ai(S, today, st), "rejects": rej[::-1]})
         top += [dict(r, strategy=S["key"], sname=S["name"]) for r in today if r["ev"] and r["ev"]["grade"] in ("9.5 PRO", "TAKE") and r["status"] in OPEN]
     top.sort(key=lambda r: (GORD.get(r["ev"]["grade"], 5), -(r["ev"].get("rating") or 0)))

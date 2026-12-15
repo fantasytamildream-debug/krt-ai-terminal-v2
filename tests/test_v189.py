@@ -33,6 +33,10 @@ def test_rise_jackpot_lane(monkeypatch):
          "from_entry": 20, "jackpot": True, "ai_against": False}]})
     monkeypatch.setattr(S, "spider_chart", lambda *a, **k: {"ok": 6, "verdict": "CONFIRMED", "text": "6/7"})
     monkeypatch.setattr(S, "_track_prem", lambda *a, **k: False)
+    monkeypatch.setitem(S.RJ_CFG, "min_t1", 1000)        # v198 adds T1 ≥ ₹2,500 · sector · volume — this test checks the lane itself
+    monkeypatch.setitem(S.RJ_CFG, "vol", 0)
+    monkeypatch.setitem(S.RJ_CFG, "day_max", 6)
+    monkeypatch.setattr(S, "_sector_check", lambda *a: (True, "test"))
     S.RJ.update(day=None, list=[], seen={}, why={}, t=0)
     d = {}
     out = S.rise_jackpot(d, "2026-12-10", "13:00", True)

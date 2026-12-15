@@ -428,7 +428,7 @@ def skills(table=None):
 PINNED = (("INDEX", "Support & resistance §3.14"), ("INDEX", "Price momentum §3.1"), (None, "ICT Silver Bullet + Index OI"),
           (None, "Top Movers + 5-min ORB"), (None, "Strong Break"), (None, "Index Jackpot"), (None, "Mannan Commodity"), (None, "Money Machine"))
 PIN_CONTAINS = ("mannan commodity",)          # v179: every combo that carries 👑 Mannan Commodity (dark-pink, 85 % in its own filter)
-ELITE_CFG = {"days": 30, "min_n": 5, "min_win": 60, "max_age": 90, "chase": 3.0, "max_risk": 3000, "min_t1": 1000}
+ELITE_CFG = {"days": 30, "min_n": 5, "min_win": 60, "max_age": 90, "chase": 3.0, "max_risk": 2500, "min_t1": 1000}
 
 
 def money_gate(entry, sl, targets, lot, state, txt, cfg=None, mcx=False):
@@ -828,3 +828,163 @@ def _rec(elite, kind, key):
 
 def is_pinned(kind, key, exact=False):
     return in_wl(kind, key)
+
+
+# ═══════════════════════ v198 · மனன்'s WINNING LIST — the Spider's ONLY sources (record 08-Oct → 15-Dec, 1 lot, after ₹60 cost) ═══════════════════════
+# each rule = a strategy + the slice that made money in that record (side / symbol / time window). Calls outside the slice never reach the Spider.
+WL_RULES = [
+    {"label": "🔱 Trident INDEX · Support & resistance §3.14", "tri": "index · support & resistance §3.14", "rec": "20 · 90% · +₹1,12,951"},
+    {"label": "🔱 Trident INDEX · Price momentum §3.1", "tri": "index · price momentum §3.1", "rec": "15 · 80% · +₹91,097"},
+    {"label": "🛢 🥈 Order Flow + Profile (MCX)", "names": {"order flow + profile"}, "mcx": True, "rec": "98 · 61% · +₹67,211"},
+    {"label": "👑 Money Machine", "names": {"money machine"}, "rec": "40 · 72% · +₹46,361"},
+    {"label": "📰 News Radar", "names": {"news radar"}, "rec": "18 · 61% · +₹17,524"},
+    {"label": "👑 Mannan Commodity", "names": {"mannan commodity"}, "mcx": True, "rec": "44 · 61% · +₹16,707"},
+    {"label": "Breakout CE", "names": {"breakout ce"}, "rec": "29 · 52% · +₹16,435"},
+    {"label": "🔮 Index Jackpot", "names": {"index jackpot"}, "rec": "7 · 86% · +₹28,401"},
+    {"label": "V4 ⚡ ICT Silver Bullet — CE · NIFTY / FINNIFTY · 09:45–11:00", "names": {"v4 ict silver bullet", "v4 ict silver bullet + index oi"},
+     "side": "CE", "syms": {"NIFTY", "FINNIFTY"}, "t0": "09:45", "t1": "11:00", "rec": "CE 20 · 65% · +₹10,456"},
+    {"label": "V4 🥈 Order Flow + Profile — NIFTY", "names": {"v4 order flow + profile"}, "syms": {"NIFTY"}, "rec": "17 · 76% · +₹9,777"},
+    {"label": "V4 🥉 Gamma Squeeze — 13:00-க்கு பிறகு", "names": {"v4 gamma squeeze"}, "t0": "13:00", "rec": "32 · 72% · +₹12,693"},
+    {"label": "V4 🥇 CQSMC PRO — 11:00–13:00", "names": {"v4 cqsmc pro"}, "t0": "11:00", "t1": "13:00", "rec": "16 · 69% · +₹10,036"},
+    {"label": "🛢 🥇 CQSMC PRO (MCX) — 11:00-க்கு முன்", "names": {"cqsmc pro"}, "mcx": True, "t1": "11:00", "rec": "9 · 67% · +₹46,904"},
+    {"label": "5-min ORB — 13:00-க்கு பிறகு", "names": {"5-min orb"}, "t0": "13:00", "rec": "70 · 51% · +₹37,409"},
+    {"label": "Top Movers — 13:00-க்கு பிறகு", "names": {"top movers"}, "t0": "13:00", "rec": "30 · 67% · +₹42,902"},
+]
+WL_SHOW = [f"{r['label']}  ({r['rec']})" for r in WL_RULES]
+
+
+def _is_mcx(c):
+    return c.get("exch") == "MCX" or c.get("seg") in ("MCX", "COMMODITY") or "🛢" in str(c.get("source") or "")
+
+
+def _wl_name(key):
+    k = norm_src(key)
+    return k[len("commodity "):] if k.startswith("commodity ") else k
+
+
+def wl_rule(c, kind="calls"):
+    """→ the rule this call belongs to, or None. Trident rows match by engine · lead; store calls by their PRIMARY source + slice filters."""
+    if kind == "trident":
+        k = f"{c.get('engine')} · {c.get('lead')}".lower()
+        return next((r for r in WL_RULES if r.get("tri") == k), None)
+    nms = [_wl_name(c.get("source")), _wl_name(c.get("source_label"))] if c.get("source") else [_wl_name(c.get("source_label"))]
+    tm = str(c.get("time") or "")[:5]
+    sym = str(c.get("symbol") or "").upper()
+    for r in WL_RULES:
+        if not any(n in r.get("names", ()) for n in nms[:1]):
+            continue
+        if r.get("mcx") and not _is_mcx(c):
+            continue
+        if not r.get("mcx") and _is_mcx(c):
+            continue
+        if r.get("side") and c.get("side") != r["side"]:
+            continue
+        if r.get("syms") and sym not in r["syms"]:
+            continue
+        if r.get("t0") and tm < r["t0"]:
+            continue
+        if r.get("t1") and tm >= r["t1"]:
+            continue
+        return r
+    return None
+
+
+def in_wl(kind, key):
+    """name-level check (the slice filters need the call itself → wl_rule)."""
+    if kind == "trident":
+        return any(r.get("tri") == str(key).lower() for r in WL_RULES)
+    k = _wl_name(key)
+    return any(k in r.get("names", ()) for r in WL_RULES)
+
+
+def is_pinned(kind, key, exact=False):
+    return in_wl(kind, key)
+
+
+def elite_sources(calls, tri_log, day, cfg=ELITE_CFG):
+    """v198: live 30-day record per RULE (only calls inside the rule's slice count). A rule whose last 30 days turn negative
+    (≥ 8 calls and net ≤ 0 or PF < 1) is marked OFF and stops feeding the Spider until it recovers."""
+    import datetime as _dt
+    d0 = str(_dt.date.fromisoformat(str(day)[:10]) - _dt.timedelta(days=cfg["days"]))
+    by = defaultdict(list)
+    for c in sorted(calls, key=lambda c: (str(c.get("date", "")), str(c.get("time", "")))):
+        if c.get("kind") == "PICK" or c.get("status") in _CLOSED_BAD or c.get("pnl_lot") is None or str(c.get("date", "")) < d0:
+            continue
+        if (c.get("desk") or {}).get("verdict") == "SKIP":       # the Spider never takes a desk-SKIP call → it doesn't count in the record either
+            continue
+        r = wl_rule(c)
+        if r:
+            by[r["label"]].append(float(c["pnl_lot"]) - 60)
+    for c in sorted(tri_log or [], key=lambda c: (str(c.get("date", "")), str(c.get("time", "")))):
+        if c.get("status") in ("OPEN", None) or str(c.get("date", "")) < d0:
+            continue
+        r = wl_rule(c, "trident")
+        if r:
+            by[r["label"]].append(float(c.get("pnl") or 0) - 60)
+    out = {}
+    for r in WL_RULES:
+        pn = by.get(r["label"], [])
+        a = _agg(pn) if pn else {"n": 0, "win": None, "net": 0}
+        pos, neg = sum(x for x in pn if x > 0), -sum(x for x in pn if x < 0)
+        a["pf"] = round(pos / neg, 2) if neg > 0 else None
+        off = a["n"] >= 8 and (a["net"] <= 0 or (a["pf"] is not None and a["pf"] < 1))
+        out[r["label"]] = {"kind": "rule", "key": r["label"], **a, "pinned": True, "auto": not off, "off": off, "drop": off,
+                           "why": (f"30 நாள்: {a['n']} closed · win {a['win'] if a['win'] is not None else '–'}% · PF {a['pf'] or '–'} · net ₹{a['net']:,}"
+                                   + f" · (முழு record {r['rec']})" + (" · ⛔ கடைசி 30 நாள் நஷ்டம் → OFF" if off else ""))}
+    return out
+
+
+def _rec(elite, kind, key):
+    """rule label → its record; a raw source / trident key → the record of the first rule with that name (slice not checked here)."""
+    if key in elite:
+        return elite[key]
+    if kind == "trident":
+        r = next((r for r in WL_RULES if r.get("tri") == str(key).lower()), None)
+    else:
+        k = _wl_name(key)
+        r = next((r for r in WL_RULES if k in r.get("names", ())), None)
+    return elite.get(r["label"]) if r else None
+
+
+def silver_calls(calls, tri_log, elite, day, now_hm, cfg=ELITE_CFG):
+    """v198: today's OPEN calls that sit INSIDE a winning-list rule (and the rule is not OFF)."""
+    def age(tm):
+        try:
+            h, m = str(tm)[:5].split(":")
+            H, M = now_hm.split(":")
+            return (int(H) * 60 + int(M)) - (int(h) * 60 + int(m))
+        except Exception:
+            return 0
+    out = []
+    rows = [(c, wl_rule(c)) for c in calls if c.get("date") == day and c.get("kind") != "PICK"]
+    rows += [(c, wl_rule(c, "trident")) for c in (tri_log or []) if c.get("date") == day]
+    for c, r in rows:
+        if not r:
+            continue
+        rec = elite.get(r["label"]) or {"n": 0, "win": None, "net": 0, "auto": True, "why": f"முழு record {r['rec']}"}
+        if rec.get("off"):
+            continue
+        tri = "tri" in r
+        st = c.get("status")
+        if c.get("exch") != "MCX" and now_hm > "15:30":
+            continue
+        if st not in ("OPEN", "T1 HIT", "RUNNING", "LIVE"):
+            continue
+        if (c.get("desk") or {}).get("verdict") == "SKIP":          # v198: the desk said SKIP → the Spider says SKIP too (BANKNIFTY 15-Dec)
+            continue
+        a = age(c.get("time"))
+        if a > cfg["max_age"] and st == "OPEN" and _run_pct(c.get("entry"), c.get("ltp")) > cfg["chase"]:
+            continue
+        s, txt = entry_advice(c.get("entry"), c.get("sl"), c.get("targets"), c.get("ltp"), st)
+        s, txt = money_gate(c.get("entry"), c.get("sl"), c.get("targets"), c.get("lot"), s, txt, cfg, mcx=_is_mcx(c))
+        try:
+            risk = c.get("risk") or round((float(c["entry"]) - float(c["sl"])) * float(c.get("lot") or 1))
+        except Exception:
+            risk = None
+        out.append({"id": c.get("id"), "src": "trident" if tri else "calls", "source": r["label"], "symbol": c.get("market") if tri else c.get("symbol"),
+                    "strike": c.get("strike"), "side": c.get("side"), "expiry": c.get("expiry"), "time": c.get("time"), "entry": c.get("entry"),
+                    "sl": c.get("sl"), "targets": c.get("targets"), "ltp": c.get("ltp"), "lot": c.get("lot"), "risk": risk, "status": st,
+                    "pnl": c.get("pnl") if tri else c.get("pnl_lot"), "exch": c.get("exch"), "token": c.get("token"), "contract": c.get("contract"),
+                    "state": s, "advice": txt, "age": a, "rec": rec})
+    out.sort(key=lambda x: (x["state"] not in ("ENTRY", "OK"), -(x["rec"].get("net") or 0), str(x["time"])))
+    return out

@@ -45,6 +45,9 @@ def test_losing_pinned_strategy_dropped():
 
 def test_suggest_needs_second_look_and_chart(monkeypatch):
     monkeypatch.setitem(S.SUG_CFG, "min_t1", 0)
+    monkeypatch.setitem(S.SUG_CFG, "day_max", 8)          # v198: Suggested OFF by default
+    from krt import spider as _SPm
+    monkeypatch.setattr(_SPm, "_rec", lambda e, k, key: {"n": 1, "why": "test"})   # v198 rules are keyed by label
     S.SUG.update(day=None, list=[], slot=None, qt=time.time(), pend={})
     t = S.now_ist().replace(hour=11, minute=2)
     x = {"id": "c1", "symbol": "TCS", "side": "CE", "seg": "STOCK", "source": "X", "score": {"score": 80}, "reasons": [], "time": "11:00",
