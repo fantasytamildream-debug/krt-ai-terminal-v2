@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v201"
+APP_VERSION = "v202"
 EVC = {"t": 0, "d": None}
 
 
@@ -6533,6 +6533,98 @@ def spider_best(d, allc, tri, elite, day, hm, mo, state=None, cfg=None, kind="be
                     "same stop · 1-lot risk ≤ ₹2,500 · R:R ≥ 1.5 · duplicates merged · ranked by confidence (chart · R:R · profit ₹2–6k · record · freshness)"}
 
 
+FR = {"day": None, "list": []}
+FLOW_CFG = {"best_min": 7, "good_min": 5, "max_day": 20, "nse_last": "14:00"}
+
+
+def _agent_doc():
+    """the agent doctor's strategy verdicts (cached 10 min) — used to flag cards from strategies that are LOSING in the real record."""
+    from krt import agent as AG
+    from krt.calls import STORE as _S
+    if time.time() - AGT["doc_t"] > 600 or AGT["doc"] is None:
+        d = _S.load()
+        AGT.update(doc=AG.doctor(list((d.get("calls") or {}).values()), d.get("trident") or [], today=now_ist().date()), doc_t=time.time())
+    return AGT["doc"] or []
+
+
+def flow_grade(F, d, day, hm):
+    """v202 ⚡ RISING NOW grades — every card gets 8 checks from data the card already has:
+    chart ≥ 6/7 · R:R(T2) ≥ 2 · premium ≤ +3 % from detection · not WEAKENING · market side agrees · sector agrees · crowd (buyers/sellers) agrees ·
+    NSE before 14:00. Source strategy PAUSE / DECAYING in the real record → never BEST.
+    🏆 BEST = ≥ 7/8 (or 🎰 jackpot with ≥ 6/8) · ✅ GOOD = ≥ 5/8 · ⚠ RISKY = the rest. BEST sorted first.
+    Every first BEST / GOOD card of a symbol+side is paper-tracked (T1 → SL entry · T2 → SL T1 · T3 exit) so each grade gets its own live record."""
+    if not F:
+        return F
+    rep = []
+    try:
+        rep = _agent_doc()
+    except Exception:
+        traceback.print_exc()
+    bad_src = {r["name"].split(" · ", 1)[1] for r in rep if r["decision"] in ("PAUSE", "DECAYING") and r["n"] >= 20}
+    good_src = {r["name"].split(" · ", 1)[1] for r in rep if r["decision"] in ("PROMOTE", "PAPER")}
+    for r in F.get("best") or []:
+        ctx = r.get("ctx") or {}
+        mcx = (r.get("exch") or "") == "MCX"
+        ok_chart = next((c for c in [r.get("chart")] if c), "")
+        ck_ok = sum(1 for c in r.get("checks") or [] if c[1])
+        sec = ctx.get("sector")
+        crowd = ctx.get("crowd")
+        tests = [("chart ≥ 6/7", ck_ok >= 6), ("R:R ≥ 2", (r.get("rr2") or 0) >= 2), ("premium ≤ +3 %", (r.get("run") or 0) <= 3),
+                 ("not weakening", r.get("state") != "WEAKENING"), ("market அதே பக்கம்", ctx.get("market_ok") is True),
+                 ("sector அதே பக்கம்", True if (mcx or sec is None and r["symbol"] in WT_IDX) else bool(sec and sec.get("ok"))),
+                 ("buyers/sellers அதே பக்கம்", bool(crowd and crowd.get("ok")) if crowd else (mcx or r["symbol"] in WT_IDX)),
+                 ("நேரம் (NSE 14:00 முன்)", mcx or hm < FLOW_CFG["nse_last"])]
+        n_ok = sum(1 for _, v in tests if v)
+        src = str(r.get("src") or "")
+        loser = next((b for b in bad_src if b and b in src), None)
+        winner = next((g for g in good_src if g and g in src), None)
+        jack = bool(ctx.get("jackpot"))
+        if not loser and (n_ok >= FLOW_CFG["best_min"] or (jack and n_ok >= FLOW_CFG["best_min"] - 1)):
+            tier = "BEST"
+        elif not loser and n_ok >= FLOW_CFG["good_min"]:
+            tier = "GOOD"
+        else:
+            tier = "RISKY"
+        r.update(tier=tier, passes=n_ok, tests=[[t, bool(v)] for t, v in tests],
+                 src_rec=("⛔ நஷ்ட strategy: " + loser) if loser else ("✅ லாப strategy: " + winner) if winner else None)
+    F["best"] = sorted(F.get("best") or [], key=lambda r: ({"BEST": 0, "GOOD": 1}.get(r.get("tier"), 2), -(r.get("passes") or 0), -(r.get("score") or 0)))
+    # ---- paper record per grade ----
+    if FR["day"] != day:
+        FR.update(day=day, list=[x for x in (d.get("spider_flow") or []) if x.get("date") == day])
+    have = {(x["symbol"], x["side"]) for x in FR["list"]}
+    ch = False
+    for r in F["best"]:
+        if r.get("tier") not in ("BEST", "GOOD") or (r["symbol"], r["side"]) in have or len(FR["list"]) >= FLOW_CFG["max_day"]:
+            continue
+        have.add((r["symbol"], r["side"]))
+        FR["list"].append({"id": f"fl{day.replace('-', '')}{len(FR['list'])}{r['symbol']}{r['side']}", "date": day, "time": hm, "tier": r["tier"],
+                           "symbol": r["symbol"], "strike": r.get("strike"), "side": r["side"], "expiry": r.get("expiry"), "token": r.get("token"),
+                           "exch": r.get("exch"), "lot": r.get("lot"), "entry": r.get("ltp"), "ltp": r.get("ltp"), "sl": r.get("sl"), "sl0": r.get("sl"),
+                           "targets": r.get("targets"), "status": "OPEN", "src": r.get("src"), "passes": r.get("passes"),
+                           "seg": "MCX" if (r.get("exch") or "") == "MCX" else "OPT"})
+        ch = True
+    try:
+        ch = _track_prem(FR["list"], hm, trail=True) or ch
+    except Exception:
+        traceback.print_exc()
+    if ch:
+        from krt.calls import STORE as _S, CALLS_LOCK as _CL
+        with _CL:
+            d["spider_flow"] = [x for x in (d.get("spider_flow") or []) if x.get("date") != day and x.get("date", "") >= str((now_ist() - pd.Timedelta(days=45)).date())] + FR["list"]
+            _S.dirty = True
+    allr = [x for x in (d.get("spider_flow") or []) if x.get("date") != day] + FR["list"]
+    stats = {}
+    for t in ("BEST", "GOOD"):
+        cl = [x for x in allr if x.get("tier") == t and x.get("status") not in ("OPEN", "T1 HIT", "T2 HIT") and x.get("pnl") is not None]
+        op = [x for x in allr if x.get("tier") == t and x.get("status") in ("OPEN", "T1 HIT", "T2 HIT")]
+        net = sum(float(x.get("pnl_net", x.get("pnl")) or 0) for x in cl)
+        stats[t] = {"closed": len(cl), "wins": sum(1 for x in cl if (x.get("pnl") or 0) > 0), "net": round(net), "open": len(op),
+                    "win": round(100 * sum(1 for x in cl if (x.get("pnl") or 0) > 0) / len(cl)) if cl else None}
+    F["grades"] = stats
+    F["today_rec"] = FR["list"][-20:]
+    return F
+
+
 GUARD = {"max_day": 3, "max_open": 1, "sl_streak": 2, "cutoff": "14:45"}
 
 
@@ -6787,6 +6879,51 @@ def _agent_rows(df, n=80):
     return out
 
 
+def agent_picks(sec_by=None):
+    """v202 🤖 the agent's own call list — ONE place that says what to take now. Ranked: ⚡ Rising-now 🏆 BEST → Spider Best Setups (winning list)
+    → 🚀 Rising jackpot (open) → ⚡ ✅ GOOD. Each pick carries its plan, the checks it passed / failed and a verdict.
+    Nothing good → the closest one is shown as WAIT (never forced into a TAKE)."""
+    S_ = SPD.get("d") or {}
+    if S_ and time.time() - SPD.get("t", 0) > 30:     # agent tab alone open → refresh Spider (10 s cached), so picks are never stale
+        try:
+            S_ = spider_state() or S_
+        except Exception:
+            traceback.print_exc()
+    out = []
+
+    def card(r, why_src, tier):
+        tests = r.get("tests") or [[c[0], bool(c[1])] for c in (r.get("checks") or [])]
+        return {"symbol": r.get("symbol"), "strike": r.get("strike"), "side": r.get("side"), "expiry": r.get("expiry"), "ltp": r.get("ltp"),
+                "sl": r.get("sl"), "targets": r.get("targets"), "profit": r.get("profit"), "max_loss": r.get("max_loss"), "rr": r.get("rr2"),
+                "lot": r.get("lot"), "token": r.get("token"), "exch": r.get("exch"), "contract": r.get("contract"), "time": r.get("time"),
+                "src": r.get("src"), "from": why_src, "tier": tier, "tests": tests, "q10": r.get("q10"), "jackpot": bool((r.get("ctx") or {}).get("jackpot")),
+                "src_rec": r.get("src_rec")}
+    fl = (S_.get("flowset") or {}).get("best") or []
+    out += [card(r, "⚡ Rising now", "BEST") for r in fl if r.get("tier") == "BEST"]
+    out += [card(r, "🕸 Spider best (winning list)", "BEST") for r in ((S_.get("bestset") or {}).get("best") or [])]
+    for x in ((S_.get("rjack") or {}).get("list") or []):
+        if x.get("status") == "OPEN":
+            out.append({"symbol": x.get("symbol"), "strike": x.get("strike"), "side": x.get("side"), "expiry": x.get("expiry"), "ltp": x.get("ltp"),
+                        "sl": x.get("sl"), "targets": x.get("targets"), "lot": x.get("lot"), "token": x.get("token"), "exch": x.get("exch"),
+                        "contract": x.get("contract"), "time": x.get("time"), "src": x.get("src_rise"), "from": "🚀 Rising jackpot", "tier": "BEST",
+                        "tests": [["entry", True]], "entry": x.get("entry"), "q10": None, "jackpot": True})
+    out += [card(r, "⚡ Rising now", "GOOD") for r in fl if r.get("tier") == "GOOD"]
+    seen, uniq = set(), []
+    for p_ in out:
+        k = (p_["symbol"], p_["side"])
+        if k not in seen:
+            seen.add(k)
+            uniq.append(p_)
+    for p_ in uniq:
+        p_["verdict"] = "TAKE (paper / 1 lot)" if p_["tier"] == "BEST" else "SMALL / PAPER — confidence குறைவு"
+    if not uniq and fl:
+        r = fl[0]
+        c_ = card(r, "⚡ Rising now", "RISKY")
+        c_["verdict"] = "WAIT — நல்ல setup இல்லை. கட்டாயம் பார்க்கணும்னா இது தான் closest, ஆனா எடுக்க வேண்டாம்"
+        uniq.append(c_)
+    return uniq[:5]
+
+
 def agent_snapshot(sym=None, side=None):
     """every agent section from data already in the terminal. Doctor cached 10 min; the rest is cheap. Strike AI only for a chosen symbol."""
     from krt import agent as AG
@@ -6856,24 +6993,57 @@ def agent_snapshot(sym=None, side=None):
                     sel["symbol"] = sym
             except Exception:
                 sel = None
-        sd = (side or (sel or {}).get("side") or "CE").upper()
+        if sel is None:                                # v202: any F&O symbol — fetch its own 5-min chart (was: only the watch-list frames)
+            df_ = None
+            for fn in (lambda: _wt_frame(sym, now, load_inst(ROOT / "data" / "cache")), lambda: _hist_df5(sym)):
+                try:
+                    df_ = fn()
+                except Exception:
+                    df_ = None
+                if df_ is not None and len(df_) >= 40:
+                    break
+            if df_ is not None and len(df_) >= 40:
+                try:
+                    rows_ = _agent_rows(df_)
+                    sel = AG.stage(rows_, now, index=sym in WT_IDX) or {}
+                    if not sel.get("price"):              # market closed / few closed candles today: plan from the last close
+                        c_ = rows_[-1][4]
+                        tr_ = [r[2] - r[3] for r in rows_[-20:]]
+                        a_ = sum(tr_) / len(tr_)
+                        sel = {"price": round(c_, 2), "atr": round(a_, 2), "lo20": round(min(r[3] for r in rows_[-20:]), 2),
+                               "hi20": round(max(r[2] for r in rows_[-20:]), 2), "stage": 0, "side": None, "why": ["கடைசி close-லிருந்து plan (live breakout இல்லை)"]}
+                    sel["symbol"] = sym
+                except Exception:
+                    sel = None
+        sd = (side or (sel or {}).get("side") or "").upper()
+        if not sd and sel and sel.get("price"):          # v202: no signal side → decide from the chart, never a blind CE
+            ref = sel.get("vwap") or ((sel.get("hi20") or 0) + (sel.get("lo20") or 0)) / 2
+            sd = "CE" if sel["price"] >= ref else "PE"
+            sel["why"] = list(sel.get("why") or []) + [f"side {sd}: price ₹{sel['price']:,.2f} {'மேல' if sd == 'CE' else 'கீழ'} {'VWAP' if sel.get('vwap') else '20-candle நடு'} ₹{ref:,.2f}"]
+        sd = sd or "CE"
         if sel and sel.get("price"):
             px = sel["price"]
             stop = sel["lo20"] if sd == "CE" else sel["hi20"]
+            if abs(px - stop) < 0.5 * sel["atr"]:          # stop too close → 1 ATR
+                stop = px - sel["atr"] if sd == "CE" else px + sel["atr"]
             tgt = px + 2 * sel["atr"] if sd == "CE" else px - 2 * sel["atr"]
             try:
                 plan = pat_option_plan(sym, sd, px, stop, tgt, near=True)
                 strikes = AG.strike_ai(plan, momentum=sel.get("stage") == 3)
+                if not strikes:
+                    warn.append(f"{sym} {sd}: option chain கிடைக்கல — {str((plan or {}).get('why') or (plan or {}).get('msg') or 'F&O symbol தானா? market நேரமா?')[:90]}")
             except Exception as e:
                 warn.append(f"strike data: {str(e)[:60]}")
+            sel = {**sel, "side": sd}
         else:
-            warn.append(f"{sym}: 5-min chart இந்த agent-க்கு இல்லை (Chart Room-ல ஒரு முறை திறங்க)")
+            warn.append(f"{sym}: 5-min chart கிடைக்கல (spelling சரியா? F&O symbol மட்டும் — NIFTY, TCS, GOLD…)")
+    picks = agent_picks(sec_by)
     stale = [r["symbol"] for r in radar if r["stage"] < 4 and not r.get("fresh")]
     if stale and market_open(t):
         warn.append(f"{len(stale)} charts-ல கடைசி candle 10 நிமிஷத்துக்கு மேல பழசு — அவற்றை நம்பாதீங்க")
     snap = {"asof": t.strftime("%Y-%m-%d %H:%M"), "market_open": bool(market_open(t)), "doctor": rep, "competition": comp, "radar": radar[:30],
             "challenge": chal, "sectors": sec, "news": news_rows, "daily": daily, "rise": rise, "routine": AG.routine(hm),
-            "selected": sym, "sel": sel, "strikes": strikes, "warnings": warn, "chat": AG.CHAT["log"][-6:],
+            "selected": sym, "sel": sel, "strikes": strikes, "warnings": warn, "picks": picks, "chat": AG.CHAT["log"][-6:],
             "limits": ["tick / footprint / market depth history இல்லை", "Moneycontrol · Reuters · Trendlyne paid feeds இல்லை",
                        "delivery % data இல்லை", "orders இல்லை — research + paper மட்டும்"]}
     AGT["snap"] = snap
@@ -7070,6 +7240,7 @@ def spider_state(force=False):
         _best = None
     try:                                              # v201 ⚡ the old v197 flow, in its own bar (Spider record unchanged)
         _flow = spider_best(d, allc, tri, elite, day, hm_, mo, state=BSA, cfg=BS_CFG_ALL, kind="flow")
+        _flow = flow_grade(_flow, d, day, hm_)
     except Exception:
         traceback.print_exc()
         _flow = None

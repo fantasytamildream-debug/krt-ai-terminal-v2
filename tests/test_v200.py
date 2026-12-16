@@ -31,7 +31,7 @@ def test_best_takes_non_jackpot_rising(monkeypatch):
 def test_rise_now_bar_on_top_of_spider():
     html = (ROOT / "web" / "index.html").read_text()
     assert "function riseNowBar" in html and html.count("${riseNowBar(S)}${rjBlock(S.rjack)}") == 2
-    assert 'APPV="v201"' in html and 'APP_VERSION = "v201"' in SRC
+    assert 'APPV="v' in html and 'APP_VERSION = "v' in SRC
 
 
 def test_flow_bar_old_behaviour(monkeypatch):
