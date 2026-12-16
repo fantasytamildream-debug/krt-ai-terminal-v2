@@ -5092,6 +5092,16 @@ function bestCard(r){ const bull=r.side==="CE", c=bull?"#16a34a":"#dc2626", T=r.
      ${T.map((t,i)=>`<div>🎯 T${i+1} <b class="up">₹${n2(t)}</b> → profit <b class="up">+₹${n2(P[i])}</b></div>`).join("")}
      <div>⚖ R:R 1 : ${r.rr2} · lot ${r.lot} · capital ₹${n2(r.capital)}</div><div>⏳ ${esc(r.hold)}</div>
      ${paperOpt({symbol:r.symbol,side:r.side,strike:r.strike,expiry:r.expiry,contract:r.contract,token:r.token,exch:r.exch,lot:r.lot,ltp:r.ltp,sl:r.sl,from_src:"🕸 Spider best",src_modules:["Spider best"]})}</div></div></div>`; }
+/* v201 🚀 RISING NOW — தனி bar, Spider-க்கு மேல: every rising card (🎰 JACKPOT setup · strength · weakness · entry advice · paper) exactly as v197
+   showed it. Separate from the Spider record (that stays v198/v200 strict). */
+function riseNowBar(S){ const F=(S||SPS||{}).flowset||{}, L=F.best||[], W=F.watch||[], s=LAST_S||{}, R=s.riser||{}, n=(R.live||[]).length, a=(R.alerts||[]).filter(x=>x.time).length;
+  const body=SX("riserHTML",()=>riserHTML(s));
+  return `<div style="margin:6px 0;border:3px solid #22c55e;border-radius:14px;background:linear-gradient(90deg,rgba(34,197,94,.14),rgba(250,204,21,.06));padding:6px 8px">
+   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="font-size:17px;color:#4ade80">🚀 RISING NOW — எல்லா fast calls <small style="color:#bbf7d0">(தனி bar · v197 மாதிரி எல்லா modules + rising)</small></b>
+    <small class="hint">${L.length} calls · ${F.n||0} signals checked · ${esc(F.time||"")} · 🎰 JACKPOT · NEW / STRENGTHENING / WEAKENING · paper first</small></div>
+   ${L.length?`<div style="max-height:900px;overflow:auto">${L.map(bestCard).join("")}</div>`:'<div class="hint" style="margin-top:4px">இப்போ எல்லா check-உம் pass ஆன fast call இல்லை — வந்த உடனே இங்க வரும் (🔔 + voice).</div>'}
+   ${W.length?`<details style="margin-top:4px"><summary class="hint" style="cursor:pointer">👀 almost — ஒரு check fail (${W.length})</summary>${W.map(r=>`<div class="hint" style="font-size:12px">${r.side==="CE"?"🟢":"🔴"} <b>${esc(r.symbol)} ${r.strike!=null?n2(r.strike):""} ${esc(r.side)}</b> ₹${n2(r.ltp)} · ${esc(r.src)} → ✗ ${(r.why||[]).map(esc).join(" · ")}</div>`).join("")}</details>`:""}
+   ${body?`<details style="margin-top:4px"><summary class="hint" style="cursor:pointer">🚀 premium climbing list — இப்போ ஏறுது ${n} · இன்னைக்கு alerts ${a}</summary><div style="max-height:560px;overflow:auto">${body}</div></details>`:""}</div>`; }
 /* v189 🚀🎰 RISING JACKPOT → SPIDER CALLS (top box) */
 function rjBlock(R){ if(!R) return ""; const L=(R.list||[]).slice().reverse(), W=Object.entries(R.why||{}).slice(-4).reverse();
   const OP=["OPEN","T1 HIT"];
@@ -5178,7 +5188,7 @@ function spRender(){ const el=$("spiderBox"); if(!el) return; const S=SPS||{}, R
    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="color:#a5b4fc;font-size:15px">🕸 KRT Spider — ${esc(S.owner||"மனன்")}-க்கான assistant</b>
     <span style="font-size:12px"><label><input type="checkbox" ${SPV.on?"checked":""} onchange="SPV.on=this.checked;spvSave()"> 🔊</label> ${sel("lang",[["ta","தமிழ்"],["en","English"]])} ${sel("mode",[["all","எல்லா முக்கிய updates"],["critical","Critical மட்டும்"],["silent","Silent"]])}</span></div>
    <div class="hint">${esc(R.txt||"")} · NIFTY ${S.nifty_pct!=null?(S.nifty_pct>=0?"+":"")+Number(S.nifty_pct).toFixed(2)+"%":"–"} · Top CE ${(L.top_ce||[]).length} · Top PE ${(L.top_pe||[]).length} · early ${(L.early||[]).length}${S.latency&&S.latency.data_age_s!=null?` · data ${S.latency.data_age_s}s`:""}</div>
-   ${rjBlock(S.rjack)}${bestBlock(S.bestset,false)}
+   ${riseNowBar(S)}${rjBlock(S.rjack)}${bestBlock(S.bestset,false)}
    ${silverBlock(S,false)}
    ${spRecordBlock(S.record,false)}
    ${spFeed(S.feed,4)||`<div class="hint" style="margin:4px 0">புது update இல்லை — market-ல உண்மையா ஏதாவது மாறினா உடனே சொல்றேன்.</div>`}
@@ -5210,7 +5220,7 @@ function spCand(c){ const p=c.plan||{}, T=p.targets||[], g=c.gate||{}, r=c.recor
 function spList(t,arr,f){ return `<div style="flex:1 1 300px;min-width:0"><h4 style="margin:6px 0 2px">${t} <small class="hint">(${(arr||[]).length})</small></h4>${(arr||[]).length?arr.map(f).join(""):`<div class="hint">இப்போ தகுதியானது இல்லை</div>`}</div>`; }
 const spSimple=x=>`<div class="rrow" style="padding:5px;margin-top:4px;font-size:12.5px"><b class="${x.side==="CE"?"up":"dn"}">${esc(x.symbol)} ${esc(x.side||"")}</b> ${x.time?`<small class="hint">${esc(x.time)}</small>`:""} — ${esc(x.why||"")}</div>`;
 function spwHTML(S){ if(!S) return ""; const L=S.lists||{}, LT=S.latency||{}, RG=S.registry||{};
-  return `${rjBlock(S.rjack)}${bestBlock(S.bestset,true)}${riseBlock((LAST_S||{}).rise)}${histBlock(S)}${silverBlock(S,true)}${spRecordBlock(S.record,true)}<div class="cpbox"><h3 style="margin:0">🕸 KRT Spider Web — master view <small class="hint">${esc(S.time||"")}</small></h3>
+  return `${riseNowBar(S)}${rjBlock(S.rjack)}${bestBlock(S.bestset,true)}${riseBlock((LAST_S||{}).rise)}${histBlock(S)}${silverBlock(S,true)}${spRecordBlock(S.record,true)}<div class="cpbox"><h3 style="margin:0">🕸 KRT Spider Web — master view <small class="hint">${esc(S.time||"")}</small></h3>
    <div class="hint">${esc(S.rule||"")}</div>
    <div class="hint">⏱ cycle ${LT.cycle_ms??"–"} ms · data age ${LT.data_age_s??"–"} s · signal→call ${LT.signal_to_call_s!=null?LT.signal_to_call_s+" s":"–"} · ${esc(LT.note||"")}</div>
    <div class="hint">🔗 registry: ${(RG.modules||[]).length} strategy modules seen in 30 days (new ones join automatically) · signals now: ${RG.signals_now||0} (calls ${(RG.kinds||{}).call||0} · alerts ${(RG.kinds||{}).alert||0} · watch ${(RG.kinds||{}).watch||0})</div>
@@ -6136,7 +6146,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v199";
+const APPV="v201";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

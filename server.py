@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v199"
+APP_VERSION = "v201"
 EVC = {"t": 0, "d": None}
 
 
@@ -6309,7 +6309,9 @@ def _spider_events(t):
 
 
 BS = {"t": 0, "d": None, "prev": {}, "seen": set(), "day": None}
-BS_CFG = {"risk": 2500, "rr": 1.5, "run": 5.0, "top": 6, "only_wl": True}   # v198: only winning-list calls + 🚀 Rising JACKPOT cards
+BSA = {"t": 0, "d": None, "prev": {}, "seen": set(), "day": None}   # v201 ⚡ RISING NOW flow — every module + every rising card (v197 behaviour)
+BS_CFG = {"risk": 2500, "rr": 1.5, "run": 5.0, "top": 6, "only_wl": True, "rising_jackpot_only": False}
+BS_CFG_ALL = {"risk": 2500, "rr": 1.5, "run": 5.0, "top": 12, "only_wl": False, "rising_jackpot_only": False}   # v198: only winning-list calls + 🚀 Rising JACKPOT cards
 
 
 def best_context(r):
@@ -6383,7 +6385,7 @@ def best_context(r):
     return ctx
 
 
-def spider_best(d, allc, tri, elite, day, hm, mo):
+def spider_best(d, allc, tri, elite, day, hm, mo, state=None, cfg=None, kind="best"):
     """v184 🕸 SPIDER BEST SETUPS — every live signal in the terminal (store calls from every module · 🚀 Rising / Climbing fast ·
     🚀 Big moves TAKE NOW · 🎰 pattern jackpots & triggered intraday patterns · 🥈 high-win) is RE-CHECKED independently:
     fresh 5-min chart (≥ 5 of 7) · premium not over-extended (≤ +5 % from detection) · plan re-based at the CURRENT premium on the same
@@ -6391,8 +6393,10 @@ def spider_best(d, allc, tri, elite, day, hm, mo):
     score (chart 45 · R:R 20 · profit fits ₹2–6k 15 · source record 10 · freshness 10). State vs the last look: NEW · STRENGTHENING ·
     WEAKENING · INVALID. Rules + live data only — a score is quality, not a win %."""
     from krt import spider as SP
-    if BS["day"] != day:
-        BS.update(day=day, prev={}, seen=set())
+    ST_ = BS if state is None else state             # v201: a second, separate run (⚡ fast flow) keeps its own state
+    CF_ = BS_CFG if cfg is None else cfg
+    if ST_["day"] != day:
+        ST_.update(day=day, prev={}, seen=set())
     C = []
 
     try:                                              # v193: strategies the decay monitor marks DISABLED don't reach Best Setups
@@ -6405,13 +6409,13 @@ def spider_best(d, allc, tri, elite, day, hm, mo):
         if not (sym and side in ("CE", "PE") and token and lot):
             return
         if any(str(src).endswith(m) or m in str(src) for m in _dis if len(m) > 6):
-            BS.setdefault("why_dis", {})[f"{sym} {side}"] = f"{src} — Strategy Health: DISABLED (நஷ்டம் தொடருது)"
+            ST_.setdefault("why_dis", {})[f"{sym} {side}"] = f"{src} — Strategy Health: DISABLED (நஷ்டம் தொடருது)"
             return
         C.append({"src": src, "symbol": sym, "side": side, "strike": strike, "expiry": expiry, "token": str(token), "exch": exch, "lot": lot, "contract": contract,
                   "ltp": ltp, "entry": entry, "sl": sl, "targets": [v for v in (T or []) if v], "time": tm, **(extra or {})})
     for c in allc:
         if c.get("date") == day and c.get("status") in ("OPEN", "T1 HIT") and c.get("kind") != "PICK":
-            if BS_CFG.get("only_wl", True):            # v198: only மனன்'s winning-list calls (strategy + its profitable slice), desk SKIP = skip
+            if CF_.get("only_wl", True):            # v198: only மனன்'s winning-list calls (strategy + its profitable slice), desk SKIP = skip
                 r_ = SP.wl_rule(c)
                 if not r_ or (c.get("desk") or {}).get("verdict") == "SKIP" or (SP._rec(elite, "rule", r_["label"]) or {}).get("off"):
                     continue
@@ -6420,7 +6424,7 @@ def spider_best(d, allc, tri, elite, day, hm, mo):
     try:
         from krt import riser as RS_
         for r in RS_.STATE.get("live") or []:
-            if BS_CFG.get("only_wl", True) and not r.get("jackpot"):
+            if CF_.get("rising_jackpot_only") and not r.get("jackpot"):     # v200: மனன் — the continuous Rising flow is back (every card, not only jackpot)
                 continue
             add(f"🚀 Rising / climbing fast ({r.get('source') or ''})", r.get("symbol"), r.get("side"), r.get("strike"), r.get("expiry"), r.get("token"),
                 r.get("exch"), r.get("lot"), r.get("ltp"), r.get("entry"), r.get("sl"), [r.get("t1")], str(r.get("time") or "")[:5], {"chg3m": r.get("chg3m")}, r.get("contract"))
@@ -6431,16 +6435,16 @@ def spider_best(d, allc, tri, elite, day, hm, mo):
             r_ = SP.wl_rule(c, "trident")
             add(r_["label"], c.get("market"), c.get("side"), c.get("strike"), c.get("expiry"), c.get("token"), c.get("exch"), c.get("lot"), c.get("ltp"),
                 c.get("entry"), c.get("sl"), c.get("targets"), c.get("time"), {"rec_key": ("rule", r_["label"])}, c.get("contract"))
-    for k, v in ((APC.get("d") or {}).items() if not BS_CFG.get("only_wl", True) else []):
+    for k, v in ((APC.get("d") or {}).items() if not CF_.get("only_wl", True) else []):
         if v.get("state") == "TAKE NOW" and v.get("plan"):
             pl = v["plan"]
             add("🚀 Big moves", v["symbol"], v["side"], v.get("strike"), v.get("expiry"), v.get("token"), v.get("exch"), v.get("lot"), v.get("ltp"),
                 pl.get("entry"), pl.get("sl"), pl.get("targets"), str(v.get("ts") or "")[-5:], None, v.get("contract"))
-    for x in (PJ.get("list") or []) if not BS_CFG.get("only_wl", True) else []:
+    for x in (PJ.get("list") or []) if not CF_.get("only_wl", True) else []:
         if x.get("date") == day and x.get("status") in ("OPEN", "T1 HIT"):
             add(f"🎰 Pattern jackpot · {x.get('pattern')} {x.get('tf')}", x["symbol"], x["side"], x.get("strike"), x.get("expiry"), x.get("token"),
                 x.get("exch"), x.get("lot"), x.get("ltp"), x.get("entry"), x.get("sl0") or x.get("sl"), x.get("targets"), x.get("time"), None, x.get("contract"))
-    for r in (PJ.get("scan") or []) if not BS_CFG.get("only_wl", True) else []:
+    for r in (PJ.get("scan") or []) if not CF_.get("only_wl", True) else []:
         o = r.get("opt")
         if r.get("status") == "BREAKOUT" and o and o.get("token"):
             add(f"📐 {r['name']} {r['tf']}", r["sym"], r["side"], o.get("strike"), o.get("expiry"), o.get("token"), o.get("exch"), o.get("lot"),
@@ -6472,11 +6476,11 @@ def spider_best(d, allc, tri, elite, day, hm, mo):
         why = []
         if R <= 0:
             why.append("premium already below the stop")
-        if run > BS_CFG["run"]:
+        if run > CF_["run"]:
             why.append(f"over-extended +{run:.1f}% from detection")
-        if risk is not None and risk > BS_CFG["risk"]:
+        if risk is not None and risk > CF_["risk"]:
             why.append(f"1-lot risk ₹{risk:,} > ₹2,500")
-        if rr2 is not None and rr2 < BS_CFG["rr"]:
+        if rr2 is not None and rr2 < CF_["rr"]:
             why.append(f"R:R {rr2} < 1.5")
         if prof and prof[0] < 1000:
             why.append(f"T1 லாபம் ₹{prof[0]:,} < ₹1,000")
@@ -6495,13 +6499,13 @@ def spider_best(d, allc, tri, elite, day, hm, mo):
                "score": sc, "q10": round(sc / 10, 1), "chart": ck.get("text"), "checks": ck.get("checks") or [], "time": c.get("time"), "run": round(run, 1),
                "hold": "intraday — 11:25 PM-க்குள் exit" if c.get("exch") == "MCX" else "intraday — 3:20 PM-க்குள் exit (30–90 min typical)",
                "rec": (rec or {}).get("why"), "ok": not why, "why": why, "contract": c.get("contract")}
-        pv = BS["prev"].get(key)
+        pv = ST_["prev"].get(key)
         row["state"] = ("INVALID" if why else "NEW" if not pv else "STRENGTHENING" if sc >= pv + 5 else "WEAKENING" if sc <= pv - 5 else "STEADY")
         (out if not why else bad).append(row)
     best = {}
     for r in sorted(out, key=lambda r: -r["score"]):
         best.setdefault(r["key"], r)
-    out = list(best.values())[:BS_CFG["top"]]
+    out = list(best.values())[:CF_["top"]]
     for r in out:
         try:
             r["ctx"] = best_context(r)
@@ -6513,15 +6517,17 @@ def spider_best(d, allc, tri, elite, day, hm, mo):
     for r in sorted(bad, key=lambda r: -r["score"]):
         if r["key"] not in seenb:
             wb.setdefault(r["key"], r)
-    BS["prev"] = {r["key"]: r["score"] for r in out + list(wb.values())}
+    ST_["prev"] = {r["key"]: r["score"] for r in out + list(wb.values())}
     for r in out:
-        if r["key"] not in BS["seen"]:
-            BS["seen"].add(r["key"])
+        if r["key"] not in ST_["seen"]:
+            ST_["seen"].add(r["key"])
             if (r.get("exch") or "") != "MCX" and hm >= GUARD["cutoff"]:
                 continue                                  # v194: no new NSE intraday alert after 14:45
-            SPD.setdefault("ext", []).append(SP._msg("best", f"🕸 {SP.OWNER}, SPIDER BEST SETUP: BUY {r['symbol']} {r['strike']} {r['side']} ({r['expiry']} expiry) @ ₹{r['ltp']} · "
+            if kind != "best" and r["key"] in BS["seen"]:
+                continue                                  # already announced by Best Setups — no double bell
+            SPD.setdefault("ext", []).append(SP._msg("best", f"🕸 {SP.OWNER}, {'SPIDER BEST SETUP' if kind == 'best' else '⚡ RISING NOW'}: BUY {r['symbol']} {r['strike']} {r['side']} ({r['expiry']} expiry) @ ₹{r['ltp']} · "
                                                              f"SL ₹{r['sl']} · T1 ₹{r['targets'][0]} · profit 1 lot ₹{r['profit'][0]:,}–₹{r['profit'][-1]:,} · max loss ₹{r['max_loss']:,} · "
-                                                             f"quality {r['q10']}/10 · {r['src']}. Paper / 1 lot — முடிவு உங்களுடையது.", "critical", f"best|{day}|{r['key']}"))
+                                                             f"quality {r['q10']}/10 · {r['src']}. Paper / 1 lot — முடிவு உங்களுடையது.", "critical", f"{kind}|{day}|{r['key']}"))
     return {"best": out, "watch": list(wb.values())[:6], "n": len(C), "time": hm,
             "rule": "every signal in the terminal re-checked: 5-min chart ≥ 5 of 7 · premium ≤ +5 % from detection · plan at the CURRENT premium on the "
                     "same stop · 1-lot risk ≤ ₹2,500 · R:R ≥ 1.5 · duplicates merged · ranked by confidence (chart · R:R · profit ₹2–6k · record · freshness)"}
@@ -7062,6 +7068,11 @@ def spider_state(force=False):
     except Exception:
         traceback.print_exc()
         _best = None
+    try:                                              # v201 ⚡ the old v197 flow, in its own bar (Spider record unchanged)
+        _flow = spider_best(d, allc, tri, elite, day, hm_, mo, state=BSA, cfg=BS_CFG_ALL, kind="flow")
+    except Exception:
+        traceback.print_exc()
+        _flow = None
     prev = SPD["prev"]
     msgs = SP.proactive(prev, cur, t) if prev else []
     msgs += SPD.pop("ext", []) or []
@@ -7105,7 +7116,7 @@ def spider_state(force=False):
     lat = sorted(x for x in lat if x >= 0)
     out = {"time": t.strftime("%H:%M:%S"), "owner": SP.OWNER, "regime": C.get("regime"), "md": C.get("md"), "prot": C.get("prot"), "acts": acts,
            "no_trade": C.get("no_trade"), "nifty_pct": MARKET.get("nifty_pct") or 0, "crash": cr, "sectors_top": srt,
-           "bestset": _best, "rjack": cur.get("rjack"), "silver": silver, "coach": {"good": good, "avoid": avoid}, "commodity": com, "record": spider_record(d, allc, tri), "elite": sorted(elite.values(), key=lambda v: (not v["pinned"], -(v["win"] or 0))),
+           "bestset": _best, "flowset": _flow, "rjack": cur.get("rjack"), "silver": silver, "coach": {"good": good, "avoid": avoid}, "commodity": com, "record": spider_record(d, allc, tri), "elite": sorted(elite.values(), key=lambda v: (not v["pinned"], -(v["win"] or 0))),
            "cands": cands[:30], "lists": {"top_ce": ce, "top_pe": pe, "early": early[:12], "reversal": rev[:10], "inst": inst[:10], "holding": hold,
                                           "jackpot": jack[:10]},
            "events": events, "event_note": SP.EVENT_NOTE, "feed": list(reversed(feed)),
@@ -7366,7 +7377,7 @@ def spider_suggest(t, C, d):
 def spider_tick():
     try:
         s = spider_state()
-        return {"bestset": s.get("bestset"), "silver": [{k: x.get(k) for k in ("id", "symbol", "strike", "side", "entry", "sl", "ltp", "time", "state", "advice", "source")}
+        return {"bestset": s.get("bestset"), "flowset": s.get("flowset"), "silver": [{k: x.get(k) for k in ("id", "symbol", "strike", "side", "entry", "sl", "ltp", "time", "state", "advice", "source")}
                            for x in (s.get("silver") or [])[:6]],
                 "feed": s["feed"][:3], "regime": (s.get("regime") or {}).get("txt"), "n_ce": len(s["lists"]["top_ce"]), "n_pe": len(s["lists"]["top_pe"]),
                 "sugg": [{k: x.get(k) for k in ("id", "symbol", "strike", "side", "entry", "sl", "time", "status")} for x in ((s.get("sugg") or {}).get("today") or [])[:4]]}
