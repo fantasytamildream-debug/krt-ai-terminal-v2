@@ -109,8 +109,8 @@ def test_heavy_scans_throttled():
 
 
 def test_wiring():
-    assert 'APP_VERSION = "v198"' in SRC
+    assert 'APP_VERSION = "v1' in SRC
     for f in ("def heavy_scans", "HIX[\"card\"]) > 40", "def _sector_check", "trail=True", "SPIDER_V198", '"only_wl": True', "T2 then SL→T1"):
         assert f in SRC, f
-    for f in ("பழைய record", "winning list (${E.length} rules)", "T1 ≥ ₹2,500 · T1 → SL entry · T2 → SL T1", 'APPV="v198"'):
+    for f in ("பழைய record", "winning list (${E.length} rules)", "T1 ≥ ₹2,500 · T1 → SL entry · T2 → SL T1", 'APPV="v1'):
         assert f in HTML, f

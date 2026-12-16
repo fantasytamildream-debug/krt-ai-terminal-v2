@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v198"
+APP_VERSION = "v199"
 EVC = {"t": 0, "d": None}
 
 
@@ -6765,7 +6765,113 @@ def spider_record(d, allc, tri):
             "rule": "v198 முதல்: மனன்'s winning list (15 rules) + 🚀 Rising jackpot மட்டும் · desk SKIP = skip · 1-lot risk ≤ ₹2,500 · T1 → SL entry · T2 → SL T1"}
 
 
-SPIDER_V198 = "2026-12-16"                            # the day the Spider switched to the winning list
+SPIDER_V198 = "2026-12-16"
+
+
+# ═══════════════ v199 🤖 MANNAN AI AGENT — separate, read-only research agent (krt/agent.py) ═══════════════
+AGT = {"doc": None, "doc_t": 0.0, "snap": {}, "lock": threading.Lock()}
+
+
+def _agent_rows(df, n=80):
+    out = []
+    for t_, r in df.tail(n).iterrows():
+        ts = pd.Timestamp(t_)
+        ts = ts.tz_convert("Asia/Kolkata").tz_localize(None) if ts.tzinfo else ts
+        out.append((ts.to_pydatetime(), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), float(r.get("volume", 0) or 0)))
+    return out
+
+
+def agent_snapshot(sym=None, side=None):
+    """every agent section from data already in the terminal. Doctor cached 10 min; the rest is cheap. Strike AI only for a chosen symbol."""
+    from krt import agent as AG
+    from krt.calls import STORE as _S
+    from krt.money import SECTOR as _SEC
+    t = now_ist()
+    now = pd.Timestamp(t).tz_localize(None).to_pydatetime() if getattr(t, "tzinfo", None) else t
+    hm = t.strftime("%H:%M")
+    warn = []
+    if time.time() - AGT["doc_t"] > 600 or AGT["doc"] is None:
+        d = _S.load()
+        calls = list((d.get("calls") or {}).values())
+        rep = AG.doctor(calls, d.get("trident") or [], today=t.date())
+        AGT.update(doc=rep, doc_t=time.time())
+    rep = AGT["doc"] or []
+    comp = AG.competition(rep)
+    full = STATE.get("full") or {}
+    sec = AG.sectors(((full.get("money") or {}).get("sectors") or []), stock_strip(), _SEC)
+    sec_by = {x["sector"]: x for x in sec}
+    if not sec:
+        warn.append("sector data இல்லை (full scan இன்னும் ஓடல)")
+    radar = []
+    for s_, (_, df) in list(WT["frames"].items()):
+        try:
+            a = AG.stage(_agent_rows(df), now, index=s_ in WT_IDX)
+        except Exception:
+            a = None
+        if a and a["stage"] >= 1:
+            radar.append({"symbol": s_, "sector": _SEC.get(s_), **a})
+    for x in RJ.get("list") or []:                     # stage 4 — open Spider calls being monitored
+        if x.get("date") == str(t.date()) and x.get("status") in ("OPEN", "T1 HIT", "T2 HIT"):
+            radar.append({"symbol": x.get("symbol"), "side": x.get("side"), "stage": 4, "price": x.get("ltp"), "why": [
+                f"{x.get('status')} · SL ₹{x.get('sl')} · T ₹{' / ₹'.join(str(v) for v in (x.get('targets') or []))}"], "fresh": True, "strike": x.get("strike")})
+    radar.sort(key=lambda r: (-r["stage"], not r.get("fresh"), -(r.get("rv") or 0)))
+    news_rows = [{"symbol": x.get("symbol"), "side": x.get("side"), "score": x.get("score"), "sector": x.get("sector"),
+                  "headlines": [str(h.get("title") or "")[:160] for h in (x.get("heads") or [])[:2] if isinstance(h, dict)]}
+                 for x in ((NEWS.get("intel") or {}).get("rows") or [])[:12]]
+    dmap = {}
+    for r in rep:                                      # strategy record per segment, for the challenge
+        seg = r["name"].split(" · ")[0]
+        if r["decision"] in ("PROMOTE", "PAPER") and (seg not in dmap or r["net"] > dmap[seg]["net"]):
+            dmap[seg] = r
+    cands = [r for r in radar if r["stage"] in (2, 3) and r.get("side")]
+    chal = []
+    for i, cnd in enumerate(cands[:4]):
+        better = next((f"{o['symbol']} ({AG.STAGE_TXT[o['stage']]})" for o in cands[:i] if o["stage"] > cnd["stage"]), None)
+        seg = "MCX" if cnd["symbol"] in WT_MCX else "INDEX" if cnd["symbol"] in WT_IDX else "STOCK"
+        chal.append(AG.challenge({**cnd, "mcx": seg == "MCX"}, sec_by.get(cnd.get("sector")), news_rows, dmap.get(seg), better))
+    daily = {"jarvis": [{"symbol": r["symbol"], "label": r["label"], "score": r["score"], "side": r["side"]} for r in (JB.get("list") or [])[:8]
+                        if "APPROACHING" in r["label"]],
+             "confluence": [{"symbol": r["symbol"], "status": r["status"], "score": r["score"], "side": r["side"]} for r in (CXS.get("list") or [])[:8]
+                            if str(r.get("status", "")).startswith("BUY")]}
+    try:
+        from krt import riser as RS_
+        rise = [{"symbol": r.get("symbol"), "side": r.get("side"), "strike": r.get("strike"), "from_entry": r.get("from_entry"),
+                 "lots3m": r.get("lots3m"), "jackpot": r.get("jackpot")} for r in (RS_.STATE.get("live") or [])[:8]]
+    except Exception:
+        rise = []
+    strikes, sel = [], None
+    if sym:
+        sym = sym.upper()
+        sel = next((r for r in radar if r["symbol"] == sym and r["stage"] < 4), None)
+        if sel is None and sym in WT["frames"]:
+            try:
+                sel = AG.stage(_agent_rows(WT["frames"][sym][1]), now, index=sym in WT_IDX)
+                if sel:
+                    sel["symbol"] = sym
+            except Exception:
+                sel = None
+        sd = (side or (sel or {}).get("side") or "CE").upper()
+        if sel and sel.get("price"):
+            px = sel["price"]
+            stop = sel["lo20"] if sd == "CE" else sel["hi20"]
+            tgt = px + 2 * sel["atr"] if sd == "CE" else px - 2 * sel["atr"]
+            try:
+                plan = pat_option_plan(sym, sd, px, stop, tgt, near=True)
+                strikes = AG.strike_ai(plan, momentum=sel.get("stage") == 3)
+            except Exception as e:
+                warn.append(f"strike data: {str(e)[:60]}")
+        else:
+            warn.append(f"{sym}: 5-min chart இந்த agent-க்கு இல்லை (Chart Room-ல ஒரு முறை திறங்க)")
+    stale = [r["symbol"] for r in radar if r["stage"] < 4 and not r.get("fresh")]
+    if stale and market_open(t):
+        warn.append(f"{len(stale)} charts-ல கடைசி candle 10 நிமிஷத்துக்கு மேல பழசு — அவற்றை நம்பாதீங்க")
+    snap = {"asof": t.strftime("%Y-%m-%d %H:%M"), "market_open": bool(market_open(t)), "doctor": rep, "competition": comp, "radar": radar[:30],
+            "challenge": chal, "sectors": sec, "news": news_rows, "daily": daily, "rise": rise, "routine": AG.routine(hm),
+            "selected": sym, "sel": sel, "strikes": strikes, "warnings": warn, "chat": AG.CHAT["log"][-6:],
+            "limits": ["tick / footprint / market depth history இல்லை", "Moneycontrol · Reuters · Trendlyne paid feeds இல்லை",
+                       "delivery % data இல்லை", "orders இல்லை — research + paper மட்டும்"]}
+    AGT["snap"] = snap
+    return snap                            # the day the Spider switched to the winning list
 
 
 def spider_state(force=False):
@@ -8544,6 +8650,15 @@ class H(BaseHTTPRequestHandler):
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": str(e)[:150]}))
             return self._send(404, _json({"ok": False}))
+        if self.path.startswith("/api/agent"):          # 🤖 v199 Mannan AI agent (read-only)
+            from urllib.parse import urlparse, parse_qs
+            qq = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            try:
+                with AGT["lock"]:
+                    return self._send(200, _json({"ok": True, **agent_snapshot(qq.get("sym") or None, qq.get("side") or None)}))
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(200, _json({"ok": False, "msg": f"agent: {type(e).__name__} {str(e)[:120]}"}))
         if self.path.startswith("/api/smc/chart"):      # 📐 v122 SMC chart with boxes
             from urllib.parse import urlparse, parse_qs
             sym = str((parse_qs(urlparse(self.path).query).get("symbol") or [""])[0]).upper()
@@ -8994,6 +9109,20 @@ class H(BaseHTTPRequestHandler):
             new = fable_once(now_ist(), force=True)
             from krt import fable as FB
             return self._send(200, _json({"ok": not FB.STATE.get("err"), "new": len(new), "msg": FB.STATE.get("err") or f"Fable checked — {len(new)} new pick(s)"}))
+        if self.path == "/api/agent/ask":                   # 🤖 v199 Tamil chat over the agent snapshot (Claude · read-only)
+            from krt import agent as AG
+            snap = AGT.get("snap") or {}
+            if not snap:
+                with AGT["lock"]:
+                    snap = agent_snapshot()
+            slim = {k: snap.get(k) for k in ("asof", "market_open", "competition", "radar", "challenge", "sectors", "news", "daily", "rise", "sel",
+                                               "strikes", "warnings", "limits")}
+            slim["doctor"] = [{k: r.get(k) for k in ("name", "n", "net", "win", "pf", "dd", "decision", "why", "causes", "repair")} for r in (snap.get("doctor") or [])[:40]]
+            try:
+                ans = AG.chat(d.get("q") or "", slim)
+            except Exception as e:
+                ans = f"AI தொடர்பு கிடைக்கல ({type(e).__name__})"
+            return self._send(200, _json({"ok": True, "answer": ans}))
         if self.path == "/api/fable/ask":
             from krt import fable as FB
             from krt.calls import STORE as _S, CALLS_LOCK
