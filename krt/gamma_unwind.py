@@ -35,9 +35,12 @@ ENG = {
 # 🎯 GU CLASSIC — client "GAMMA-UNWIND 0.8.9" strategy-ன் rules (naame ezhudhiyadhu, code copy இல்லை)
 CLASSIC = {"oi_drop": 8.0, "oi_strong": 12.0, "oi_falling_bars": 2, "vol_sma": 20, "vol_min_of_last3": 2,
            "consol_min": 4, "consol_max": 12, "consol_atr": 1.0, "min_range_ticks": 2, "max_zero_vol": 1,
-           "window": (9 * 60 + 30, 14 * 60 + 30), "min_dte": 4, "targets": [0.25, 0.50, 0.75, 1.00],
+           "window": (9 * 60 + 30, 15 * 60 + 15), "min_dte": 4, "targets": [0.25, 0.50, 0.75, 1.00],
            "sl_cap": 0.40, "hold_days": 5, "max_day": 10 ** 6, "min_oi_lots": 50,
-           "lite_drop": 4.0, "lite_core": 2, "lite_max": 3}     # LITE: daily calls வர — stock break + OI ≥4% + core 2/4
+           "lite_drop": 4.0, "lite_core": 2, "lite_max": 3,
+           # v208 · GAMMA-UNWIND 0.9.2 gates (from its strategy.yaml / README, re-written here — no code copied):
+           "oi_tol": 1.0, "zone_k": 0.5, "zone_min": 1.0, "zone_max": 2.5, "liq_bars": 20, "liq_min_lots": 5.0, "liq_zero_max": 5,
+           "unwind_ticks": 1, "tick": 0.05, "cutoff": 15 * 60 + 15}     # LITE: daily calls வர — stock break + OI ≥4% + core 2/4
 ST = {"day": None, "sel": {}, "zones": [], "contracts": [], "signals": {}, "armed": {}, "last": None,
       "health": {}, "regime": {}, "entries": 0, "cool": {}}
 
@@ -149,6 +152,7 @@ def select(ag, inst, C, ltp_of, now, regime):
                           "zone": [z["bot"], z["top"]], "edge": edge, "dist": round(dist, 2), "thr": round(thr, 2),
                           "ltp": float(ltp), "zone_rank": z["rank"], "tests": z["tests"], "age": z["age"],
                           "displacement": z["displacement"], "zone_date": z["date"], "structure": stc,
+                          "atr_pct": round(atr / float(ltp) * 100, 2) if atr and ltp else None,
                           "levels": {k: lv.get(k) for k in ("PDH", "PDL", "PWH", "PWL", "PMH", "PML")},
                           "ul_token": inst["eq"].get(n)})
     best = {}
@@ -201,7 +205,7 @@ def select(ag, inst, C, ltp_of, now, regime):
             gk = {"iv": None, "delta": None, "theta_pct": None}
         dlt = gk.get("delta") or 0
         th = gk.get("theta_pct") if gk.get("theta_pct") is not None else 99
-        base = {**{k: w[k] for k in ("symbol", "side", "setup", "zone", "edge", "zone_rank", "structure", "ul_token", "levels")},
+        base = {**{k: w.get(k) for k in ("symbol", "side", "setup", "zone", "edge", "zone_rank", "structure", "ul_token", "levels", "atr_pct")},
                 "token": r[0], "exch": r[6], "contract": r[1], "strike": r[3], "expiry": r[2], "lot": lot,
                 "dte": dte, "oi": int(oi), "value": round(value), "spread": round(spread, 2), "bid": bid, "ask": ask,
                 "ltp": ltp, "greeks": gk}
@@ -281,6 +285,11 @@ def stock_ctx(ag, c, now):
         d5 = d5[d5.index + pd.Timedelta(minutes=5) <= now] if not d5.empty else d5
         if len(d5):
             out["close5"] = float(d5["close"].iloc[-1])
+            c5_ = d5["close"].values
+            out["drift6"] = float(c5_[-1] - c5_[-6]) if len(c5_) >= 6 else float(c5_[-1] - c5_[0])
+            if float(d5["volume"].sum() or 0) > 0:
+                tp5 = (d5["high"] + d5["low"] + d5["close"]) / 3
+                out["vwap5"] = round(float((tp5 * d5["volume"]).sum() / d5["volume"].sum()), 2)
             v5 = d5["volume"].values
             sma = v5[-21:-1].mean() if len(v5) > 5 else 0
             out["stock_vol_ok"] = bool(sma and v5[-1] > sma and int((v5[-3:] > sma).sum()) >= 2)
@@ -322,7 +331,7 @@ def classic_eval(c, df, oi_raw, ul, q, now, nd20):
         apl = _apl("GU")                     # v152: 🤖 autopilot loosens one step per day with no setup (max 3)
     except Exception:
         apl = 0
-    need_drop = max(3.5 if far else 5.0, (5.0 if far else K["oi_drop"]) - 1.0 * apl)
+    need_drop = max(3.5 if far else 5.0, (5.0 if far else K["oi_drop"] - K.get("oi_tol", 0)) - 1.0 * apl)   # 0.9.2: 8 % − 1 % tolerance
     out[f"A · OI unwind ≥{need_drop:g}% + falling"] = bool(drop >= need_drop and falling)
     sma = v[-K["vol_sma"]:].mean() if len(v) >= K["vol_sma"] else v.mean()
     out["B · Volume (2 of 3 > SMA20)"] = bool(sma and v[-1] > sma and int((v[-3:] > sma).sum()) >= K["vol_min_of_last3"]
@@ -336,9 +345,28 @@ def classic_eval(c, df, oi_raw, ul, q, now, nd20):
     out[f"C · Quiet base (4–12 bars ≤{(1.5 if far else 1) + 0.25 * apl:g} ATR)"] = cons
     out["H · Premium jump (range ≥2 ticks, volume)"] = bool((h[-1] - l[-1]) >= 0.05 * K["min_range_ticks"] - 1e-9
                                                           and int((v[-6:] == 0).sum()) <= K["max_zero_vol"] and cl[-1] > o[-1])
-    c5 = ul.get("close5")
-    out["Stock · 5m close zone-ஐ தாண்டியது"] = bool(c5 and ((c5 > c["edge"]) if ce else (c5 < c["edge"])))
-    out["NIFTY-D20 trend"] = (nd20 == ("UP" if ce else "DOWN")) if nd20 else True
+    # ── v208 · 0.9.2 gates ──
+    spot = ul.get("close5") or ul.get("close15")
+    edge = c.get("edge")
+    ap = c.get("atr_pct")
+    lim = max(K["zone_min"], min(K["zone_k"] * ap, K["zone_max"])) if ap else K["zone_min"]
+    gap = ((edge - spot) / spot * 100 if ce else (spot - edge) / spot * 100) if (spot and edge) else None   # + = still approaching, − = past
+    out[f"Zone · stock edge-க்கு ≤{lim:.1f}% (gap {gap:+.2f}%)" if gap is not None else "Zone · stock price இல்லை"] = bool(gap is not None and abs(gap) <= lim + 1e-9)
+    vw = ul.get("vwap5") or ul.get("vwap")
+    f1 = bool(spot and vw and ((spot > vw) if ce else (spot < vw)))
+    dr = ul.get("drift6")
+    f2 = bool(dr is not None and ((dr > 0) if ce else (dr < 0)))
+    out[f"Direction · {'VWAP மேல' if ce else 'VWAP கீழ'} அல்லது 25-min {'ஏற்றம்' if ce else 'இறக்கம்'}"] = f1 or f2
+    if oi_raw and len(oi_raw) <= len(cl) + 2:
+        pi = max(range(len(oi_raw)), key=lambda i: (oi_raw[i], -i))
+        j = len(cl) - (len(oi_raw) - pi)
+        out["Unwind · premium OI-peak-க்கு அப்புறம் ஏறியது"] = bool(0 <= j < len(cl) and cl[-1] >= cl[j] + K["unwind_ticks"] * K["tick"] - 1e-9)
+    lot_ = max(1, int(c.get("lot") or 1))
+    vl = v[-K["liq_bars"]:]
+    out[f"Liquidity · 20 bars avg ≥{K['liq_min_lots']:g} lots"] = bool(len(vl) and vl.mean() / lot_ >= K["liq_min_lots"]
+                                                                      and int((vl == 0).sum()) <= K["liq_zero_max"])
+    info = {"NIFTY-D20 trend (info)": (nd20 == ("UP" if ce else "DOWN")) if nd20 else None,
+            "Stock 5m close zone-ஐ தாண்டியது (info)": bool(spot and edge and ((spot > edge) if ce else (spot < edge)))}
     try:                                   # v124: TODAY's market must agree too. GU won Nov 4–11 (market rising) and lost after Nov 11
         from .calls import MARKET as _MK, breadth_now as _bn      # (same rules, falling market — every call was CE). Live check added.
         np_ = _MK.get("nifty_pct")
@@ -352,7 +380,7 @@ def classic_eval(c, df, oi_raw, ul, q, now, nd20):
     except Exception:
         pass
     mins = now.hour * 60 + now.minute
-    out["Time 9:30–14:30"] = K["window"][0] <= mins <= K["window"][1]
+    out["Time 9:30–3:15"] = K["window"][0] <= mins <= K["window"][1]
     out["Expiry ≥4 days · OI ≥50 lots"] = bool(c.get("dte", 0) >= K["min_dte"] and c.get("oi", 0) >= K["min_oi_lots"] * c["lot"])
     d = (q or {}).get("depth") or {}
     ask = _f(((d.get("sell") or [{}])[0] or {}).get("price"))
@@ -362,7 +390,7 @@ def classic_eval(c, df, oi_raw, ul, q, now, nd20):
     must = [v for k, v in out.items() if k[:1] not in ("A", "B", "C", "H")]
     core_n = sum(core)
     lite = (not ok) and all(must) and drop >= max(2.0, (3.0 if far else K["lite_drop"]) - 0.5 * apl) and core_n >= K["lite_core"]
-    return {"checks": out, "ok": ok, "lite": lite, "core_n": core_n, "drop": round(drop, 1), "strong": drop >= K["oi_strong"], "entry": entry,
+    return {"checks": out, "info": info, "zone_gap": None if gap is None else round(gap, 2), "zone_lim": round(lim, 2), "ok": ok, "lite": lite, "core_n": core_n, "drop": round(drop, 1), "strong": drop >= K["oi_strong"], "entry": entry,
             "sl": r05(entry * (1 - K["sl_cap"])), "targets": [r05(entry * (1 + x)) for x in K["targets"]],
             "ul_sl": (c["zone"][0] if ce else c["zone"][1]) if c.get("zone") else None}
 

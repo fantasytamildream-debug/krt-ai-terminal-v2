@@ -41,4 +41,4 @@ def test_gu_far_expiry_thresholds():
     assert r["checks"]["A · OI unwind ≥5% + falling"]
     near = dict(con, dte=5)
     r2 = G.classic_eval(near, df, oi, {"close5": 101}, {}, pd.Timestamp("2026-11-26 11:00"), "UP")
-    assert not r2["checks"]["A · OI unwind ≥8% + falling"]
+    assert not r2["checks"]["A · OI unwind ≥7% + falling"]          # v208: 0.9.2 = 8 % − 1 % tolerance

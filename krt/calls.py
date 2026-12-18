@@ -1917,8 +1917,9 @@ def add_gu_classic(c0, ev, now, K, lite=False):
                         "risk_ok": True, "money": True, "reward_ok": True, "v4": True}}
         r = {"symbol": c0["symbol"], "price": None, "sl": ev.get("ul_sl"), "targets": [], "stars": 5,
              "confidence": f"GU CLASSIC · OI −{ev['drop']}%{' (strong)' if ev.get('strong') else ''}",
-             "reasons": [("🎯 GU CLASSIC LITE — stock zone break + OI unwind + " + str(ev.get("core_n")) + "/4 core checks") if lite
-                         else "🎯 GU CLASSIC — 5 checks ஒரே 5-min candle-ல் ✓"] + [f"{'✓' if v else '✗'} {k}" for k, v in ev["checks"].items()]}
+             "reasons": [("🎯 GU CLASSIC LITE — 0.9.2 gates ✓ + OI unwind + " + str(ev.get("core_n")) + "/4 core checks") if lite
+                         else "🎯 GU CLASSIC (0.9.2 rules) — 5 checks ஒரே 5-min candle-ல் ✓"] + [f"{'✓' if v else '✗'} {k}" for k, v in ev["checks"].items()]
+                        + [f"ℹ {k}: {'✓' if v else '✗' if v is False else '–'}" for k, v in (ev.get("info") or {}).items()]}
         c = _new("GU-CLASSIC", "Gamma Unwind Classic", r, opt, now, day, hold=K["hold_days"], session=pd.Timestamp(day))
         if not c or c["id"] in d["calls"]:
             return 0
