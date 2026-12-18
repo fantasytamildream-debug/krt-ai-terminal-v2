@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v203"
+APP_VERSION = "v204"
 EVC = {"t": 0, "d": None}
 
 
@@ -6537,7 +6537,8 @@ def spider_best(d, allc, tri, elite, day, hm, mo, state=None, cfg=None, kind="be
                     "same stop · 1-lot risk ≤ ₹2,500 · R:R ≥ 1.5 · duplicates merged · ranked by confidence (chart · R:R · profit ₹2–6k · record · freshness)"}
 
 
-TEN = {"day": None, "list": [], "seen": {}, "t": 0, "time": None, "scanned": 0, "regimes": {}, "notes": [], "busy": False}
+TEN = {"day": None, "list": [], "seen": {}, "t": 0, "time": None, "scanned": 0, "regimes": {}, "notes": [], "busy": False,
+       "near": {}, "ran": {}, "frames": 0, "err": None, "runs": 0}
 TEN_GUARD = {"max_day": 3, "max_open": 1, "day_loss": 5000, "sl_streak": 2, "cool_min": 30, "risk": 2500}
 
 
@@ -6577,13 +6578,14 @@ def ten_tick(force=False):
         day, hm = str(t.date()), t.strftime("%H:%M")
         d = _S.load()
         if TEN["day"] != day:
-            TEN.update(day=day, list=[x for x in (d.get("ten") or []) if x.get("date") == day], seen={})
+            TEN.update(day=day, list=[x for x in (d.get("ten") or []) if x.get("date") == day], seen={}, near={}, ran={})
         full = STATE.get("full") or {}
         fresh_scan = str(full.get("session") or "")[:10] == day
         I = {x.get("index"): x for x in full.get("index") or []} if fresh_scan else {}
         secp = {x["sector"]: x.get("pct") for x in ((full.get("money") or {}).get("sectors") or []) if x.get("sector")}
         t0 = pd.Timestamp(t).tz_localize(None) if getattr(t, "tzinfo", None) else pd.Timestamp(t)
         frames = {k: v[1] for k, v in list(WT["frames"].items()) if time.time() - v[0] < 600 and v[1] is not None and len(v[1]) >= 60}
+        TEN["frames"] = len(frames)
         nf = frames.get("NIFTY")
         bench = float((nf["close"].iloc[-1] / nf["close"].iloc[-7] - 1) * 100) if nf is not None and len(nf) > 7 else None
         ch, notes, n = False, [], 0
@@ -6611,8 +6613,17 @@ def ten_tick(force=False):
                     daily = _wt_daily(sym)
                 except Exception:
                     daily = None
-            setups, nt = TN.scan(sym, df, reg, ix=I.get(sym), daily=daily, bench_r30=bench, sector_pct=secp.get(_SEC.get(sym)))
+            try:
+                setups, nt = TN.scan(sym, df, reg, ix=I.get(sym), daily=daily, bench_r30=bench, sector_pct=secp.get(_SEC.get(sym)))
+            except Exception as e:                        # one bad frame never stops the other symbols
+                notes.append(f"{sym}: {type(e).__name__} {str(e)[:60]}")
+                TEN["err"] = f"{hm} {sym}: {type(e).__name__} {str(e)[:80]}"
+                continue
             notes += nt
+            for sid_ in TN.SCAN_INFO.get("ran") or []:
+                TEN["ran"][sid_] = TEN["ran"].get(sid_, 0) + 1
+            for nr in TN.SCAN_INFO.get("near") or []:
+                TEN["near"][(sym, nr["sid"], nr["side"])] = dict(nr, symbol=sym, time=hm, price=round(float(df["close"].iloc[-1]), 2), regime=reg)
             for p in setups:
                 if p["score"] < TN.CFG["min_score"]:
                     continue
@@ -6630,7 +6641,11 @@ def ten_tick(force=False):
                 if not plan or not plan.get("ok") or not sel.get("ltp"):
                     notes.append(f"{sym} {p['sid']}: option quote இல்லை")
                     continue
-                if sym in WT_IDX and str(plan.get("expiry")) == day:
+                try:
+                    exp_d = str(pd.Timestamp(str(plan.get("expiry"))).date())
+                except Exception:
+                    exp_d = None
+                if sym in WT_IDX and exp_d == day:
                     notes.append(f"{sym} {p['sid']}: expiry day — block")
                     continue
                 lt, dl, lot = float(sel["ltp"]), float(sel.get("delta") or 0.5), int(sel.get("lot") or 1)
@@ -6667,7 +6682,13 @@ def ten_tick(force=False):
             with _CL:
                 d["ten"] = [x for x in (d.get("ten") or []) if x.get("date") != day and x.get("date", "") >= str((t - pd.Timedelta(days=60)).date())] + TEN["list"]
                 _S.dirty = True
-        TEN.update(time=real_hms(), scanned=n or TEN["scanned"], notes=(notes or TEN["notes"])[-15:])
+        TEN.update(time=real_hms(), scanned=n or TEN["scanned"], notes=(notes or TEN["notes"])[-15:], runs=TEN["runs"] + 1)
+        if len(TEN["near"]) > 80:
+            for k in sorted(TEN["near"], key=lambda k: TEN["near"][k]["time"])[:30]:
+                TEN["near"].pop(k, None)
+    except Exception as e:
+        TEN["err"] = f"{now_ist().strftime('%H:%M')} {type(e).__name__}: {str(e)[:100]}"
+        traceback.print_exc()
     finally:
         TEN["busy"] = False
 
@@ -6675,6 +6696,9 @@ def ten_tick(force=False):
 def ten_view():
     from krt import ten as TN
     from krt.calls import STORE as _S
+    t_ = now_ist()
+    if time.time() - TEN["t"] > 120 and not TEN["busy"] and t_.weekday() < 5 and "09:30" <= t_.strftime("%H:%M") <= "22:45":
+        threading.Thread(target=ten_tick, daemon=True, name="ten").start()     # tab open → engine runs even if the World-Top loop is late
     d = _S.load()
     day = str(now_ist().date())
     hist = [x for x in (d.get("ten") or []) if x.get("date") != day] + (TEN["list"] if TEN["day"] == day else [x for x in (d.get("ten") or []) if x.get("date") == day])
@@ -6689,6 +6713,8 @@ def ten_view():
     tk = [x for x in hist if x.get("take") and x.get("status") not in ("OPEN", "T1 HIT", "T2 HIT") and x.get("pnl") is not None]
     return {"time": TEN["time"], "scanned": TEN["scanned"], "regimes": TEN["regimes"], "notes": TEN["notes"], "calls": hist[:200], "stats": stats,
             "take": {"n": len(tk), "wins": sum(1 for x in tk if (x.get("pnl") or 0) > 0), "net": round(sum(float(x.get("pnl_net", x.get("pnl")) or 0) for x in tk))},
+            "near": sorted(TEN["near"].values(), key=lambda x: x["time"], reverse=True)[:25], "ran": TEN["ran"], "frames": TEN["frames"],
+            "err": TEN["err"], "runs": TEN["runs"],
             "s09": TN.S09_BLOCK, "regime_map": {k: list(v) for k, v in TN.REGIME.items() if v}, "guard": TEN_GUARD, "cfg": TN.CFG}
 
 
@@ -8470,6 +8496,10 @@ def riser_loop():
                 except Exception:
                     pass
                 _step("riser", lambda: hold_.extend(RS.scan(calls, t, _b, extra, ctx_) or []))
+                try:
+                    rise_ctx([])                          # v204: sector surge history every 10 s
+                except Exception:
+                    pass
                 new_ = hold_
                 if new_ or time.time() - RISEP["t"] > 300:      # v155: save today's alerts → a restart keeps them
                     RISEP["t"] = time.time()
@@ -8501,7 +8531,73 @@ def riser_state():
         R = dict(R, live=live)
     except Exception:
         traceback.print_exc()
+    try:
+        R = dict(R, ctx=rise_ctx([r.get("symbol") for r in (R.get("live") or []) + (R.get("alerts") or [])]))
+    except Exception:
+        traceback.print_exc()
     return R
+
+
+SECH = {"day": None, "h": {}, "seen": {}}
+SURGE = {"min": 0.4, "strong": 0.8}                  # sector average move in ~10 min (percentage points)
+SEC_EXTRA = {s_: "Consumption" for s_ in ("PGEL", "DIXON", "AMBER", "KAYNES", "BLUESTARCO", "VOLTAS", "HAVELLS", "CROMPTON", "WHIRLPOOL",
+                                                "KEI", "POLYCAB", "SYRMA", "VGUARD", "TITAGARH", "CGPOWER")}
+
+
+def rise_ctx(syms):
+    """v204 🚀 Rising-now confidence context: every symbol's sector LIVE (average % of the sector's F&O stocks from live quotes, how many up),
+    sector rank, NIFTY % + its last 15 min (5-min candles) so a reversal shows before you buy, and the stock's own % now."""
+    from krt import fullscan as FSm
+    from krt.money import SECTOR as _SEC
+    sec_of = dict(SEC_EXTRA)
+    sec_of.update({k: v for k, v in _SEC.items()})
+    lq = FSm.C.get("live_q") or {}
+    pct = {k: float(v["pct"]) for k, v in lq.items() if isinstance(v, dict) and v.get("pct") is not None}
+    for k, v in (TICK.get("items") or {}).items():
+        if isinstance(v, dict) and v.get("pct") is not None:
+            pct.setdefault(k, float(v["pct"]))
+    agg = {}
+    for sym_, sc_ in sec_of.items():
+        if sym_ in pct:
+            a_ = agg.setdefault(sc_, [])
+            a_.append(pct[sym_])
+    sec = {k: {"pct": round(sum(v) / len(v), 2), "up": sum(1 for x in v if x > 0), "n": len(v)} for k, v in agg.items() if len(v) >= 2}
+    for i, k in enumerate(sorted(sec, key=lambda k: -sec[k]["pct"])):
+        sec[k]["rank"] = i + 1
+    n15 = None
+    try:
+        nf = (WT["frames"].get("NIFTY") or (0, None))[1]
+        if nf is None or not len(nf):
+            nf = _tri_d5("NIFTY", now_ist())
+        if nf is not None and len(nf) >= 4:
+            n15 = round(float((nf["close"].iloc[-1] / nf["close"].iloc[-4] - 1) * 100), 2)
+    except Exception:
+        pass
+    # v204 💡 sector SURGE — sector average jumped ≥ 0.4 pp in ~10 min (history kept in memory, updated every Rising pass)
+    now_ = time.time()
+    day_ = str(now_ist().date())
+    if SECH["day"] != day_:
+        SECH.update(day=day_, h={})
+    for k, v in sec.items():
+        h_ = SECH["h"].setdefault(k, [])
+        if not h_ or now_ - h_[-1][0] >= 20:
+            h_.append((now_, v["pct"]))
+        while h_ and now_ - h_[0][0] > 20 * 60:
+            h_.pop(0)
+        past = [p_ for t_, p_ in h_ if 6 * 60 <= now_ - t_ <= 14 * 60]
+        if past:
+            mv = round(v["pct"] - past[0], 2)
+            v["move10"] = mv
+            if abs(mv) >= SURGE["min"]:
+                v["surge"] = "UP" if mv > 0 else "DOWN"
+                v["surge_strong"] = abs(mv) >= SURGE["strong"]
+                SECH.setdefault("seen", {})[k] = (now_, v["surge"], mv)
+        seen_ = (SECH.get("seen") or {}).get(k)
+        if "surge" not in v and seen_ and now_ - seen_[0] < 15 * 60 and seen_[2] * (v["pct"] - (past[0] if past else v["pct"])) >= 0:
+            v["surge"], v["surge_strong"], v["move10"] = seen_[1], abs(seen_[2]) >= SURGE["strong"], v.get("move10", seen_[2])   # light stays 15 min
+    want = {x for x in syms if x}
+    return {"nifty": pct.get("NIFTY"), "n15": n15, "nsec": len(sec), "sec": sec, "surge_cfg": SURGE,
+            "symsec": {x: sec_of.get(x) for x in want}, "pct": {x: pct.get(x) for x in want}}
 
 
 HPC = {"t": 0, "d": None}

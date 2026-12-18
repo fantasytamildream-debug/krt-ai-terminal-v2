@@ -126,6 +126,14 @@ def _plan(sid, side, entry, stop, why, checks, rr=None):
             "targets": [round(entry + sg * k * R, 2) for k in m], "rr": list(m), "checks": [[t, bool(v)] for t, v in checks], "why": why}
 
 
+def _ok(ctx, sid, side, checks):
+    """all checks pass → True. Exactly one fail → remembered as 👀 'almost' (shown on screen so you can see the engine working)."""
+    bad = [t for t, v in checks if not v]
+    if len(bad) == 1 and len(checks) >= 4:
+        ctx.setdefault("near", []).append({"sid": sid, "side": side, "fail": bad[0], "ok": len(checks) - 1, "n": len(checks)})
+    return not bad
+
+
 def _all(checks):
     return all(v for _, v in checks)
 
@@ -153,7 +161,7 @@ def s01(d, ctx):
             vwok = b["close"] > vw
             ch = [("previous-day low sweep", sweep), ("level மேல close", b["close"] > lv["PDL"]), (f"lower wick {wick:.0%} ≥ 50%", wick >= 0.5),
                   ("bullish MSS (கடைசி 4 candle high மேல close)", mss), _vol_chk(d, 1.8), ("VWAP reclaim", vwok)]
-            if sweep and _all(ch):
+            if sweep and _ok(ctx, "S01", "CE", ch):
                 return _plan("S01", "CE", b["close"], b["low"], f"PDL ₹{lv['PDL']:,.2f} sweep → reclaim", ch)
         else:
             sweep = b["high"] > lv["PDH"] and b["close"] < lv["PDH"]
@@ -161,7 +169,7 @@ def s01(d, ctx):
             mss = b["close"] < p["low"].min()
             ch = [("previous-day high sweep", sweep), ("level கீழ close", b["close"] < lv["PDH"]), (f"upper wick {wick:.0%} ≥ 50%", wick >= 0.5),
                   ("bearish MSS (கடைசி 4 candle low கீழ close)", mss), _vol_chk(d, 1.8), ("VWAP rejection", b["close"] < vw)]
-            if sweep and _all(ch):
+            if sweep and _ok(ctx, "S01", "PE", ch):
                 return _plan("S01", "PE", b["close"], b["high"], f"PDH ₹{lv['PDH']:,.2f} sweep → rejection", ch)
     return None
 
@@ -185,14 +193,14 @@ def s02(d, ctx):
             ch = [(f"20-candle high ₹{H:,.2f} breakout", True), _vol_chk(d, 2.0, i), (f"body {body:.0%} ≥ 65%", body >= 0.65),
                   ("3 candle-க்குள் retest", touched), ("support hold (retest candle level மேல close)", b["close"] > H and b["close"] > b["open"]),
                   (f"RSI {r:.0f} 55–75", 55 <= r <= 75)]
-            if _all(ch):
+            if _ok(ctx, "S02", "CE", ch):
                 return _plan("S02", "CE", b["close"], min(b["low"], after["low"].min()), "breakout → retest hold", ch)
         if x["close"] < L:
             touched = after["high"].max() >= L - 0.25 * a
             ch = [(f"20-candle low ₹{L:,.2f} breakdown", True), _vol_chk(d, 2.0, i), (f"body {body:.0%} ≥ 65%", body >= 0.65),
                   ("3 candle-க்குள் retest", touched), ("retest rejection (level கீழ close)", b["close"] < L and b["close"] < b["open"]),
                   (f"RSI {r:.0f} 25–45", 25 <= r <= 45)]
-            if _all(ch):
+            if _ok(ctx, "S02", "PE", ch):
                 return _plan("S02", "PE", b["close"], max(b["high"], after["high"].max()), "breakdown → retest rejection", ch)
     return None
 
@@ -215,11 +223,11 @@ def s03(d, ctx):
     hi_touch = max(p["high"], b["high"]) >= e21n - 0.2 * a
     ce = [("price VWAP மேல", b["close"] > vw), ("EMA 9 > 21 > 50", e9 > e21n > e50), ("EMA 21 pullback", lo_touch), ("bullish engulfing", eng_b),
           (f"ADX {ax:.0f} > 25", ax > 25), ("15-min bullish (EMA9 > EMA21, மேல close)", f9 > f21 and d15["close"].iloc[-1] > f21)]
-    if _all(ce):
+    if _ok(ctx, "S03", "CE", ce):
         return _plan("S03", "CE", b["close"], d["low"].iloc[-6:].min(), "trend pullback to EMA 21 → engulfing", ce)
     pe = [("price VWAP கீழ", b["close"] < vw), ("EMA 9 < 21 < 50", e9 < e21n < e50), ("EMA 21 rejection", hi_touch), ("bearish engulfing", eng_s),
           (f"ADX {ax:.0f} > 25", ax > 25), ("15-min bearish (EMA9 < EMA21, கீழ close)", f9 < f21 and d15["close"].iloc[-1] < f21)]
-    if _all(pe):
+    if _ok(ctx, "S03", "PE", pe):
         return _plan("S03", "PE", b["close"], d["high"].iloc[-6:].max(), "trend pullback to EMA 21 → engulfing", pe)
     return None
 
@@ -239,11 +247,11 @@ def s04(d, ctx):
     r = ctx["rsi"].iloc[-1]
     ce = [("BB squeeze (bandwidth கடைசி 100-ல lowest 20%)", squeeze), (f"10-candle range ₹{box['high'].max():,.2f} breakout", b["close"] > box["high"].max()),
           _vol_chk(d, 2.5), ("ATR increasing", rising), (f"RSI {r:.0f} > 60", r > 60)]
-    if _all(ce):
+    if _ok(ctx, "S04", "CE", ce):
         return _plan("S04", "CE", b["close"], box["low"].min(), "squeeze → expansion breakout (jackpot type)", ce)
     pe = [("BB squeeze (bandwidth கடைசி 100-ல lowest 20%)", squeeze), (f"consolidation ₹{box['low'].min():,.2f} breakdown", b["close"] < box["low"].min()),
           _vol_chk(d, 2.5), ("ATR increasing", rising), (f"RSI {r:.0f} < 40", r < 40)]
-    if _all(pe):
+    if _ok(ctx, "S04", "PE", pe):
         return _plan("S04", "PE", b["close"], box["high"].max(), "squeeze → expansion breakdown (jackpot type)", pe)
     return None
 
@@ -265,11 +273,11 @@ def s05(d, ctx):
     bd = bool(sup) and b["close"] < max(sup) and d["close"].iloc[-2] >= max(sup)
     ce = [(f"resistance ₹{min(res) if res else 0:,.0f} breakout", brk), (f"ATM அருகில் call OI குறைவு ({ce_chg / 1e5:+.1f} L)", ce_chg < 0),
           (f"put OI கூடுது ({pe_chg / 1e5:+.1f} L)", pe_chg > 0), ("futures OI — data இல்லை (neutral)", True), _vol_chk(d, 1.5)]
-    if brk and _all(ce):
+    if brk and _ok(ctx, "S05", "CE", ce):
         return _plan("S05", "CE", b["close"], min(res) - 0.5 * ctx["atr"].iloc[-1], "resistance break + call writers exit", ce)
     pe = [(f"support ₹{max(sup) if sup else 0:,.0f} breakdown", bd), (f"put OI குறைவு ({pe_chg / 1e5:+.1f} L)", pe_chg < 0),
           (f"call OI கூடுது ({ce_chg / 1e5:+.1f} L)", ce_chg > 0), ("futures OI — data இல்லை (neutral)", True), _vol_chk(d, 1.5)]
-    if bd and _all(pe):
+    if bd and _ok(ctx, "S05", "PE", pe):
         return _plan("S05", "PE", b["close"], max(sup) + 0.5 * ctx["atr"].iloc[-1], "support break + put writers exit", pe)
     return None
 
@@ -290,12 +298,12 @@ def s06(d, ctx):
     ce = [(f"30 நிமிஷம் NIFTY-ஐ விட {gap:+.2f} pp ≥ 0.75", gap >= 0.75), (f"sector bullish ({sec:+.2f}%)" if sec is not None else "sector data இல்லை", sec is not None and sec > 0.2),
           ("VWAP மேல", b["close"] > lv["VWAP"]), (f"PDH ₹{lv['PDH']:,.2f} breakout", b["close"] > lv["PDH"]),
           (f"relative volume {rv}× > 2", (rv or 0) > 2), (f"RSI {r:.0f} 60–75", 60 <= r <= 75)]
-    if _all(ce):
+    if _ok(ctx, "S06", "CE", ce):
         return _plan("S06", "CE", b["close"], d["low"].iloc[-6:].min(), f"NIFTY-ஐ விட {gap:+.2f} pp strong", ce)
     pe = [(f"30 நிமிஷம் NIFTY-ஐ விட {gap:+.2f} pp ≤ −0.75", gap <= -0.75), (f"sector bearish ({sec:+.2f}%)" if sec is not None else "sector data இல்லை", sec is not None and sec < -0.2),
           ("VWAP கீழ", b["close"] < lv["VWAP"]), (f"PDL ₹{lv['PDL']:,.2f} breakdown", b["close"] < lv["PDL"]),
           (f"relative volume {rv}× > 2", (rv or 0) > 2), (f"RSI {r:.0f} 25–40", 25 <= r <= 40)]
-    if _all(pe):
+    if _ok(ctx, "S06", "PE", pe):
         return _plan("S06", "PE", b["close"], d["high"].iloc[-6:].max(), f"NIFTY-ஐ விட {gap:+.2f} pp weak", pe)
     return None
 
@@ -324,7 +332,7 @@ def s07(d, ctx):
                 touch = b["low"] <= H[ob] and b["close"] > H[ob] and b["close"] > b["open"]
                 ch = [("bullish BOS (முந்தைய high மேல close)", bos), (f"move {move / a:.1f} ATR ≥ 1.5", move >= 1.5 * a), ("bullish FVG", fvg),
                       ("first retest மட்டும்", fresh), ("OB-ல bullish rejection", touch)]
-                if _all(ch):
+                if _ok(ctx, "S07", "CE", ch):
                     return _plan("S07", "CE", b["close"], L[ob], f"order block ₹{L[ob]:,.2f}–{H[ob]:,.2f} retest", ch)
             else:
                 move = H[ob] - L[seg].min()
@@ -336,7 +344,7 @@ def s07(d, ctx):
                 touch = b["high"] >= L[ob] and b["close"] < L[ob] and b["close"] < b["open"]
                 ch = [("bearish BOS (முந்தைய low கீழ close)", bos), (f"move {move / a:.1f} ATR ≥ 1.5", move >= 1.5 * a), ("bearish FVG", fvg),
                       ("first retest மட்டும்", fresh), ("OB-ல bearish rejection", touch)]
-                if _all(ch):
+                if _ok(ctx, "S07", "PE", ch):
                     return _plan("S07", "PE", b["close"], H[ob], f"order block ₹{L[ob]:,.2f}–{H[ob]:,.2f} retest", ch)
     return None
 
@@ -358,11 +366,11 @@ def s08(d, ctx):
     bd = b["close"] < d["low"].iloc[-13:-1].min()
     ce = [(f"daily EMA 50 ₹{e50d:,.2f} மேல", b["close"] > e50d), ("1 hour HH + HL", hh), ("15-min bullish BOS", bos15u), ("5-min breakout", brk),
           (f"RSI {r:.0f} 55–75", 55 <= r <= 75), (f"ADX {ax:.0f} > 25", ax > 25), _vol_chk(d, 1.5), ("VWAP மேல", b["close"] > vw)]
-    if _all(ce):
+    if _ok(ctx, "S08", "CE", ce):
         return _plan("S08", "CE", b["close"], d15["low"].iloc[-4:].min(), "daily · 1h · 15m · 5m எல்லாம் மேல", ce)
     pe = [(f"daily EMA 50 ₹{e50d:,.2f} கீழ", b["close"] < e50d), ("1 hour LH + LL", ll), ("15-min bearish BOS", bos15d), ("5-min breakdown", bd),
           (f"RSI {r:.0f} 25–45", 25 <= r <= 45), (f"ADX {ax:.0f} > 25", ax > 25), _vol_chk(d, 1.5), ("VWAP கீழ", b["close"] < vw)]
-    if _all(pe):
+    if _ok(ctx, "S08", "PE", pe):
         return _plan("S08", "PE", b["close"], d15["high"].iloc[-4:].max(), "daily · 1h · 15m · 5m எல்லாம் கீழ", pe)
     return None
 
@@ -405,7 +413,7 @@ def s10(d, ctx):
     if len(zone) >= 2:
         ch = [(f"{len(zone)} support levels ஒன்னா ({', '.join(zone[:3])})", True), (f"bullish rejection (lower wick {lw:.0%})", b["close"] > b["open"] and lw >= 0.4),
               ("5-min close level மேல", True), ("15-min bullish trend", up15), _vol_chk(d, 1.5)]
-        if _all(ch):
+        if _ok(ctx, "S10", "CE", ch):
             stop = min(lv[k] for k in zone) - 0.2 * a
             return _s10_plan("CE", b["close"], min(stop, b["low"]), above, ch, f"support cluster {', '.join(zone[:3])} bounce")
     zone = [k for k, v in lvls if abs(b["high"] - v) <= tol and v > b["close"]]
@@ -414,7 +422,7 @@ def s10(d, ctx):
     if len(zone) >= 2:
         ch = [(f"{len(zone)} resistance levels ஒன்னா ({', '.join(zone[:3])})", True), (f"bearish rejection (upper wick {uw:.0%})", b["close"] < b["open"] and uw >= 0.4),
               ("5-min close level கீழ", True), ("15-min bearish trend", dn15), _vol_chk(d, 1.5)]
-        if _all(ch):
+        if _ok(ctx, "S10", "PE", ch):
             stop = max(lv[k] for k in zone) + 0.2 * a
             return _s10_plan("PE", b["close"], max(stop, b["high"]), below, ch, f"resistance cluster {', '.join(zone[:3])} rejection")
     return None
@@ -508,9 +516,11 @@ def scan(sym, d, regime, **kw):
     if mk == "MCX":
         act.append("S09")
     out, notes = [], []
+    ctx["ran"] = []
     for sid in dict.fromkeys(act):
         if sid in MARKET_OK and mk not in MARKET_OK[sid]:
             continue
+        ctx["ran"].append(sid)
         try:
             p = FN[sid](d, ctx)
         except Exception as e:                          # one broken detector never stops the others
@@ -520,6 +530,10 @@ def scan(sym, d, regime, **kw):
             sc, rows = master_score(d, ctx, p)
             p.update(score=sc, score_rows=rows, regime=regime, market=mk)
             out.append(p)
+    SCAN_INFO.update(ran=ctx["ran"], near=ctx.get("near") or [])
     if len({p["side"] for p in out}) > 1:               # conflicting signals → no trade
         return [], [f"{sym}: CE + PE ஒரே நேரத்துல — conflicting → no trade"]
     return out, notes
+
+
+SCAN_INFO = {"ran": [], "near": []}                    # last scan() call: strategies run + one-check-short setups
