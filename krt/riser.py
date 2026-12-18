@@ -159,7 +159,7 @@ def scan(calls, now, send=None, extra=None, ctx=None):
                "time": now.strftime("%H:%M:%S"), "source": c.get("source_label") or c.get("source"), "act": act,
                "hidden": bool(c.get("shadow")), "sl": sl, "burst": burst, "watch": str(cid).startswith("W|"),
                "token": c.get("token"), "exch": c.get("exch"), "expiry": c.get("expiry"), "lot": c.get("lot"), "contract": c.get("contract"),
-               "lots3m": c.get("lots3m")}
+               "lots3m": c.get("lots3m"), "lots_x": c.get("lots_x"), "lots_base": c.get("lots_base")}
         live.append(row)
         if state == "BUILDING":
             continue                              # building rows are shown, not pushed
@@ -183,7 +183,8 @@ def scan(calls, now, send=None, extra=None, ctx=None):
         for a in STATE.get("alerts") or []:                # v162: today's alert cards carry the CURRENT AI answer + jackpot flag
             r = lv_.get(a.get("id"))
             if r:
-                a.update(ai=r["ai"], ai_against=r["ai_against"], jackpot=r["jackpot"], ai_pick=r["ai_pick"], now=r.get("ltp"))
+                a.update(ai=r["ai"], ai_against=r["ai_against"], jackpot=r["jackpot"], ai_pick=r["ai_pick"], now=r.get("ltp"),
+                         lots3m=r.get("lots3m"), lots_x=r.get("lots_x"))
     except Exception:
         picks = []
     if AIP["day"] != day:

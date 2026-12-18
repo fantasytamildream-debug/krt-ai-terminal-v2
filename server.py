@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v205"
+APP_VERSION = "v206"
 EVC = {"t": 0, "d": None}
 
 
@@ -1798,6 +1798,12 @@ def _wt_terminal(sym, day, t, ccache):
     for r in BV.SCR.values():
         if r.get("date") == day and r.get("symbol") == sym and str(r.get("time")) >= t30:
             side_src["PE" if r["side"] == "CRASH" else "CE"].append(f"Big move: {r['side'].lower()}")
+    if "09:20" <= t.strftime("%H:%M") <= "15:00":
+        try:
+            for tk_, v_ in _mover_strikes(t).items():          # v206: Moneycontrol-style movers → Rising also watches their ATM strike
+                items.setdefault(tk_, v_)
+        except Exception:
+            traceback.print_exc()
     t60 = (t - pd.Timedelta(minutes=60)).strftime("%H:%M")
     for r in list(BV.FEED.values()) + list(BV.EARLY.values()):
         if r.get("date") == day and r.get("symbol") == sym and str(r.get("time") or r.get("end") or "") >= t60 and r.get("side") in side_src:
@@ -8392,7 +8398,7 @@ def _riser_watch(t):
     from krt import worldtop as W, bigvol as BV
     day = str(t.date())
     if RW0["day"] != day:
-        RW0.update(day=day, first={}, vol={})
+        RW0.update(day=day, first={}, vol={}, lh={}, px={}, early={})
     items = {}
     for r in list(W.STATE.get("qual_now") or []) + list(W.STATE.get("watch") or [])[:6] + [c for c in W.STATE.get("picks") or [] if c.get("status") == "OPEN"]:
         if r.get("token") and r.get("plan"):
@@ -8441,9 +8447,43 @@ def _riser_watch(t):
         while hist and (t - hist[0][0]).total_seconds() > 200:
             hist.pop(0)
         lots = round((vol - hist[0][1]) / max(1.0, float(v.get("lot") or 1))) if len(hist) > 1 else None
-        out.append({**v, "id": f"W|{tk}", "date": day, "status": "OPEN", "kind": "WATCH", "ltp": ltp, "entry": e0,
-                    "sl": v.get("sl") or round(e0 * 0.85, 2), "lots3m": lots})
+        # 🐋 v206 LOTS SURGE: lots in the last 3 min vs this strike's OWN normal (median of the earlier 3-min windows, last 40 min)
+        lh = RW0.setdefault("lh", {}).setdefault(tk, [])
+        px = RW0.setdefault("px", {}).setdefault(tk, [])
+        px.append((t, ltp))
+        while px and (t - px[0][0]).total_seconds() > 240:
+            px.pop(0)
+        lx, base = None, None
+        if lots is not None:
+            if not lh or (t - lh[-1][0]).total_seconds() >= 60:
+                lh.append((t, lots))
+            while lh and (t - lh[0][0]).total_seconds() > 40 * 60:
+                lh.pop(0)
+            old = sorted(x for tt, x in lh if (t - tt).total_seconds() >= 4 * 60)
+            if len(old) >= 5:
+                base = old[len(old) // 2]
+                lx = round(lots / max(base, 2), 1)
+        p3 = round((ltp / px[0][1] - 1) * 100, 1) if px and px[0][1] else 0.0
+        row_ = {**v, "id": f"W|{tk}", "date": day, "status": "OPEN", "kind": "WATCH", "ltp": ltp, "entry": e0,
+                "sl": v.get("sl") or round(e0 * 0.85, 2), "lots3m": lots, "lots_x": lx, "lots_base": base}
+        out.append(row_)
+        if lx is not None and lx >= LSURGE["x"] and (lots or 0) >= LSURGE["min_lots"] and p3 >= LSURGE["min_prem"] and (ltp / e0 - 1) * 100 <= LSURGE["max_run"]:
+            E = RW0.setdefault("early", {})
+            first = tk not in E
+            E[tk] = dict(E.get(tk) or {}, **{k_: row_.get(k_) for k_ in ("symbol", "strike", "side", "token", "exch", "expiry", "lot", "contract", "source")},
+                         ltp=ltp, lots3m=lots, lots_x=lx, lots_base=base, p3=p3, time=E.get(tk, {}).get("time") or t.strftime("%H:%M"),
+                         last=t.strftime("%H:%M:%S"), entry=(E.get(tk) or {}).get("entry") or ltp)
+            if first:
+                try:
+                    from krt.notify import both as _b
+                    _b(f"🐋 பெரிய LOTS வருது · {row_['symbol']} {row_.get('strike') or ''} {row_['side']}\n3 நிமிஷத்துல {lots} lots = வழக்கத்தை விட {lx}× · premium ₹{ltp:g} ({p3:+}% / 3 min)\n"
+                       f"👉 ஏறப்போகலாம் — Rising card-ல ✅ / ⏳ / ❌ பார்த்து, 1 lot, SL கட்டாயம்.", f"lsurge|{tk}", True)
+                except Exception:
+                    pass
     return out
+
+
+LSURGE = {"x": 3.0, "min_lots": 20, "min_prem": 1.0, "max_run": 6.0}   # 🐋 lots ≥ 3× normal · ≥ 20 lots · premium already +1 % (buyers, not sellers) · not run > 6 %
 
 
 def _riser_ctx():
@@ -8532,10 +8572,85 @@ def riser_state():
     except Exception:
         traceback.print_exc()
     try:
+        day_ = str(now_ist().date())
+        if RW0.get("day") == day_:
+            R = dict(R, early=sorted((RW0.get("early") or {}).values(), key=lambda x: x.get("last") or "", reverse=True)[:12], lsurge=LSURGE)
+    except Exception:
+        traceback.print_exc()
+    try:
         R = dict(R, ctx=rise_ctx([r.get("symbol") for r in (R.get("live") or []) + (R.get("alerts") or [])]))
     except Exception:
         traceback.print_exc()
     return R
+
+
+MOVC = {"t": 0, "d": None}
+
+
+def movers_now():
+    """v206 📊 Moneycontrol-style F&O movers from OUR live quotes (no scraping): top gainers / losers · 🔥 Vol Shocker (volume ≥ 2.5× normal
+    for this time of day + moving ≥ 1 %) · 🏔 52-week high / 🕳 low (within 0.5 %). tags[symbol] = list of badges used by the Rising cards."""
+    if MOVC["d"] and time.time() - MOVC["t"] < 15:
+        return MOVC["d"]
+    from krt import fullscan as FSm
+    lq = FSm.C.get("live_q") or {}
+    hl = FSm.C.get("hl52") or {}
+    rows = []
+    for k, v in lq.items():
+        if not isinstance(v, dict) or v.get("pct") is None or not v.get("ltp") or k in WT_IDX:
+            continue
+        h_ = hl.get(k) or (None, None)
+        rows.append({"symbol": k, "ltp": v["ltp"], "pct": round(float(v["pct"]), 2), "vr": v.get("vol_ratio"),
+                     "hi52": h_[0], "lo52": h_[1]})
+    up = sorted([r for r in rows if r["pct"] > 0], key=lambda r: -r["pct"])[:10]
+    dn = sorted([r for r in rows if r["pct"] < 0], key=lambda r: r["pct"])[:10]
+    vs = sorted([r for r in rows if (r["vr"] or 0) >= 2.5 and abs(r["pct"]) >= 1], key=lambda r: -(r["vr"] or 0))[:10]
+    h52 = [r for r in rows if r["hi52"] and r["ltp"] >= r["hi52"] * 0.995 and r["pct"] > 0]
+    l52 = [r for r in rows if r["lo52"] and r["ltp"] <= r["lo52"] * 1.005 and r["pct"] < 0]
+    tags = {}
+    for i, r in enumerate(up):
+        tags.setdefault(r["symbol"], []).append(f"G{i + 1}")
+    for i, r in enumerate(dn):
+        tags.setdefault(r["symbol"], []).append(f"L{i + 1}")
+    for r in vs:
+        tags.setdefault(r["symbol"], []).append(f"VS{r['vr']}")
+    for r in h52:
+        tags.setdefault(r["symbol"], []).append("H52")
+    for r in l52:
+        tags.setdefault(r["symbol"], []).append("L52")
+    MOVC.update(t=time.time(), d={"up": up, "dn": dn, "vs": vs, "h52": h52[:10], "l52": l52[:10], "tags": tags, "n": len(rows)})
+    return MOVC["d"]
+
+
+MOVW = {"t": 0, "items": {}}
+
+
+def _mover_strikes(t):
+    """top movers' near-ATM strike (CE for gainers / 52WK H / up vol-shockers, PE for losers / 52WK L) → watched by Rising (refreshed 5 min)."""
+    if time.time() - MOVW["t"] < 300:
+        return MOVW["items"]
+    MOVW["t"] = time.time()
+    mv = movers_now()
+    want = {}
+    for r in mv["up"][:5] + [x for x in mv["vs"] if x["pct"] > 0][:3] + mv["h52"][:3]:
+        want[(r["symbol"], "CE")] = r
+    for r in mv["dn"][:4] + [x for x in mv["vs"] if x["pct"] < 0][:2] + mv["l52"][:2]:
+        want[(r["symbol"], "PE")] = r
+    out = {}
+    for (sym, sd), r in list(want.items())[:14]:
+        try:
+            px_ = float(r["ltp"])
+            pl = pat_option_plan(sym, sd, px_, px_ * (0.99 if sd == "CE" else 1.01), px_ * (1.02 if sd == "CE" else 0.98), near=True)
+            o = (pl or {}).get("sel") or {}
+            if o.get("token"):
+                tg = movers_now()["tags"].get(sym) or []
+                out[str(o["token"])] = {"symbol": sym, "strike": o.get("strike"), "side": sd, "token": o["token"], "exch": o.get("exch") or "NFO",
+                                        "expiry": pl.get("expiry"), "lot": o.get("lot"), "contract": o.get("contract"), "sl": o.get("sl"),
+                                        "targets": o.get("targets") or [], "source": "📊 Market mover " + " ".join(tg[:2])}
+        except Exception:
+            continue
+    MOVW["items"] = out
+    return out
 
 
 SECH = {"day": None, "h": {}, "seen": {}}
@@ -8596,7 +8711,9 @@ def rise_ctx(syms):
         if "surge" not in v and seen_ and now_ - seen_[0] < 15 * 60 and seen_[2] * (v["pct"] - (past[0] if past else v["pct"])) >= 0:
             v["surge"], v["surge_strong"], v["move10"] = seen_[1], abs(seen_[2]) >= SURGE["strong"], v.get("move10", seen_[2])   # light stays 15 min
     want = {x for x in syms if x}
-    return {"nifty": pct.get("NIFTY"), "n15": n15, "nsec": len(sec), "sec": sec, "surge_cfg": SURGE,
+    mv = movers_now()
+    return {"nifty": pct.get("NIFTY"), "n15": n15, "nsec": len(sec), "sec": sec, "surge_cfg": SURGE, "movers": mv,
+            "tags": {x: mv["tags"].get(x) for x in want if mv["tags"].get(x)},
             "symsec": {x: sec_of.get(x) for x in want}, "pct": {x: pct.get(x) for x in want}}
 
 

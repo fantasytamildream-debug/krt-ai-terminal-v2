@@ -5689,21 +5689,54 @@ function rsVerdict(r,R,fe){ const X=(R||{}).ctx||{}, up=r.side!=="PE", sg=up?1:-
   if(!idx&&!mcx){ if(S){ const agree=sg*S.pct>=0.2&&(up?S.up*2>S.n:S.up*2<S.n); agree?ok(`🏭 ${sn} ${sp(S.pct)} (${S.up}/${S.n} ஏறுது) · rank ${S.rank}/${X.nsec}`):sg*S.pct<=-0.15?bad(`🏭 ${sn} ${sp(S.pct)} — sector எதிர்`,true):bad(`🏭 ${sn} ${sp(S.pct)} — sector flat`,false); }
     else bad("🏭 sector data இல்லை",false);
     if(st!=null) sg*st>=0.3?ok(`📊 ${sym} ${sp(st)}`):sg*st<0?bad(`📊 ${sym} ${sp(st)} — stock எதிர்`,true):bad(`📊 ${sym} ${sp(st)} — stock weak`,false); }
-  if(fe!=null) fe<=5?ok(`🎯 entry அருகில் (+${Number(fe).toFixed(0)}%)`):fe>12?bad(`🏃 ஏற்கனவே +${Number(fe).toFixed(0)}% — late, துரத்த வேண்டாம்`,true):bad(`🏃 +${Number(fe).toFixed(0)}% ஏறிடுச்சு — dip-க்கு காத்திரு`,false);
+  if(mcx){ st!=null?(sg*st>=0.2?ok(`🛢 ${sym} futures ${sp(st)}`):sg*st<=-0.2?bad(`🛢 ${sym} futures ${sp(st)} — எதிர்`,true):bad(`🛢 ${sym} futures ${sp(st)} — flat`,false)):bad("🛢 MCX direction data இல்லை",false); }
+  if(fe!=null&&fe<-3) bad(`📉 entry-க்கு கீழ விழுந்துடுச்சு (${Number(fe).toFixed(0)}%) — காத்திரு`,false);
+  else if(fe!=null) fe<=5?ok(`🎯 entry அருகில் (+${Number(fe).toFixed(0)}%)`):fe>12?bad(`🏃 ஏற்கனவே +${Number(fe).toFixed(0)}% — late, துரத்த வேண்டாம்`,true):bad(`🏃 +${Number(fe).toFixed(0)}% ஏறிடுச்சு — dip-க்கு காத்திரு`,false);
   if(!mcx&&hm<"09:45") bad("⏰ 9:45 முன் — record: காலை calls பெரும்பாலும் SL",false);
   if(!mcx&&hm>"14:45") bad("⏰ 2:45-க்கு அப்புறம் — time குறைவு",false);
+  const tg=(X.tags||{})[sym]||[], vsT=tg.find(x=>x.startsWith("VS"));
+  if(vsT&&st!=null&&sg*st>0) ok(`🔥 Vol Shocker — volume ${vsT.slice(2)}× வழக்கம்`);
+  if(up&&tg.includes("H52")) ok("🏔 52-week high-ல — breakout"); if(!up&&tg.includes("L52")) ok("🕳 52-week low-ல — breakdown");
+  if(up&&tg.includes("L52")) bad("🕳 52-week low-ல — CE-க்கு எதிர்",false); if(!up&&tg.includes("H52")) bad("🏔 52-week high-ல — PE-க்கு எதிர்",false);
+  const gT=tg.find(x=>x[0]===(up?"G":"L")&&/^[GL](10|[1-9])$/.test(x)); if(gT) ok(`📊 இன்னைக்கு top ${up?"gainer":"loser"} #${gT.slice(1)}`);
+  if(!idx&&r.lots3m!=null&&r.lots3m<10&&!(r.lots_x>=3)) bad(`💧 3 நிமிஷத்துல ${r.lots3m} lots தான் — volume குறைவு, exit கஷ்டம்`,false);
+  if(r.lots_x!=null&&r.lots_x>=3) ok(`🐋 lots ${r.lots_x}× வழக்கத்தை விட (${r.lots3m} vs ~${r.lots_base}) — பெரிய ஆட்கள் வர்றாங்க`);
   const surge=S&&S.surge&&((S.surge==="UP")===up); if(surge) ok(`💡 ${sn} திடீர் ${up?"ஏற்றம்":"இறக்கம்"} ${sp(S.move10)} / 10 நிமிஷம்`);
   if(r.jackpot) ok("🎰 jackpot move");
   const v=no.length?"NO":wait.length?"WAIT":"TAKE";
-  return {v, C, surge, S, sn, strong:v==="TAKE"&&(r.jackpot||surge), why:no[0]||wait[0]||""}; }
+  /* 🎰 v206 jackpot: the OLD jackpot flag (AI ≥ 70 · strong/burst · lots) OR a new path — strong/burst + AI ≥ 55, big lots, or sector surge —
+     but ONLY when the simple answer is ✅ எடு (market + sector + stock + time + not late). */
+  const jack=v==="TAKE"&&(r.jackpot||surge||(r.lots_x||0)>=3||(!!vsT&&st!=null&&sg*st>0)||(up?tg.includes("H52"):tg.includes("L52"))||((r.state==="STRONG"||r.burst)&&((r.ai||0)>=55||(r.lots_x||0)>=2)));
+  return {v, C, surge, S, sn, strong:jack, jack, why:no[0]||wait[0]||""}; }
+/* v206 🐋 BIG LOTS EARLY — a strike suddenly trading ≥ 3× its own normal lots while the premium is already ticking up (buyers, not sellers) */
+function earlyBox(R){ const E=(R||{}).early||[]; if(!E.length) return "";
+  return `<div style="margin:5px 0;padding:6px 8px;border:3px solid #38bdf8;border-radius:12px;background:rgba(56,189,248,.10)"><b style="font-size:15.5px;color:#7dd3fc">🐋 பெரிய LOTS வருது — ஏறப்போகலாம் (early)</b> <small class="hint">3 நிமிஷ lots ≥ ${(R.lsurge||{}).x||3}× அந்த strike-ஓட வழக்கம் · premium ஏற்கனவே +1% (வாங்குறவங்க அதிகம்) · இன்னும் 6%-க்கு மேல ஏறல</small>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px;margin-top:4px">${E.map(x=>{ const fe=x.entry?(x.ltp/x.entry-1)*100:0, V=R.ctx?rsVerdict(x,R,fe):null, c=V?{TAKE:"#16a34a",WAIT:"#d97706",NO:"#dc2626"}[V.v]:"#38bdf8";
+      return `<div class="rrow" style="border:2px solid ${c};padding:6px;font-size:12px"><div class="ctop"><b class="${x.side==="CE"?"up":"dn"}">🐋 ${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)}</b>${tBox(x.time)}</div>
+        <div><b style="color:#7dd3fc">${x.lots3m} lots / 3 min = ${x.lots_x}× வழக்கம்</b> (normal ~${x.lots_base}) · premium ₹${n2(x.ltp)} (${x.p3>=0?"+":""}${x.p3}% / 3m)</div>
+        ${V?`<div style="font-weight:900;font-size:15px;color:${c}">${V.v==="TAKE"?(V.jack?"🎰 JACKPOT — எடு":"✅ எடு"):V.v==="WAIT"?"⏳ காத்திரு":"❌ வேண்டாம்"}</div><div class="hint">${esc(V.why||"market · sector · stock எல்லாம் உங்க பக்கம்")}</div>`:""}
+        ${x.token?rsPaper({...x,watch:true,sl:Math.round(x.ltp*85)/100}):""}</div>`; }).join("")}</div></div>`; }
 function rsConf(r,R,fe,full){ if(!(R||{}).ctx) return ""; const V=rsVerdict(r,R,fe), up=r.side!=="PE";
-  const M={TAKE:{c:"#16a34a",t:V.strong?"✅✅ எடு — STRONG":"✅ எடு",s:"எல்லா check-உம் உங்க பக்கம் · 1 lot · SL கண்டிப்பா"},WAIT:{c:"#d97706",t:"⏳ காத்திரு",s:V.why},NO:{c:"#dc2626",t:"❌ வேண்டாம்",s:V.why}}[V.v];
+  const M={TAKE:{c:V.jack?"#f59e0b":"#16a34a",t:V.jack?"🎰 JACKPOT — எடு":"✅ எடு",s:"எல்லா check-உம் உங்க பக்கம் · 1 lot · SL கண்டிப்பா"},WAIT:{c:"#d97706",t:"⏳ காத்திரு",s:V.why},NO:{c:"#dc2626",t:"❌ வேண்டாம்",s:V.why}}[V.v];
   const light=V.surge?`<div class="seclight${V.S.surge_strong?" strong":""}${r.jackpot?" jack":""}">💡 ${r.jackpot?"🎰 JACKPOT + ":""}${esc(V.sn).toUpperCase()} SURGE ${(V.S.move10>=0?"+":"")+V.S.move10}% / 10 நிமிஷம் — sector ${up?"ஏறுது":"இறங்குது"}, call அதே பக்கம்</div>`:"";
-  return light+`<div style="${full?"margin:3px 0;":"float:right;min-width:160px;max-width:48%;margin:0 0 4px 8px;"}padding:6px 8px;border:3px solid ${M.c};border-radius:11px;background:${M.c}26;font-size:11.5px;line-height:1.35">
+  const jb=V.jack?`<div class="seclight jack" style="font-size:14px">🎰 JACKPOT SETUP — ${esc((V.C.filter(c=>c[0]&&/🐋|💡|🎰/.test(c[1])).map(c=>c[1].split(" — ")[0]).join(" · "))||"எல்லா check-உம் pass + வேகமான ஏற்றம்")}</div>`:"";
+  return jb+light+`<div style="${full?"margin:3px 0;":"float:right;min-width:160px;max-width:48%;margin:0 0 4px 8px;"}padding:6px 8px;border:3px solid ${M.c};border-radius:11px;background:${M.c}26;font-size:11.5px;line-height:1.35">
     <div style="font-size:${full?17:19}px;font-weight:900;color:${M.c}">${M.t}</div><div style="font-weight:700;margin-bottom:2px">${esc(M.s)}</div>
     <details${V.v==="TAKE"?"":" open"}><summary class="hint" style="cursor:pointer">ஏன்? (${V.C.filter(c=>c[0]).length}✓ ${V.C.filter(c=>c[0]===false).length}✗)</summary>${V.C.map(([ok,t])=>`<div style="color:${ok===true?"#86efac":ok===false?"#fca5a5":"#cbd5e1"}">${ok===true?"✓":ok===false?"✗":"•"} ${t}</div>`).join("")}</details></div>`; }
 function rsTags(r){ return `${r.burst?' <b style="background:#f97316;color:#fff;border-radius:5px;padding:0 6px;font-size:11px">⚡ BURST +3%/1m</b>':""}${r.watch?' <b style="background:#0ea5e9;color:#fff;border-radius:5px;padding:0 6px;font-size:11px">👀 watched strike</b>':""}${r.lots3m?` <small class="hint">${Number(r.lots3m).toLocaleString("en-IN")} lots in 3 min</small>`:""}`; }
 /* 🎰 v162: jackpot marks on Rising cards — CHANCE (AI: strong + size + early + with market) · MOVE (already ran ≥ +20 %) · against market */
+function rsJackV(a,fe,open,R){ const h=rsJack(a,fe,open); if(!h||!(R||{}).ctx) return h; const V=rsVerdict(a,R,fe);
+  return V.v==="NO"?`<div style="margin:2px 0;opacity:.75"><b style="background:#64748b;color:#fff;border-radius:7px;padding:1px 8px">🎰 jackpot signal — ஆனா ❌ ${esc(V.why)}</b></div>`:h; }
+function moversBox(R){ const M=((R||{}).ctx||{}).movers; if(!M||!M.n) return ""; const chip=(r,c,extra)=>`<span style="border:1px solid ${c};border-radius:8px;padding:1px 7px;font-size:11.5px;white-space:nowrap"><b>${esc(r.symbol)}</b> <span style="color:${r.pct>=0?"#4ade80":"#f87171"}">${r.pct>=0?"+":""}${r.pct}%</span>${extra||""}</span>`;
+  const row=(t,L,c,f)=>L.length?`<div style="margin:2px 0;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><b style="min-width:118px;font-size:12px">${t}</b>${L.slice(0,8).map(r=>chip(r,c,f&&f(r))).join("")}</div>`:"";
+  return `<details style="margin:4px 0" open><summary style="cursor:pointer"><b>📊 F&O Market movers</b> <small class="hint">${M.n} stocks · live · Rising இவங்க ATM strike-ஐயும் பார்க்குது · Vol Shocker / 52WK = jackpot-க்கு plus</small></summary>
+    ${row("🟢 Top gainers",M.up,"#16a34a")}${row("🔴 Top losers",M.dn,"#dc2626")}${row("🔥 Vol Shocker",M.vs,"#f59e0b",r=>` · ${r.vr}×`)}${row("🏔 52WK High",M.h52,"#38bdf8")}${row("🕳 52WK Low",M.l52,"#a78bfa")}</details>`; }
+function jackDay(R){ if(!(R||{}).ctx) return ""; const A=((R.alerts||[]).concat(R.live||[])), seen=new Set(), J=[];
+  for(const a of A){ const k=a.symbol+a.strike+a.side; if(seen.has(k)) continue; const c=CALLMAP.get(a.id)||{}, now_=c.ltp||a.now||a.ltp, e=a.entry||c.entry, fe=e?(now_/e-1)*100:0, V=rsVerdict(a,R,fe);
+    if(V.jack||(a.jackpot&&V.v!=="NO")){ seen.add(k); J.push({a,fe,V,now_}); } }
+  if(!J.length) return `<div class="hint" style="margin:3px 0">🎰 இன்னைக்கு jackpot setup இன்னும் இல்லை — வந்த உடனே இங்க பெருசா வரும் (✅ எடு + strong/burst/பெரிய lots/sector surge).</div>`;
+  return `<div style="margin:5px 0;padding:6px 8px;border:3px solid #f59e0b;border-radius:12px;background:linear-gradient(90deg,rgba(245,158,11,.18),rgba(249,115,22,.08))"><b style="font-size:16px;color:#fbbf24">🎰 இன்னைக்கு JACKPOT setups (${J.length})</b> <small class="hint">old jackpot + ✅ எடு check · அப்போ வந்த விலை → இப்போ</small>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${J.slice(0,10).map(({a,fe,V,now_})=>`<span class="${V.v==="TAKE"&&fe<=8?"seclight jack":""}" style="${V.v==="TAKE"&&fe<=8?"":"border:1px solid #f59e0b;border-radius:9px;padding:3px 9px;"}font-size:12.5px"><b>${esc(a.symbol)} ${a.strike!=null?n2(a.strike):""} ${esc(a.side)}</b> · ${esc(String(a.time||"").slice(0,5))} · ₹${n2(a.entry)} → ₹${n2(now_)} <b>${fe>=0?"+":""}${fe.toFixed(0)}%</b> · ${V.v==="TAKE"?(fe<=8?"🎰 எடு":"late — துரத்த வேண்டாம்"):V.v==="WAIT"?"⏳":"❌"}</span>`).join("")}</div></div>`; }
 function rsJack(a,fe,open){ if(a.jackpot&&open&&fe<=8) return `<div style="margin:2px 0"><b style="background:#f97316;color:#fff;border-radius:7px;padding:1px 8px;box-shadow:0 0 10px rgba(249,115,22,.7)">🎰 JACKPOT CHANCE${a.ai!=null?" · AI "+a.ai:""}</b></div>`;
   if(fe>=20) return `<div style="margin:2px 0"><b style="background:#b45309;color:#fff;border-radius:7px;padding:1px 8px">💰 JACKPOT MOVE +${fe.toFixed(0)}%</b> <small class="hint">already ran — don't chase</small></div>`;
   if(a.ai_against&&open) return `<div style="margin:2px 0"><small style="background:#475569;color:#fff;border-radius:6px;padding:1px 6px">⛔ against market — skip</small></div>`; return ""; }
@@ -5718,8 +5751,8 @@ function riserHTML(s){ const R=s.riser||{}, L=R.live||[], A=(R.alerts||[]).filte
   const k=A.map(a=>a.id+a.ltp).join(","); RISE_SEEN=k;   /* v136: voice + popup now come from the 2-second tick feed (riseVoice) */
   if(!L.length&&!A.length) return "";
   return `<div class="labbox" style="border:2px solid #16a34a;font-size:13px"><h2>🚀 Rising now — premium climbing fast <small class="hint">🌱 building +2.5% · 🚀 rising +4% · 🔥 strong +8% in 3 min · ⚡ burst +3% in 1 min · watches every open call + 🌍 World Top setups + 🐋 big-player strikes · every 10 s · alerts kept all day · ${esc(R.time||"")}</small></h2>
-    ${aipBox(R)}
-    ${L.length?L.slice().filter(r=>RSV==="ALL"||!R.ctx||(RSV==="TAKE"?rsVerdict(r,R,r.from_entry).v==="TAKE":rsVerdict(r,R,r.from_entry).v!=="NO")).sort((a,b)=>(b.ai_pick?1:0)-(a.ai_pick?1:0)).map(r=>`<div class="rrow${r.ai_pick?" aipick":""}" style="border-color:${r.ai_pick?"#ec4899":r.state==="BUILDING"?"#f59e0b":"#16a34a"}">${rsConf(r,R,r.from_entry)}${r.jackpot?rsJack(r,r.from_entry||0,true):""}${riseAiTag(r)}<div class="ctop"><b class="${r.side==="CE"?"up":"dn"}">${r.state==="STRONG"?"🔥 STRONG":r.state==="RISING"?"🚀 RISING":"🌱 BUILDING"} · ${esc(r.symbol)} ${n2(r.strike)} ${r.side}</b>${rsTags(r)}<span>${srcTag(r.source)}${r.hidden?' · <b style="color:#f59e0b">hidden module (losing record)</b>':""}</span></div>
+    ${jackDay(R)}${earlyBox(R)}${moversBox(R)}${aipBox(R)}
+    ${L.length?L.slice().filter(r=>RSV==="ALL"||!R.ctx||(RSV==="TAKE"?rsVerdict(r,R,r.from_entry).v==="TAKE":rsVerdict(r,R,r.from_entry).v!=="NO")).sort((a,b)=>(b.ai_pick?1:0)-(a.ai_pick?1:0)).map(r=>`<div class="rrow${r.ai_pick?" aipick":""}" style="border-color:${r.ai_pick?"#ec4899":r.state==="BUILDING"?"#f59e0b":"#16a34a"}">${rsConf(r,R,r.from_entry)}${r.jackpot?rsJackV(r,r.from_entry||0,true,R):""}${riseAiTag(r)}<div class="ctop"><b class="${r.side==="CE"?"up":"dn"}">${r.state==="STRONG"?"🔥 STRONG":r.state==="RISING"?"🚀 RISING":"🌱 BUILDING"} · ${esc(r.symbol)} ${n2(r.strike)} ${r.side}</b>${rsTags(r)}<span>${srcTag(r.source)}${r.hidden?' · <b style="color:#f59e0b">hidden module (losing record)</b>':""}</span></div>
       ${r.act?`<div><b>👉 ${esc(r.act)}</b></div>`:""}
       <div>₹${n2(r.ltp)} · <b class="up">+${r.chg3m}% in 3 min</b> · ${r.from_entry>=0?"+":""}${r.from_entry}% from entry ₹${n2(r.entry)}${r.t1?` · T1 ₹${n2(r.t1)} (${r.to_t1>=0?"+":""}${r.to_t1}%)`:""}</div>
       ${r.coach?coachHTML(r.coach):'<div class="hint">👉 In the trade? move SL up. Not in? only on a small pullback — fast moves can reverse.</div>'}${r.vr?`<div class="hint">stock volume ${r.vr}× · ${esc(r.oi||"")}</div>`:""}${rsPaper(r)}<div style="clear:both"></div></div>`).join(""):'<div class="hint">Nothing rising right now.</div>'}
@@ -5727,7 +5760,7 @@ function riserHTML(s){ const R=s.riser||{}, L=R.live||[], A=(R.alerts||[]).filte
     ${A.length?`<div style="margin-top:6px"><b>Today's rising alerts (${A.length})</b> <small class="hint">each card: when it rose · entry · price then → now · AI answer</small>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:7px;margin-top:4px">${A.slice(0,30).filter(a=>{ if(RSV==="ALL"||!R.ctx) return true; const c=CALLMAP.get(a.id)||{}, now_=c.ltp||a.now||a.ltp, e=a.entry||c.entry, fe=e?(now_/e-1)*100:0, v=rsVerdict(a,R,fe).v; return RSV==="TAKE"?v==="TAKE":v!=="NO"; }).slice(0,20).map(a=>{ const c=CALLMAP.get(a.id)||{}, now_=c.ltp||a.now||a.ltp, e=a.entry||c.entry, open=OPEN_ST.includes(c.status||"OPEN"), fe=e?(now_/e-1)*100:0;
         const v=!open?{t:`Done — ${c.status} (${(c.pnl_lot||0)>=0?"+":"−"}₹${n2(Math.abs(c.pnl_lot||0))}/lot)`,c:"#64748b"}:fe>15?{t:`LATE — already +${fe.toFixed(0)}% from entry. Don't chase.`,c:"#64748b"}:fe>5?{t:`Only on a dip to ≈₹${n2(e*1.03)} — SL ₹${n2(c.sl||a.sl)}`,c:"#d97706"}:fe>=-3?{t:`ENTER OK up to ₹${n2(e*1.05)} · SL ₹${n2(c.sl||a.sl)}`,c:"#16a34a"}:{t:`Fell back below entry — wait`,c:"#dc2626"};
-        return `<div class="rrow" style="border-color:${srcWin(a.source)?(srcWin(a.source).star?"#fbbf24":"#4ade80"):v.c};${srcWin(a.source)?"box-shadow:0 0 0 1px "+(srcWin(a.source).star?"#fbbf24":"#4ade80")+" inset;":""}padding:7px;font-size:12px"><div class="ctop"><b class="${a.side==="CE"?"up":"dn"}">${a.state==="STRONG"?"🔥":"🚀"} ${esc(a.symbol)} ${n2(a.strike)} ${a.side}</b>${tBox(a.time)}</div>${open?rsConf(a,R,fe,true):""}${rsJack(a,fe,open)}${rsTags(a)}
+        return `<div class="rrow" style="border-color:${srcWin(a.source)?(srcWin(a.source).star?"#fbbf24":"#4ade80"):v.c};${srcWin(a.source)?"box-shadow:0 0 0 1px "+(srcWin(a.source).star?"#fbbf24":"#4ade80")+" inset;":""}padding:7px;font-size:12px"><div class="ctop"><b class="${a.side==="CE"?"up":"dn"}">${a.state==="STRONG"?"🔥":"🚀"} ${esc(a.symbol)} ${n2(a.strike)} ${a.side}</b>${tBox(a.time)}</div>${open?rsConf(a,R,fe,true):""}${rsJackV(a,fe,open,R)}${rsTags(a)}
           <div>${srcTag(a.source)}</div><div>Entry ₹${n2(e)} · then ₹${n2(a.ltp)} (+${a.chg3m}%/3m) · now <b>₹${n2(now_)}</b></div>
           <div style="color:${v.c};font-weight:700;margin-top:2px">🤖 ${esc(v.t)}</div>${open?rsPaper(a):""}<div style="clear:both"></div></div>`; }).join("")}</div></div>`:""}</div>`; }
 function hpHTML(s){ const H=s.highprofit||{}, M=H.modules||[], T=H.today||[], St=H.stats||{}, rs=v=>(v>=0?"+":"−")+"₹"+n2(Math.abs(Math.round(v||0)));
@@ -6242,7 +6275,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v205";
+const APPV="v206";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
