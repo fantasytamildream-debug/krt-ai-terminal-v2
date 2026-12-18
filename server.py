@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v206"
+APP_VERSION = "v207"
 EVC = {"t": 0, "d": None}
 
 
@@ -8483,7 +8483,7 @@ def _riser_watch(t):
     return out
 
 
-LSURGE = {"x": 3.0, "min_lots": 20, "min_prem": 1.0, "max_run": 6.0}   # 🐋 lots ≥ 3× normal · ≥ 20 lots · premium already +1 % (buyers, not sellers) · not run > 6 %
+LSURGE = {"x": 3.0, "min_lots": 50, "min_prem": 1.0, "max_run": 6.0}   # 🐋 lots ≥ 3× normal · ≥ 20 lots · premium already +1 % (buyers, not sellers) · not run > 6 %
 
 
 def _riser_ctx():
