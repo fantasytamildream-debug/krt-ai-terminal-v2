@@ -15,7 +15,7 @@ def test_rise_ctx_sector_live(monkeypatch):
 
 def test_frontend():
     h = open("web/index.html").read()
-    assert "function rsConf(" in h and "rsConf(r,R,r.from_entry)" in h and "JACKPOT + sector green" in h
+    assert "function rsConf(" in h and "rsConf(r,R,r.from_entry)" in h and "function rsVerdict(" in h
 
 
 def test_ten_near_and_errors(monkeypatch):

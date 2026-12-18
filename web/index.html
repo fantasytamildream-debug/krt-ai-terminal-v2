@@ -5672,32 +5672,36 @@ function warnHTML(w){ return (w||[]).length?`<div style="color:#f59e0b;font-size
 function riseTag(id,s){ const r=(((s||LAST_S||{}).riser||{}).live||[]).find(x=>x.id===id); return r?`<span style="background:#16a34a;color:#fff;border-radius:8px;padding:1px 7px;font-size:11px;font-weight:800">🚀 ${r.state==="STRONG"?"STRONG ":""}RISING +${r.chg3m}% / 3 min</span>`:""; }
 let RISE_SEEN=null;
 function rsPaper(r){ return r.watch||String(r.id||"").startsWith("W|")?(r.token?paperOpt({symbol:r.symbol,side:r.side,strike:r.strike,expiry:r.expiry,contract:r.contract,token:r.token,exch:r.exch,lot:r.lot,ltp:r.ltp,sl:r.sl,from_src:"🚀 Rising · "+(r.source||""),src_modules:["Rising"]}):""):paperBtn(r.id); }
-/* v204 🚀 Rising confidence — sector LIVE · market now + last 15 min · stock · late · volume · proven source · jackpot */
+/* v205 🚀 Rising — ONE simple answer per card: ✅ எடு / ⏳ காத்திரு / ❌ வேண்டாம்.
+   Built from the real record (Rising flow + jackpot, 11–18 Dec, 48 closed): PE 32 calls 21% win −₹31,334 · CE +₹2,575 · before 11:00 −₹31,728.
+   So: PE only on a real down day (NIFTY ≤ −0.2 %) with sector + stock red · CE only when NIFTY is not falling · nothing before 09:45 ·
+   a 15-minute dip inside an up day is NOT a PE reason (it was counted as ✓ in v204 → POWERINDIA / SRF / SIEMENS / CONCOR PE lost). */
 const RS_IDX=["NIFTY","BANKNIFTY","FINNIFTY","SENSEX","MIDCPNIFTY"], RS_MCX=["GOLD","SILVER","CRUDEOIL","NATURALGAS","COPPER","ZINC","ALUMINIUM","LEAD","NICKEL","GOLDM","SILVERM","CRUDEOILM","NATGASMINI"];
-function rsConf(r,R,fe,full){ const X=(R||{}).ctx; if(!X) return ""; const up=r.side!=="PE", sg=up?1:-1, sym=r.symbol, idx=RS_IDX.includes(sym), mcx=RS_MCX.includes(sym);
-  const C=[]; let got=0, tot=0; const add=(w,ok,txt)=>{ tot+=w; got+=ok===true?w:ok==null?w/2:0; C.push([ok,txt]); };
-  const sn=X.symsec&&X.symsec[sym], S=sn&&X.sec?X.sec[sn]:null, sp=v=>(v>=0?"+":"")+Number(v).toFixed(2)+"%";
-  const surge=S&&S.surge&&((S.surge==="UP")===up);   /* 💡 v204: this sector just jumped (≥ 0.4 pp in ~10 min) in the call's direction */
-  if(idx||mcx) add(0,null,idx?"🏭 index — sector தேவையில்லை":"🏭 MCX — sector இல்லை");
-  else if(S) add(25, sg*S.pct>=0.15&&(up?S.up*2>=S.n:S.up*2<=S.n)?true:sg*S.pct<=-0.15?false:null, `🏭 ${sn} ${sp(S.pct)} (${S.up}/${S.n} ஏறுது) · rank ${S.rank}/${X.nsec} ${S.pct>=0.15?"🟢":S.pct<=-0.15?"🔴":"⚪"}`);
-  else add(25,null,"🏭 sector data இல்லை");
-  if(X.nifty!=null) add(15, sg*X.nifty>0.05?true:sg*X.nifty<-0.05?false:null, `📈 NIFTY இன்னைக்கு ${sp(X.nifty)}`);
-  if(X.n15!=null) add(15, sg*X.n15>0.03?true:sg*X.n15<-0.03?false:null, `⏱ NIFTY கடைசி 15 நிமிஷம் ${sp(X.n15)}${sg*X.n15<-0.03?" — ⚠ திரும்புது":""}`);
-  const st=X.pct&&X.pct[sym];
-  if(!idx&&st!=null) add(15, sg*st>0.2?true:sg*st<-0.2?false:null, `📊 ${esc(sym)} ${sp(st)}`);
-  if(fe!=null) add(10, fe<=5?true:fe>12?false:null, fe<=5?`🎯 entry அருகில் (+${Number(fe).toFixed(0)}%)`:`🏃 ஏற்கனவே +${Number(fe).toFixed(0)}% — late`);
-  if(r.vr!=null) add(10, r.vr>=1.5?true:r.vr<1?false:null, `🔊 volume ${r.vr}×`);
-  const w=typeof srcWin==="function"?srcWin(r.source):null; if(w) add(5,true,`⭐ லாப strategy (${esc(String(r.source||"").slice(0,22))})`);
-  if(r.jackpot) add(5,true,"🎰 jackpot move");
-  if(S&&S.surge) add(10, surge, `💡 ${esc(sn)} திடீர் ${S.surge==="UP"?"ஏற்றம்":"இறக்கம்"} ${sp(S.move10)} / 10 நிமிஷம்${surge?"":" — call-க்கு எதிர்"}`);
-  if(!tot) return "";
-  const pc=Math.round(100*got/tot), bad=C.some(c=>c[0]===false&&/sector|15 நிமிஷம்/.test(c[1]));
-  const L=pc>=75&&!bad?{t:"HIGH",c:"#16a34a",a:r.jackpot&&surge?"🎰💡 JACKPOT + sector SURGE — top confidence (1 lot)":r.jackpot&&S&&sg*S.pct>=0.15?"🎰 JACKPOT + sector green — நம்பலாம் (1 lot)":surge?"💡 sector surge + எல்லாம் சரி — நம்பி எடுக்கலாம்":"நம்பி எடுக்கலாம் (paper / 1 lot)"}:pc>=55?{t:"MEDIUM",c:"#d97706",a:"small · dip-ல மட்டும்"}:{t:"LOW",c:"#dc2626",a:"skip — எதிர் பக்கம் இருக்கு"};
-  const light=surge?`<div class="seclight${S.surge_strong?" strong":""}${r.jackpot?" jack":""}">💡 ${r.jackpot?"🎰 JACKPOT + ":""}${esc(sn).toUpperCase()} SURGE ${sp(S.move10)} / 10 நிமிஷம் — sector ${up?"ஏறுது":"இறங்குது"}, இந்த call அதே பக்கம்</div>`:"";
-  return light+`<div style="${full?"margin:3px 0;":"float:right;min-width:150px;max-width:46%;margin:0 0 4px 8px;"}padding:5px 7px;border:2px solid ${L.c};border-radius:10px;background:${L.c}1f;font-size:11.5px;line-height:1.35">
-    <div style="font-size:14px"><b style="color:${L.c}">${L.t==="HIGH"?"🟢":L.t==="MEDIUM"?"🟡":"🔴"} ${L.t} ${pc}%</b></div>
-    <div style="height:5px;background:#33415588;border-radius:3px;margin:2px 0"><div style="width:${pc}%;height:5px;background:${L.c};border-radius:3px"></div></div>
-    <div><b>${esc(L.a)}</b></div>${C.map(([ok,t])=>`<div style="color:${ok===true?"#86efac":ok===false?"#fca5a5":"#cbd5e1"}">${ok===true?"✓":ok===false?"✗":"•"} ${t}</div>`).join("")}</div>`; }
+let RSV="ALL";
+function rsVerdict(r,R,fe){ const X=(R||{}).ctx||{}, up=r.side!=="PE", sg=up?1:-1, sym=r.symbol, idx=RS_IDX.includes(sym), mcx=RS_MCX.includes(sym);
+  const sn=X.symsec&&X.symsec[sym], S=sn&&X.sec?X.sec[sn]:null, st=X.pct?X.pct[sym]:null, nf=X.nifty, n15=X.n15, sp=v=>(v>=0?"+":"")+Number(v).toFixed(2)+"%";
+  const hm=new Date(Date.now()+(330+new Date().getTimezoneOffset())*60000).toTimeString().slice(0,5);
+  const C=[], no=[], wait=[]; const ok=(t)=>C.push([true,t]), bad=(t,hard)=>{ C.push([false,t]); (hard?no:wait).push(t); };
+  if(!mcx){ if(nf==null) bad("NIFTY data இல்லை",false);
+    else if(up){ nf>=0.1?ok(`📈 NIFTY ${sp(nf)} — ஏறுற நாள்`):nf<=-0.2?bad(`📉 NIFTY ${sp(nf)} — இறங்குற நாள்ல CE வேண்டாம்`,true):bad(`📈 NIFTY ${sp(nf)} — தெளிவா இல்லை`,false); }
+    else { nf<=-0.2?ok(`📉 NIFTY ${sp(nf)} — இறங்குற நாள்`):bad(`📈 NIFTY ${sp(nf)} — market விழல; PE record: 32 calls 21% win, −₹31k`,true); }
+    if(n15!=null){ sg*n15<-0.1?bad(`⏱ NIFTY கடைசி 15 நிமிஷம் ${sp(n15)} — எதிர் பக்கம் திரும்புது`,false):sg*n15>0.05?ok(`⏱ NIFTY கடைசி 15 நிமிஷம் ${sp(n15)}`):C.push([null,`⏱ NIFTY கடைசி 15 நிமிஷம் ${sp(n15)}`]); } }
+  if(!idx&&!mcx){ if(S){ const agree=sg*S.pct>=0.2&&(up?S.up*2>S.n:S.up*2<S.n); agree?ok(`🏭 ${sn} ${sp(S.pct)} (${S.up}/${S.n} ஏறுது) · rank ${S.rank}/${X.nsec}`):sg*S.pct<=-0.15?bad(`🏭 ${sn} ${sp(S.pct)} — sector எதிர்`,true):bad(`🏭 ${sn} ${sp(S.pct)} — sector flat`,false); }
+    else bad("🏭 sector data இல்லை",false);
+    if(st!=null) sg*st>=0.3?ok(`📊 ${sym} ${sp(st)}`):sg*st<0?bad(`📊 ${sym} ${sp(st)} — stock எதிர்`,true):bad(`📊 ${sym} ${sp(st)} — stock weak`,false); }
+  if(fe!=null) fe<=5?ok(`🎯 entry அருகில் (+${Number(fe).toFixed(0)}%)`):fe>12?bad(`🏃 ஏற்கனவே +${Number(fe).toFixed(0)}% — late, துரத்த வேண்டாம்`,true):bad(`🏃 +${Number(fe).toFixed(0)}% ஏறிடுச்சு — dip-க்கு காத்திரு`,false);
+  if(!mcx&&hm<"09:45") bad("⏰ 9:45 முன் — record: காலை calls பெரும்பாலும் SL",false);
+  if(!mcx&&hm>"14:45") bad("⏰ 2:45-க்கு அப்புறம் — time குறைவு",false);
+  const surge=S&&S.surge&&((S.surge==="UP")===up); if(surge) ok(`💡 ${sn} திடீர் ${up?"ஏற்றம்":"இறக்கம்"} ${sp(S.move10)} / 10 நிமிஷம்`);
+  if(r.jackpot) ok("🎰 jackpot move");
+  const v=no.length?"NO":wait.length?"WAIT":"TAKE";
+  return {v, C, surge, S, sn, strong:v==="TAKE"&&(r.jackpot||surge), why:no[0]||wait[0]||""}; }
+function rsConf(r,R,fe,full){ if(!(R||{}).ctx) return ""; const V=rsVerdict(r,R,fe), up=r.side!=="PE";
+  const M={TAKE:{c:"#16a34a",t:V.strong?"✅✅ எடு — STRONG":"✅ எடு",s:"எல்லா check-உம் உங்க பக்கம் · 1 lot · SL கண்டிப்பா"},WAIT:{c:"#d97706",t:"⏳ காத்திரு",s:V.why},NO:{c:"#dc2626",t:"❌ வேண்டாம்",s:V.why}}[V.v];
+  const light=V.surge?`<div class="seclight${V.S.surge_strong?" strong":""}${r.jackpot?" jack":""}">💡 ${r.jackpot?"🎰 JACKPOT + ":""}${esc(V.sn).toUpperCase()} SURGE ${(V.S.move10>=0?"+":"")+V.S.move10}% / 10 நிமிஷம் — sector ${up?"ஏறுது":"இறங்குது"}, call அதே பக்கம்</div>`:"";
+  return light+`<div style="${full?"margin:3px 0;":"float:right;min-width:160px;max-width:48%;margin:0 0 4px 8px;"}padding:6px 8px;border:3px solid ${M.c};border-radius:11px;background:${M.c}26;font-size:11.5px;line-height:1.35">
+    <div style="font-size:${full?17:19}px;font-weight:900;color:${M.c}">${M.t}</div><div style="font-weight:700;margin-bottom:2px">${esc(M.s)}</div>
+    <details${V.v==="TAKE"?"":" open"}><summary class="hint" style="cursor:pointer">ஏன்? (${V.C.filter(c=>c[0]).length}✓ ${V.C.filter(c=>c[0]===false).length}✗)</summary>${V.C.map(([ok,t])=>`<div style="color:${ok===true?"#86efac":ok===false?"#fca5a5":"#cbd5e1"}">${ok===true?"✓":ok===false?"✗":"•"} ${t}</div>`).join("")}</details></div>`; }
 function rsTags(r){ return `${r.burst?' <b style="background:#f97316;color:#fff;border-radius:5px;padding:0 6px;font-size:11px">⚡ BURST +3%/1m</b>':""}${r.watch?' <b style="background:#0ea5e9;color:#fff;border-radius:5px;padding:0 6px;font-size:11px">👀 watched strike</b>':""}${r.lots3m?` <small class="hint">${Number(r.lots3m).toLocaleString("en-IN")} lots in 3 min</small>`:""}`; }
 /* 🎰 v162: jackpot marks on Rising cards — CHANCE (AI: strong + size + early + with market) · MOVE (already ran ≥ +20 %) · against market */
 function rsJack(a,fe,open){ if(a.jackpot&&open&&fe<=8) return `<div style="margin:2px 0"><b style="background:#f97316;color:#fff;border-radius:7px;padding:1px 8px;box-shadow:0 0 10px rgba(249,115,22,.7)">🎰 JACKPOT CHANCE${a.ai!=null?" · AI "+a.ai:""}</b></div>`;
@@ -5715,12 +5719,13 @@ function riserHTML(s){ const R=s.riser||{}, L=R.live||[], A=(R.alerts||[]).filte
   if(!L.length&&!A.length) return "";
   return `<div class="labbox" style="border:2px solid #16a34a;font-size:13px"><h2>🚀 Rising now — premium climbing fast <small class="hint">🌱 building +2.5% · 🚀 rising +4% · 🔥 strong +8% in 3 min · ⚡ burst +3% in 1 min · watches every open call + 🌍 World Top setups + 🐋 big-player strikes · every 10 s · alerts kept all day · ${esc(R.time||"")}</small></h2>
     ${aipBox(R)}
-    ${L.length?L.slice().sort((a,b)=>(b.ai_pick?1:0)-(a.ai_pick?1:0)).map(r=>`<div class="rrow${r.ai_pick?" aipick":""}" style="border-color:${r.ai_pick?"#ec4899":r.state==="BUILDING"?"#f59e0b":"#16a34a"}">${rsConf(r,R,r.from_entry)}${r.jackpot?rsJack(r,r.from_entry||0,true):""}${riseAiTag(r)}<div class="ctop"><b class="${r.side==="CE"?"up":"dn"}">${r.state==="STRONG"?"🔥 STRONG":r.state==="RISING"?"🚀 RISING":"🌱 BUILDING"} · ${esc(r.symbol)} ${n2(r.strike)} ${r.side}</b>${rsTags(r)}<span>${srcTag(r.source)}${r.hidden?' · <b style="color:#f59e0b">hidden module (losing record)</b>':""}</span></div>
+    ${L.length?L.slice().filter(r=>RSV==="ALL"||!R.ctx||(RSV==="TAKE"?rsVerdict(r,R,r.from_entry).v==="TAKE":rsVerdict(r,R,r.from_entry).v!=="NO")).sort((a,b)=>(b.ai_pick?1:0)-(a.ai_pick?1:0)).map(r=>`<div class="rrow${r.ai_pick?" aipick":""}" style="border-color:${r.ai_pick?"#ec4899":r.state==="BUILDING"?"#f59e0b":"#16a34a"}">${rsConf(r,R,r.from_entry)}${r.jackpot?rsJack(r,r.from_entry||0,true):""}${riseAiTag(r)}<div class="ctop"><b class="${r.side==="CE"?"up":"dn"}">${r.state==="STRONG"?"🔥 STRONG":r.state==="RISING"?"🚀 RISING":"🌱 BUILDING"} · ${esc(r.symbol)} ${n2(r.strike)} ${r.side}</b>${rsTags(r)}<span>${srcTag(r.source)}${r.hidden?' · <b style="color:#f59e0b">hidden module (losing record)</b>':""}</span></div>
       ${r.act?`<div><b>👉 ${esc(r.act)}</b></div>`:""}
       <div>₹${n2(r.ltp)} · <b class="up">+${r.chg3m}% in 3 min</b> · ${r.from_entry>=0?"+":""}${r.from_entry}% from entry ₹${n2(r.entry)}${r.t1?` · T1 ₹${n2(r.t1)} (${r.to_t1>=0?"+":""}${r.to_t1}%)`:""}</div>
       ${r.coach?coachHTML(r.coach):'<div class="hint">👉 In the trade? move SL up. Not in? only on a small pullback — fast moves can reverse.</div>'}${r.vr?`<div class="hint">stock volume ${r.vr}× · ${esc(r.oi||"")}</div>`:""}${rsPaper(r)}<div style="clear:both"></div></div>`).join(""):'<div class="hint">Nothing rising right now.</div>'}
+    ${R.ctx?`<div style="margin:4px 0">${[["ALL","எல்லாம்"],["TAKE","✅ எடு மட்டும்"],["NOTNO","✅ + ⏳ (❌ மறை)"]].map(([k,t])=>`<button class="pickbtn" style="${RSV===k?"background:#16a34a;color:#fff":""}" onclick="RSV='${k}';try{LAST_S&&renderFull(LAST_S)}catch(e){};try{spRender()}catch(e){}">${t}</button>`).join("")} <small class="hint">✅ = market + sector + stock + நேரம் + late இல்லை எல்லாம் உங்க பக்கம் · PE = market இறங்குற நாள்ல மட்டும்</small></div>`:""}
     ${A.length?`<div style="margin-top:6px"><b>Today's rising alerts (${A.length})</b> <small class="hint">each card: when it rose · entry · price then → now · AI answer</small>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:7px;margin-top:4px">${A.slice(0,20).map(a=>{ const c=CALLMAP.get(a.id)||{}, now_=c.ltp||a.now||a.ltp, e=a.entry||c.entry, open=OPEN_ST.includes(c.status||"OPEN"), fe=e?(now_/e-1)*100:0;
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:7px;margin-top:4px">${A.slice(0,30).filter(a=>{ if(RSV==="ALL"||!R.ctx) return true; const c=CALLMAP.get(a.id)||{}, now_=c.ltp||a.now||a.ltp, e=a.entry||c.entry, fe=e?(now_/e-1)*100:0, v=rsVerdict(a,R,fe).v; return RSV==="TAKE"?v==="TAKE":v!=="NO"; }).slice(0,20).map(a=>{ const c=CALLMAP.get(a.id)||{}, now_=c.ltp||a.now||a.ltp, e=a.entry||c.entry, open=OPEN_ST.includes(c.status||"OPEN"), fe=e?(now_/e-1)*100:0;
         const v=!open?{t:`Done — ${c.status} (${(c.pnl_lot||0)>=0?"+":"−"}₹${n2(Math.abs(c.pnl_lot||0))}/lot)`,c:"#64748b"}:fe>15?{t:`LATE — already +${fe.toFixed(0)}% from entry. Don't chase.`,c:"#64748b"}:fe>5?{t:`Only on a dip to ≈₹${n2(e*1.03)} — SL ₹${n2(c.sl||a.sl)}`,c:"#d97706"}:fe>=-3?{t:`ENTER OK up to ₹${n2(e*1.05)} · SL ₹${n2(c.sl||a.sl)}`,c:"#16a34a"}:{t:`Fell back below entry — wait`,c:"#dc2626"};
         return `<div class="rrow" style="border-color:${srcWin(a.source)?(srcWin(a.source).star?"#fbbf24":"#4ade80"):v.c};${srcWin(a.source)?"box-shadow:0 0 0 1px "+(srcWin(a.source).star?"#fbbf24":"#4ade80")+" inset;":""}padding:7px;font-size:12px"><div class="ctop"><b class="${a.side==="CE"?"up":"dn"}">${a.state==="STRONG"?"🔥":"🚀"} ${esc(a.symbol)} ${n2(a.strike)} ${a.side}</b>${tBox(a.time)}</div>${open?rsConf(a,R,fe,true):""}${rsJack(a,fe,open)}${rsTags(a)}
           <div>${srcTag(a.source)}</div><div>Entry ₹${n2(e)} · then ₹${n2(a.ltp)} (+${a.chg3m}%/3m) · now <b>₹${n2(now_)}</b></div>
@@ -6237,7 +6242,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v204";
+const APPV="v205";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

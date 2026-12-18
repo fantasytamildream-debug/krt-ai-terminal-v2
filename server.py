@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v204"
+APP_VERSION = "v205"
 EVC = {"t": 0, "d": None}
 
 
@@ -7513,7 +7513,7 @@ def _track_prem(items, hm, trail=False):
         st0 = x["status"]
         if lt <= float(x["sl"]):                       # v194: simulated stop-order fill = stop − 2 % slippage (a slower poll ≠ a worse fill);
             fill = max(lt, round(float(x["sl"]) * 0.98, 2))      # a real gap beyond that is kept as the gap price
-            x["status"], x["exit"] = ({"OPEN": "SL HIT", "T1 HIT": "T1 then SL→entry"}.get(st0, "T2 then SL→T1")), fill
+            x["status"], x["exit"] = ({"T1 HIT": "T1 then SL→entry", "T2 HIT": "T2 then SL→T1"}.get(st0, "SL HIT")), fill   # v205: unknown → plain SL
             x["fill_note"] = "stop order fill (sim, 2 % slippage)" if fill > lt else "gap beyond stop"
         elif trail and len(T) > 2 and lt >= T[2]:
             x["status"], x["exit"] = "T3 DONE", lt
