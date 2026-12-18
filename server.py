@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v202"
+APP_VERSION = "v203"
 EVC = {"t": 0, "d": None}
 
 
@@ -4355,6 +4355,10 @@ def worldtop_loop():
             t = now_ist()
             if angel_configured() and not mem_high() and (market_open(t) or t.strftime("%H:%M") <= "23:50" and t.strftime("%H:%M") >= "09:00"):
                 worldtop_scan(t)
+                try:
+                    ten_tick()                            # v203 🔱 10 strategies on the frames just fetched
+                except Exception:
+                    traceback.print_exc()
         except Exception as e:
             traceback.print_exc()
             from krt import worldtop as W
@@ -6533,6 +6537,161 @@ def spider_best(d, allc, tri, elite, day, hm, mo, state=None, cfg=None, kind="be
                     "same stop · 1-lot risk ≤ ₹2,500 · R:R ≥ 1.5 · duplicates merged · ranked by confidence (chart · R:R · profit ₹2–6k · record · freshness)"}
 
 
+TEN = {"day": None, "list": [], "seen": {}, "t": 0, "time": None, "scanned": 0, "regimes": {}, "notes": [], "busy": False}
+TEN_GUARD = {"max_day": 3, "max_open": 1, "day_loss": 5000, "sl_streak": 2, "cool_min": 30, "risk": 2500}
+
+
+def _ten_guard(lst, hm):
+    """KRT master risk management (spec) on the TAKE calls only — every setup is still paper-recorded so each strategy gets a record."""
+    tk = [x for x in lst if x.get("take")]
+    if len(tk) >= TEN_GUARD["max_day"]:
+        return f"இன்னைக்கு {TEN_GUARD['max_day']} trades ஆச்சு"
+    if sum(1 for x in tk if x.get("status") in ("OPEN", "T1 HIT", "T2 HIT")) >= TEN_GUARD["max_open"]:
+        return "ஏற்கனவே 1 trade open"
+    net = sum(float(x.get("pnl") or 0) for x in tk if x.get("status") not in ("OPEN", "T1 HIT", "T2 HIT"))
+    if net <= -TEN_GUARD["day_loss"]:
+        return f"daily loss limit ₹{TEN_GUARD['day_loss']:,} அடிச்சாச்சு"
+    cl = [x for x in tk if x.get("status") not in ("OPEN", "T1 HIT", "T2 HIT")]
+    if len(cl) >= TEN_GUARD["sl_streak"] and all(str(x.get("status")).startswith("SL") for x in cl[-TEN_GUARD["sl_streak"]:]):
+        return "தொடர்ந்து 2 SL — இன்னைக்கு stop"
+    sls = [x.get("closed") for x in tk if str(x.get("status")).startswith("SL") and x.get("closed")]
+    if sls:
+        t0 = pd.Timestamp("2000-01-01 " + max(sls))
+        if pd.Timestamp("2000-01-01 " + hm) - t0 < pd.Timedelta(minutes=TEN_GUARD["cool_min"]):
+            return f"SL-க்கு அப்புறம் {TEN_GUARD['cool_min']} நிமிஷம் cooldown"
+    return None
+
+
+def ten_tick(force=False):
+    """v203 🔱 TRIDENT V2 · 10 strategies — runs on the 5-min frames the World-Top scan already fetched (no extra Angel calls).
+    A new closed candle per symbol → regime → active strategies → master score ≥ 85 → option strike (ATM / ITM, 1-lot risk ≤ ₹2,500,
+    spread ≤ 3 %, no index expiry-day) → paper call. Tracking: T1 → SL entry · T2 → SL T1 · T3 exit · NSE 15:20 exit."""
+    from krt import ten as TN, trident as TR
+    from krt.calls import STORE as _S, CALLS_LOCK as _CL
+    from krt.money import SECTOR as _SEC
+    if TEN["busy"] or (not force and time.time() - TEN["t"] < 50):
+        return
+    TEN.update(busy=True, t=time.time())
+    try:
+        t = now_ist()
+        day, hm = str(t.date()), t.strftime("%H:%M")
+        d = _S.load()
+        if TEN["day"] != day:
+            TEN.update(day=day, list=[x for x in (d.get("ten") or []) if x.get("date") == day], seen={})
+        full = STATE.get("full") or {}
+        fresh_scan = str(full.get("session") or "")[:10] == day
+        I = {x.get("index"): x for x in full.get("index") or []} if fresh_scan else {}
+        secp = {x["sector"]: x.get("pct") for x in ((full.get("money") or {}).get("sectors") or []) if x.get("sector")}
+        t0 = pd.Timestamp(t).tz_localize(None) if getattr(t, "tzinfo", None) else pd.Timestamp(t)
+        frames = {k: v[1] for k, v in list(WT["frames"].items()) if time.time() - v[0] < 600 and v[1] is not None and len(v[1]) >= 60}
+        nf = frames.get("NIFTY")
+        bench = float((nf["close"].iloc[-1] / nf["close"].iloc[-7] - 1) * 100) if nf is not None and len(nf) > 7 else None
+        ch, notes, n = False, [], 0
+        for sym, df in frames.items():
+            mcx = sym in TN.MCX
+            if not mcx and not (TN.CFG["nse_from"] <= hm <= TN.CFG["nse_last"]):
+                continue
+            if mcx and not ("09:15" <= hm <= TN.CFG["mcx_last"]):
+                continue
+            if (t0 - df.index[-1]).total_seconds() > 15 * 60:
+                continue                                   # stale → block
+            last = str(df.index[-1])
+            if TEN["seen"].get(sym) == last and not force:
+                continue
+            TEN["seen"][sym] = last
+            n += 1
+            try:
+                reg = TR.regime_of(df)[0]
+            except Exception:
+                reg = "UNKNOWN"
+            TEN["regimes"][sym] = reg
+            daily = None
+            if sym not in WT_IDX and not mcx:
+                try:
+                    daily = _wt_daily(sym)
+                except Exception:
+                    daily = None
+            setups, nt = TN.scan(sym, df, reg, ix=I.get(sym), daily=daily, bench_r30=bench, sector_pct=secp.get(_SEC.get(sym)))
+            notes += nt
+            for p in setups:
+                if p["score"] < TN.CFG["min_score"]:
+                    continue
+                key = (sym, p["sid"], p["side"])
+                if any((x["symbol"], x["sid"], x["side"]) == key for x in TEN["list"]):
+                    continue
+                if any(x["symbol"] == sym and x.get("time", "") >= (t - pd.Timedelta(minutes=30)).strftime("%H:%M") for x in TEN["list"]):
+                    continue
+                try:
+                    plan = pat_option_plan(sym, p["side"], p["entry"], p["stop"], p["targets"][-1], near=True)
+                except Exception as e:
+                    notes.append(f"{sym} {p['sid']}: option plan {str(e)[:50]}")
+                    continue
+                sel = (plan or {}).get("sel") or {}
+                if not plan or not plan.get("ok") or not sel.get("ltp"):
+                    notes.append(f"{sym} {p['sid']}: option quote இல்லை")
+                    continue
+                if sym in WT_IDX and str(plan.get("expiry")) == day:
+                    notes.append(f"{sym} {p['sid']}: expiry day — block")
+                    continue
+                lt, dl, lot = float(sel["ltp"]), float(sel.get("delta") or 0.5), int(sel.get("lot") or 1)
+                psl = round(max(lt - dl * p["R"], lt * 0.5), 2)
+                pT = [round(lt + dl * abs(tg - p["entry"]), 2) for tg in p["targets"]]
+                risk = round((lt * 1.02 - psl) * lot)
+                spr = sel.get("spread")
+                if risk > TEN_GUARD["risk"]:
+                    notes.append(f"{sym} {p['sid']}: 1-lot risk ₹{risk:,} > ₹2,500 — skip")
+                    continue
+                if spr is not None and spr > 3:
+                    notes.append(f"{sym} {p['sid']}: spread {spr}% — skip")
+                    continue
+                liq = 5 if spr is None or spr <= 1 else 3
+                p["score"] += liq
+                for r_ in p["score_rows"]:
+                    if r_[0] == "Option liquidity":
+                        r_[1], r_[3] = liq, f"spread {spr}%" if spr is not None else "spread —"
+                gw = _ten_guard(TEN["list"], hm) if p["score"] >= TN.CFG["strong"] else "score < 90 (watchlist)"
+                TEN["list"].append({"id": f"T10|{day}|{sym}|{p['sid']}|{p['side']}", "date": day, "time": hm, "sid": p["sid"], "name": p["name"],
+                                    "symbol": sym, "side": p["side"], "strike": sel.get("strike"), "expiry": plan.get("expiry"), "contract": sel.get("contract"),
+                                    "token": sel.get("token"), "exch": sel.get("exch") or ("MCX" if mcx else "NFO"), "lot": lot,
+                                    "entry": lt, "ltp": lt, "sl": psl, "sl0": psl, "targets": pT, "risk": risk, "spread": spr,
+                                    "ul_entry": p["entry"], "ul_stop": p["stop"], "ul_targets": p["targets"], "rr": p["rr"],
+                                    "score": p["score"], "band": TN.band(p["score"]), "checks": p["checks"], "score_rows": p["score_rows"],
+                                    "why": p["why"], "regime": reg, "market": p["market"], "status": "OPEN", "take": gw is None, "guard": gw,
+                                    "seg": "MCX" if mcx else "OPT"})
+                ch = True
+        try:
+            ch = _track_prem(TEN["list"], hm, trail=True) or ch
+        except Exception:
+            traceback.print_exc()
+        if ch:
+            with _CL:
+                d["ten"] = [x for x in (d.get("ten") or []) if x.get("date") != day and x.get("date", "") >= str((t - pd.Timedelta(days=60)).date())] + TEN["list"]
+                _S.dirty = True
+        TEN.update(time=real_hms(), scanned=n or TEN["scanned"], notes=(notes or TEN["notes"])[-15:])
+    finally:
+        TEN["busy"] = False
+
+
+def ten_view():
+    from krt import ten as TN
+    from krt.calls import STORE as _S
+    d = _S.load()
+    day = str(now_ist().date())
+    hist = [x for x in (d.get("ten") or []) if x.get("date") != day] + (TEN["list"] if TEN["day"] == day else [x for x in (d.get("ten") or []) if x.get("date") == day])
+    hist = sorted(hist, key=lambda x: (x.get("date", ""), x.get("time", "")), reverse=True)
+    stats = {}
+    for sid, nm in TN.NAMES.items():
+        cl = [x for x in hist if x.get("sid") == sid and x.get("status") not in ("OPEN", "T1 HIT", "T2 HIT") and x.get("pnl") is not None]
+        w = [x for x in cl if (x.get("pnl") or 0) > 0]
+        stats[sid] = {"name": nm, "n": len(cl), "wins": len(w), "win": round(100 * len(w) / len(cl)) if cl else None,
+                      "net": round(sum(float(x.get("pnl_net", x.get("pnl")) or 0) for x in cl)),
+                      "open": sum(1 for x in hist if x.get("sid") == sid and x.get("status") in ("OPEN", "T1 HIT", "T2 HIT"))}
+    tk = [x for x in hist if x.get("take") and x.get("status") not in ("OPEN", "T1 HIT", "T2 HIT") and x.get("pnl") is not None]
+    return {"time": TEN["time"], "scanned": TEN["scanned"], "regimes": TEN["regimes"], "notes": TEN["notes"], "calls": hist[:200], "stats": stats,
+            "take": {"n": len(tk), "wins": sum(1 for x in tk if (x.get("pnl") or 0) > 0), "net": round(sum(float(x.get("pnl_net", x.get("pnl")) or 0) for x in tk))},
+            "s09": TN.S09_BLOCK, "regime_map": {k: list(v) for k, v in TN.REGIME.items() if v}, "guard": TEN_GUARD, "cfg": TN.CFG}
+
+
 FR = {"day": None, "list": []}
 FLOW_CFG = {"best_min": 7, "good_min": 5, "max_day": 20, "nse_last": "14:00"}
 
@@ -7043,7 +7202,7 @@ def agent_snapshot(sym=None, side=None):
         warn.append(f"{len(stale)} charts-ல கடைசி candle 10 நிமிஷத்துக்கு மேல பழசு — அவற்றை நம்பாதீங்க")
     snap = {"asof": t.strftime("%Y-%m-%d %H:%M"), "market_open": bool(market_open(t)), "doctor": rep, "competition": comp, "radar": radar[:30],
             "challenge": chal, "sectors": sec, "news": news_rows, "daily": daily, "rise": rise, "routine": AG.routine(hm),
-            "selected": sym, "sel": sel, "strikes": strikes, "warnings": warn, "picks": picks, "chat": AG.CHAT["log"][-6:],
+            "selected": sym, "sel": sel, "strikes": strikes, "warnings": warn, "picks": picks, "ten": ten_view(), "chat": AG.CHAT["log"][-6:],
             "limits": ["tick / footprint / market depth history இல்லை", "Moneycontrol · Reuters · Trendlyne paid feeds இல்லை",
                        "delivery % data இல்லை", "orders இல்லை — research + paper மட்டும்"]}
     AGT["snap"] = snap

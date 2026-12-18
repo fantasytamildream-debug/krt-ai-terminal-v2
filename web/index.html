@@ -3934,7 +3934,7 @@ function tgPanel(T,tf,side){ if(!T) return ""; const row=(P)=>{ const ce=P.side=
 /* v194 🟣 JARVIS SETUPS — best JARVIS boxes across every F&O stock + index */
 let JBF="ALL";
 /* ═══════════ v199 🤖 MANNAN AI AGENT ═══════════ */
-let AGS=null, AGQ={sym:"",side:""}, AGT_=0, AGDOC="ALL";
+let AGS=null, AGQ={sym:"",side:""}, AGT_=0, AGDOC="ALL", AGTEN="ALL", AGTK=false;
 async function agLoad(){ try{ const q=new URLSearchParams(AGQ).toString(); const r=await fetch("/api/agent?"+q); AGS=await r.json(); }catch(e){ AGS={ok:false,msg:String(e)}; }
   const p=$("p-agent"); if(p&&!p.hidden) p.innerHTML=agHTML(AGS); }
 function agPill(t,c){ return `<span class="ag-pill" style="background:${c};color:#fff">${esc(t)}</span>`; }
@@ -4003,6 +4003,37 @@ function agHTML(A){ if(!A) return '<div class="cempty">🤖 loading…</div>'; i
     <div id="agChat">${(AGS&&AGS.chat||[]).map(m=>`<div class="ag-msg" style="background:#1e293b">🙋 ${esc(m.q)}</div><div class="ag-msg" style="background:#2e1065">🤖 ${esc(m.a)}</div>`).join("")}</div>
     <div class="ag-chat"><input id="agQ" placeholder="இன்னைக்கு எந்த strategy நம்பலாம்? · NIFTY CE எடுக்கலாமா? · ஏன் loss?" onkeydown="if(event.key==='Enter')agAsk()"><button class="pickbtn" style="background:#7c3aed;color:#fff" onclick="agAsk()">கேளு</button></div>
     <div>${["இன்னைக்கு எதை நம்பலாம்?","எந்த strategy-ஐ நிறுத்தணும்?","இப்போ breakout எது?","எந்த sector strong?"].map(q=>`<span class="ag-chip" onclick="$('agQ').value='${q}';agAsk()">${q}</span>`).join("")}</div></div>`;
+  /* v203 🔱 TRIDENT V2 · 10 STRATEGIES — calls with date · time · entry · SL · targets · exit · result */
+  const TN=A.ten||{}, TC=TN.calls||[], TS=TN.stats||{}, today=(TC.find(x=>x)||{}).date;
+  const TL=TC.filter(x=>(AGTEN==="ALL"||x.sid===AGTEN)&&(!AGTK||x.take));
+  const stc=x=>/SL/.test(x.status)?"#dc2626":/T3|T2|EXIT|T1/.test(x.status)&&(x.pnl||0)>0?"#16a34a":x.status==="OPEN"?"#0891b2":"#64748b";
+  const tchip=(k,t)=>`<button class="pickbtn" style="${AGTEN===k?"background:#f59e0b;color:#000":""}" onclick="AGTEN='${k}';$('p-agent').innerHTML=agHTML(AGS)">${t}</button>`;
+  const trow=x=>{ const ce=x.side==="CE", open=["OPEN","T1 HIT","T2 HIT"].includes(x.status);
+    return `<tr style="${x.take?"background:rgba(245,158,11,.10)":""}"><td>${esc(x.date.slice(5))}<div class="hint">${esc(x.time)}</div></td>
+     <td><b>${esc(x.sid)}</b><div class="hint" style="font-size:11px">${esc(x.name)}</div></td>
+     <td><b style="color:${ce?"#4ade80":"#f87171"}">${ce?"▲":"▼"} ${esc(x.symbol)} ${n2(x.strike)} ${esc(x.side)}</b><div class="hint" style="font-size:11px">${esc(x.regime||"")} · ${esc(x.why||"")}</div></td>
+     <td>${esc(x.band||"")}<div class="hint">${x.score}/100</div></td>
+     <td><b>₹${n2(x.entry)}</b><div class="hint" style="font-size:11px">ul ₹${n2(x.ul_entry)}</div></td>
+     <td class="dn">₹${n2(x.sl0)}${x.sl!==x.sl0?`<div class="hint">→ ₹${n2(x.sl)}</div>`:""}</td>
+     <td class="up" style="font-size:12px">${(x.targets||[]).map((t,i)=>`T${i+1} ₹${n2(t)}`).join("<br>")}</td>
+     <td>${x.exit!=null?`₹${n2(x.exit)}<div class="hint">${esc(x.closed||"")}</div>`:open?`<span class="hint">ltp ₹${n2(x.ltp)}</span>`:"–"}</td>
+     <td><b style="color:${stc(x)}">${esc(x.status)}</b></td>
+     <td><b class="${(x.pnl||0)>=0?"up":"dn"}">${x.pnl!=null?"₹"+n2(x.pnl):"–"}</b><div class="hint" style="font-size:10.5px">lot ${x.lot} · risk ₹${n2(x.risk)}</div></td>
+     <td style="font-size:11.5px">${x.take?'<b style="color:#f59e0b">✅ TAKE</b>':`<span class="hint">📝 paper · ${esc(x.guard||"")}</span>`}${open&&x.token?` <button class="pickbtn pp" style="padding:1px 6px" onclick='paperGo(${JSON.stringify({symbol:x.symbol,side:x.side,strike:x.strike,expiry:x.expiry,contract:x.contract,token:x.token,exch:x.exch,lot:x.lot,ltp:x.ltp,sl:x.sl,from_src:"🔱 "+x.sid+" "+x.name,src_modules:["🔱 "+x.sid]}).replace(/'/g,"&#39;")})'>📝</button>`:""}
+       <details><summary class="hint" style="cursor:pointer">checks</summary>${(x.checks||[]).map(([n,v])=>`<div style="color:${v?"#86efac":"#fca5a5"}">${v?"✓":"✗"} ${esc(n)}</div>`).join("")}
+       ${(x.score_rows||[]).map(r=>`<div class="hint">${esc(r[0])} ${r[1]}/${r[2]} ${esc(r[3]||"")}</div>`).join("")}</details></td></tr>`; };
+  const ten=`<div class="ag-card" style="grid-column:1/-1;border:3px solid #f59e0b"><h3>🔱 TRIDENT AI V2 — 10 STRATEGIES <small class="hint">Index · Stock · MCX options · closed 5-min candles · score ≥ 85 · 1-lot risk ≤ ₹2,500 · scanned ${TN.scanned||0} · ${esc(TN.time||"")}</small></h3>
+    <div>${tchip("ALL",`எல்லாம் (${TC.length})`)}${Object.entries(TS).map(([k,v])=>tchip(k,`${k} ${esc(v.name)}${v.n?` · ${v.win}% ₹${n2(v.net)}`:""}${v.open?` · ${v.open}🟢`:""}`)).join("")}
+      <label class="hint" style="margin-left:6px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap"><input type="checkbox" style="width:auto;margin:0" ${AGTK?"checked":""} onchange="AGTK=this.checked;$('p-agent').innerHTML=agHTML(AGS)"> ✅ TAKE மட்டும்</label></div>
+    <div class="hint" style="margin:3px 0">✅ TAKE (score ≥ 90 + risk guard pass) record: <b>${TN.take?TN.take.n:0}</b> closed · ${TN.take&&TN.take.n?`${TN.take.wins} win · <b class="${TN.take.net>=0?"up":"dn"}">₹${n2(TN.take.net)}</b>`:"இன்னும் இல்லை"} · guard: 1 lot · 1 open · 3/day · ₹5,000 daily loss · 2 SL stop · 30 நிமிஷம் cooldown · expiry-day index block</div>
+    ${TL.length?`<div style="max-height:620px;overflow:auto"><table style="font-size:12.5px"><tr><th>Date</th><th>Strategy</th><th>Call</th><th>Score</th><th>Entry</th><th>SL</th><th>Targets</th><th>Exit</th><th>Result</th><th>P&L</th><th></th></tr>${TL.map(trow).join("")}</table></div>`
+      :'<div class="hint" style="font-size:13.5px">இன்னும் call இல்லை. Strategy rules strict — எல்லா condition-உம் pass ஆகி score ≥ 85 வந்தா மட்டும் இங்க வரும் (NSE 9:30–2:30, MCX இரவு 10:45 வரை).</div>'}
+    <details style="margin-top:4px"><summary class="hint" style="cursor:pointer">🧠 regime → strategies · இப்போ ஒவ்வொரு symbol regime</summary>
+      <div class="hint">${Object.entries(TN.regime_map||{}).map(([k,v])=>`<b>${esc(k)}</b>: ${v.join(", ")}`).join(" · ")} · MCX: + S09 · CE+PE ஒரே நேரம் = no trade</div>
+      <div class="hint">${Object.entries(TN.regimes||{}).map(([k,v])=>`${esc(k)} <b>${esc(v)}</b>`).join(" · ")}</div>
+      <div class="hint" style="color:#fbbf24">⚠ S09: ${esc(TN.s09||"")}</div>
+      ${(TN.notes||[]).length?`<div class="hint">${TN.notes.map(esc).join("<br>")}</div>`:""}</details>
+    <div class="hint" style="margin-top:3px">score = setup quality, win % இல்லை · இந்த 10 rules இன்னும் backtest ஆகல — இந்த table தான் அவங்களோட real record · paper / 1 lot first</div></div>`;
   const P=A.picks||[], PO=[];
   const pk=`<div class="ag-card" style="grid-column:1/-1;border:3px solid #f59e0b;box-shadow:0 0 18px rgba(245,158,11,.25)"><h3>🤖 AI-ன் CALL — இப்போ என்ன எடுக்கலாம் <small class="hint">Rising now 🏆 BEST → Spider best → Rising jackpot → ✅ GOOD · ஒவ்வொரு 15 நொடி</small></h3>
     ${P.length?P.map((p,i)=>{ const ce=p.side==="CE", c=p.tier==="BEST"?(ce?"#16a34a":"#dc2626"):p.tier==="GOOD"?"#0891b2":"#64748b", j=p.token?PO.push({symbol:p.symbol,side:p.side,strike:p.strike,expiry:p.expiry,contract:p.contract,token:p.token,exch:p.exch||"NFO",lot:p.lot,ltp:p.ltp,sl:p.sl,from_src:"🤖 Mannan AI",src_modules:["🤖 Mannan AI"]})-1:-1;
@@ -4015,7 +4046,7 @@ function agHTML(A){ if(!A) return '<div class="cempty">🤖 loading…</div>'; i
       :'<div class="hint" style="font-size:13.5px">இப்போ எந்த module-லிருந்தும் fresh call இல்லை (market closed அல்லது எல்லாம் check fail). NSE 9:20 முதல், MCX மாலை வரை — வந்த உடனே இங்க 👉 வரும். அது வரைக்கும் WAIT.</div>'}
     <div class="hint" style="margin-top:3px">TAKE = எல்லா check pass · SMALL = சில check fail · paper / 1 lot first · guarantee இல்லை</div></div>`;
   window.AGPO=PO;
-  return `<div class="ag">${hero}<div class="ag-grid">${pk}${chal}${strike}${radar}${sect}${comp}${doc}${news}${rout}${chat}</div></div>`; }
+  return `<div class="ag">${hero}<div class="ag-grid">${ten}${pk}${chal}${strike}${radar}${sect}${comp}${doc}${news}${rout}${chat}</div></div>`; }
 async function agAsk(){ const q=($("agQ")||{}).value||""; if(!q.trim()) return; const box=$("agChat"); if(box) box.innerHTML+=`<div class="ag-msg" style="background:#1e293b">🙋 ${esc(q)}</div><div class="ag-msg" id="agWait" style="background:#2e1065">🤖 யோசிக்கிறேன்…</div>`;
   $("agQ").value=""; try{ const r=await fetch("/api/agent/ask",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({q})}); const j=await r.json(); const w=$("agWait"); if(w){ w.id=""; w.textContent="🤖 "+(j.answer||j.msg||"—"); } }catch(e){ const w=$("agWait"); if(w){ w.id=""; w.textContent="🤖 தொடர்பு கிடைக்கல"; } } }
 setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="agent"]'); if(b) b.addEventListener("click",()=>setTimeout(()=>{ $("p-agent").innerHTML=agHTML(AGS); agLoad(); },60)); },0);
@@ -6173,7 +6204,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v202";
+const APPV="v203";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
