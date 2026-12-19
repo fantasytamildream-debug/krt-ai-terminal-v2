@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v208"
+APP_VERSION = "v209"
 EVC = {"t": 0, "d": None}
 
 
@@ -2644,6 +2644,102 @@ def pat_option_plan(sym, side, spot, stop, target, level=None, status=None, expi
 HIX = {"d": {}, "card": {}, "optc": {}, "rise": {"time": None, "best": [], "watch": [], "checked": 0, "sectors": [], "note": None},
        "busy": False}
 INDEX4 = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
+
+
+FA = {"R": None, "lists": None, "t": 0, "busy": False, "done": 0, "total": 0, "err": None, "built": None, "day": None, "lock": threading.Lock()}
+
+
+def fa_build(force=False):
+    """v209 🚀 F&O Advanced Level — every F&O stock's ~5-year daily (hist_daily, cached a session) → krt.fnoadv.analyse.
+    Runs once a day after the close (and on start if nothing is built). Angel fetches are throttled (≥ 0.5 s apart) so live scans
+    are not starved. Read-only; no calls / orders are created."""
+    from krt import fnoadv as FAm
+    from krt.money import SECTOR as _SEC
+    if FA["busy"] or not FA["lock"].acquire(blocking=False):
+        return
+    try:
+        FA.update(busy=True, err=None, done=0)
+        inst = load_inst(ROOT / "data" / "cache")
+        syms = sorted(n for n in (inst.get("fno") or []) if n in (inst.get("eq") or {}) and n not in INDEX4 and n not in WT_IDX)
+        FA["total"] = len(syms)
+        D = {}
+        for s_ in syms:
+            fp = ROOT / "data" / "cache" / "h5y" / f"{re.sub(r'[^A-Z0-9&-]', '_', s_)}.pkl"
+            cached = fp.exists() and (time.time() - fp.stat().st_mtime) < 14 * 3600
+            try:
+                df, _src = hist_daily(s_)
+                if df is not None and len(df) >= 260:
+                    D[s_] = df
+            except Exception:
+                pass
+            FA["done"] += 1
+            if not cached:
+                time.sleep(0.5)
+        nif, _ = hist_daily("NIFTY")
+        sec = dict(SEC_EXTRA)
+        sec.update(_SEC)
+        R = FAm.analyse(D, nif, sec)
+        FA.update(R=R, lists=FAm.lists(R), built=now_ist().strftime("%Y-%m-%d %H:%M"), day=str(now_ist().date()), t=time.time())
+    except Exception as e:
+        FA["err"] = f"{type(e).__name__}: {str(e)[:120]}"
+        traceback.print_exc()
+    finally:
+        FA["busy"] = False
+        FA["lock"].release()
+
+
+def fa_loop():
+    time.sleep(240)                                    # let the morning / start-up scans go first
+    while True:
+        try:
+            t = now_ist()
+            hm = t.strftime("%H:%M")
+            stale = FA["R"] is None or (FA["day"] != str(t.date()) and (hm >= "15:45" or t.weekday() >= 5 or hm < "09:00"))
+            if angel_configured() and stale:
+                fa_build()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(600)
+
+
+def _fa_row(s):
+    return {k: v for k, v in s.items() if k not in ("vec", "acc_parts")}
+
+
+def fa_view():
+    from krt import fnoadv as FAm
+    R = FA["R"]
+    base = {"busy": FA["busy"], "done": FA["done"], "total": FA["total"], "built": FA["built"], "err": FA["err"],
+            "sections": FAm.SECTIONS, "missing": ["Fundamentals (sales / profit / ROE …)", "Delivery %", "FII / DII / MF / promoter holdings",
+                                                   "Bulk / block deals, insider trades", "Futures rollover / basis history", "IV rank history",
+                                                   "ML model zoo (XGBoost / LSTM …)", "4h / 1h multi-timeframe (daily-based only here)", "F&O ban list"]}
+    if not R:
+        return base
+    L = FA["lists"] or {}
+    used = {x for v in L.values() for x in v}
+    bt = sorted(({"name": k, **v} for k, v in R["bt"].items()), key=lambda r: -(r["lift"] or 0))
+    return {**base, "lists": L, "stocks": {k: _fa_row(R["stocks"][k]) for k in used if k in R["stocks"]}, "bt": bt, "base_rate": R["base_rate"],
+            "breadth": R["breadth"], "sectors": R["sectors"], "n": len(R["stocks"]), "errors": R["errors"][:5],
+            "all": sorted(R["stocks"])}
+
+
+def fa_stock(sym):
+    from krt import fnoadv as FAm
+    R = FA["R"]
+    sym = str(sym or "").upper()
+    if not R or sym not in R["stocks"]:
+        return {"ok": False, "msg": "இந்த stock இன்னும் build ஆகல (F&O list-ல இருக்கா? build முடிஞ்சதா?)"}
+    s = R["stocks"][sym]
+    df, _ = hist_daily(sym)
+    d = FAm.frame(df)
+    tail = d.iloc[-160:]
+    bars = [[str(i.date()), round(float(r.open), 2), round(float(r.high), 2), round(float(r.low), 2), round(float(r.close), 2), float(r.volume)]
+            for i, r in tail.iterrows()]
+    lv = FAm.levels(d)
+    return {"ok": True, "stock": _fa_row(s), "acc_parts": s["acc_parts"], "projection": FAm.projection(d),
+            "match": FAm.match(s.get("vec"), [x for x in R["lib"] if x[0] != sym]),
+            "bt_today": {k: R["bt"].get(k) for k in list(s["recent"])}, "bars": bars, "res": lv[0], "sup": lv[1],
+            "ema": {"ema20": [round(float(x), 2) for x in tail["ema20"]], "ema50": [round(float(x), 2) for x in tail["ema50"]]}}
 
 
 def hist_daily(sym):
@@ -9204,6 +9300,18 @@ class H(BaseHTTPRequestHandler):
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": str(e)[:150]}))
             return self._send(404, _json({"ok": False}))
+        if self.path.startswith("/api/fnoadv"):          # 🚀 v209 F&O Advanced Level (read-only)
+            from urllib.parse import urlparse, parse_qs
+            qq = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            try:
+                if qq.get("build") and not FA["busy"]:
+                    threading.Thread(target=fa_build, daemon=True, name="fa").start()
+                if qq.get("sym"):
+                    return self._send(200, _json(fa_stock(qq["sym"])))
+                return self._send(200, _json({"ok": True, **fa_view()}))
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(200, _json({"ok": False, "msg": f"fnoadv: {type(e).__name__} {str(e)[:120]}"}))
         if self.path.startswith("/api/agent"):          # 🤖 v199 Mannan AI agent (read-only)
             from urllib.parse import urlparse, parse_qs
             qq = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -9877,6 +9985,7 @@ if __name__ == "__main__":
     threading.Thread(target=ticker, daemon=True).start()
     threading.Thread(target=news_loop, daemon=True).start()
     threading.Thread(target=gu_loop, daemon=True).start()
+    threading.Thread(target=fa_loop, daemon=True, name="fa").start()     # v209 F&O Advanced Level (daily, after close)
     threading.Thread(target=elite_loop, daemon=True).start()
     threading.Thread(target=power_loop, daemon=True).start()
     threading.Thread(target=v4_loop, daemon=True).start()
