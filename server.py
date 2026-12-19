@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v209"
+APP_VERSION = "v210"
 EVC = {"t": 0, "d": None}
 
 
@@ -2649,6 +2649,48 @@ INDEX4 = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
 FA = {"R": None, "lists": None, "t": 0, "busy": False, "done": 0, "total": 0, "err": None, "built": None, "day": None, "lock": threading.Lock()}
 
 
+FA_FILE = ROOT / "data" / "cache" / "fa_result.pkl"
+
+
+def _fa_hist(sym, inst):
+    """v210 fast: the 5-year pickle is kept (any age) and only the MISSING days are fetched (1 small Angel call) — a daily rebuild no
+    longer re-downloads 5 years × 218 stocks. No pickle yet → the normal 5-year fetch (first time only)."""
+    fp = ROOT / "data" / "cache" / "h5y" / f"{re.sub(r'[^A-Z0-9&-]', '_', sym)}.pkl"
+    df = None
+    try:
+        if fp.exists():
+            df = pd.read_pickle(fp)
+    except Exception:
+        df = None
+    if df is None or len(df) < 120:
+        d_, _ = hist_daily(sym)
+        return d_, True
+    last = pd.Timestamp(df.index[-1]).normalize()
+    sess = pd.Timestamp(_hd_session_day(now_ist())).normalize()
+    if last >= sess or not angel_configured():
+        return df, False
+    tok = (inst.get("eq") or {}).get(sym)
+    if sym == "NIFTY":
+        from krt.instruments import INDEX_SPOT
+        ex, tok = INDEX_SPOT["NIFTY"]
+    else:
+        ex = "NSE"
+    if not tok:
+        return df, False
+    try:
+        t0 = now_ist().tz_localize(None)
+        new = get_angel().candles(ex, tok, "ONE_DAY", last - pd.Timedelta(days=7), t0)
+        if new is not None and len(new):
+            if t0.hour * 60 + t0.minute < 15 * 60 + 35:
+                new = new[pd.to_datetime(new.index).normalize() < t0.normalize()]     # only CLOSED days
+            df = pd.concat([df, new[df.columns.intersection(new.columns)]])
+            df = df[~df.index.duplicated(keep="last")].sort_index()
+            df.to_pickle(fp)
+    except Exception:
+        traceback.print_exc()
+    return df, True
+
+
 def fa_build(force=False):
     """v209 🚀 F&O Advanced Level — every F&O stock's ~5-year daily (hist_daily, cached a session) → krt.fnoadv.analyse.
     Runs once a day after the close (and on start if nothing is built). Angel fetches are throttled (≥ 0.5 s apart) so live scans
@@ -2664,22 +2706,28 @@ def fa_build(force=False):
         FA["total"] = len(syms)
         D = {}
         for s_ in syms:
-            fp = ROOT / "data" / "cache" / "h5y" / f"{re.sub(r'[^A-Z0-9&-]', '_', s_)}.pkl"
-            cached = fp.exists() and (time.time() - fp.stat().st_mtime) < 14 * 3600
+            called = False
             try:
-                df, _src = hist_daily(s_)
+                df, called = _fa_hist(s_, inst)
                 if df is not None and len(df) >= 260:
                     D[s_] = df
             except Exception:
                 pass
             FA["done"] += 1
-            if not cached:
-                time.sleep(0.5)
-        nif, _ = hist_daily("NIFTY")
+            if called:
+                time.sleep(0.35)
+        nif, _ = _fa_hist("NIFTY", inst)
         sec = dict(SEC_EXTRA)
         sec.update(_SEC)
         R = FAm.analyse(D, nif, sec)
         FA.update(R=R, lists=FAm.lists(R), built=now_ist().strftime("%Y-%m-%d %H:%M"), day=str(now_ist().date()), t=time.time())
+        try:                                              # v210: saved → after a restart the tab opens instantly
+            import pickle
+            FA_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with open(FA_FILE, "wb") as f_:
+                pickle.dump({"R": R, "built": FA["built"], "day": FA["day"]}, f_)
+        except Exception:
+            traceback.print_exc()
     except Exception as e:
         FA["err"] = f"{type(e).__name__}: {str(e)[:120]}"
         traceback.print_exc()
@@ -2688,7 +2736,20 @@ def fa_build(force=False):
         FA["lock"].release()
 
 
+def fa_restore():
+    try:
+        import pickle
+        from krt import fnoadv as FAm
+        if FA["R"] is None and FA_FILE.exists():
+            with open(FA_FILE, "rb") as f_:
+                j = pickle.load(f_)
+            FA.update(R=j["R"], lists=FAm.lists(j["R"]), built=j.get("built"), day=j.get("day"))
+    except Exception:
+        traceback.print_exc()
+
+
 def fa_loop():
+    fa_restore()                                       # v210: last build shown at once
     time.sleep(240)                                    # let the morning / start-up scans go first
     while True:
         try:
@@ -2708,6 +2769,8 @@ def _fa_row(s):
 
 def fa_view():
     from krt import fnoadv as FAm
+    if FA["R"] is None:
+        fa_restore()
     R = FA["R"]
     base = {"busy": FA["busy"], "done": FA["done"], "total": FA["total"], "built": FA["built"], "err": FA["err"],
             "sections": FAm.SECTIONS, "missing": ["Fundamentals (sales / profit / ROE …)", "Delivery %", "FII / DII / MF / promoter holdings",
@@ -2732,14 +2795,27 @@ def fa_stock(sym):
     s = R["stocks"][sym]
     df, _ = hist_daily(sym)
     d = FAm.frame(df)
-    tail = d.iloc[-160:]
+    tail = d.iloc[-500:]
     bars = [[str(i.date()), round(float(r.open), 2), round(float(r.high), 2), round(float(r.low), 2), round(float(r.close), 2), float(r.volume)]
             for i, r in tail.iterrows()]
     lv = FAm.levels(d)
-    return {"ok": True, "stock": _fa_row(s), "acc_parts": s["acc_parts"], "projection": FAm.projection(d),
+    strike = None
+    try:
+        P = s["plan"]
+        sd = "PE" if s["side"] == "BEAR" else "CE"
+        pl = pat_option_plan(sym, sd, float(s["close"]), float(P["stop"]), float(P["targets"][0]), near=False)
+        o = (pl or {}).get("sel") or {}
+        if o.get("strike"):
+            strike = {"side": sd, "strike": o.get("strike"), "expiry": pl.get("expiry"), "ltp": o.get("ltp"), "lot": o.get("lot"),
+                      "sl": o.get("sl"), "targets": o.get("targets"), "risk": o.get("risk"), "ok": o.get("ok"), "delta": o.get("delta"),
+                      "why": "next-month expiry (swing) · ATM / 1-strike ITM · premium SL & targets from the stock plan × delta"}
+    except Exception as e:
+        strike = {"err": f"{type(e).__name__}: {str(e)[:80]}"}
+    return {"ok": True, "stock": _fa_row(s), "trend": FAm.trendlines(d), "strike": strike, "story": FAm.story(d, s), "acc_parts": s["acc_parts"], "projection": FAm.projection(d),
             "match": FAm.match(s.get("vec"), [x for x in R["lib"] if x[0] != sym]),
             "bt_today": {k: R["bt"].get(k) for k in list(s["recent"])}, "bars": bars, "res": lv[0], "sup": lv[1],
-            "ema": {"ema20": [round(float(x), 2) for x in tail["ema20"]], "ema50": [round(float(x), 2) for x in tail["ema50"]]}}
+            "ema": {"ema20": [round(float(x), 2) for x in tail["ema20"]], "ema50": [round(float(x), 2) for x in tail["ema50"]]},
+            "marks": [[str(i.date()), k] for k in (s.get("proven_recent") or list(s["recent"]))[:2] for i in [pd.Timestamp(s["recent"].get(k, s["date"]))]]}
 
 
 def hist_daily(sym):
@@ -6641,7 +6717,7 @@ def spider_best(d, allc, tri, elite, day, hm, mo, state=None, cfg=None, kind="be
 
 TEN = {"day": None, "list": [], "seen": {}, "t": 0, "time": None, "scanned": 0, "regimes": {}, "notes": [], "busy": False,
        "near": {}, "ran": {}, "frames": 0, "err": None, "runs": 0}
-TEN_GUARD = {"max_day": 3, "max_open": 1, "day_loss": 5000, "sl_streak": 2, "cool_min": 30, "risk": 2500}
+TEN_GUARD = {"max_day": 3, "max_open": 1, "day_loss": 5000, "sl_streak": 2, "cool_min": 30, "risk": 2500, "pause_n": 3, "pause_win": 0.35}
 
 
 def _ten_guard(lst, hm):
@@ -6767,6 +6843,12 @@ def ten_tick(force=False):
                     if r_[0] == "Option liquidity":
                         r_[1], r_[3] = liq, f"spread {spr}%" if spr is not None else "spread —"
                 gw = _ten_guard(TEN["list"], hm) if p["score"] >= TN.CFG["strong"] else "score < 90 (watchlist)"
+                rec_ = [x for x in (d.get("ten") or []) + TEN["list"] if x.get("sid") == p["sid"] and x.get("pnl") is not None
+                        and x.get("status") not in ("OPEN", "T1 HIT", "T2 HIT")]
+                rec_ = list({x["id"]: x for x in rec_}.values())
+                if len(rec_) >= TEN_GUARD["pause_n"] and sum(float(x["pnl"]) for x in rec_) < 0 and \
+                        sum(1 for x in rec_ if x["pnl"] > 0) / len(rec_) < TEN_GUARD["pause_win"]:
+                    gw = f"📉 {p['sid']} record நஷ்டம் ({len(rec_)} calls) — paper மட்டும்"
                 TEN["list"].append({"id": f"T10|{day}|{sym}|{p['sid']}|{p['side']}", "date": day, "time": hm, "sid": p["sid"], "name": p["name"],
                                     "symbol": sym, "side": p["side"], "strike": sel.get("strike"), "expiry": plan.get("expiry"), "contract": sel.get("contract"),
                                     "token": sel.get("token"), "exch": sel.get("exch") or ("MCX" if mcx else "NFO"), "lot": lot,
@@ -7195,6 +7277,14 @@ def agent_picks(sec_by=None):
                         "contract": x.get("contract"), "time": x.get("time"), "src": x.get("src_rise"), "from": "🚀 Rising jackpot", "tier": "BEST",
                         "tests": [["entry", True]], "entry": x.get("entry"), "q10": None, "jackpot": True})
     out += [card(r, "⚡ Rising now", "GOOD") for r in fl if r.get("tier") == "GOOD"]
+    try:                                                 # v210: a strategy that LOSES in the real record never reaches "AI-ன் CALL"
+        bad_ = {r["name"].split(" · ", 1)[1] for r in _agent_doc() if r["decision"] in ("PAUSE", "DECAYING") and r["n"] >= 10}
+    except Exception:
+        bad_ = set()
+    if bad_:
+        dropped = [p_ for p_ in out if any(b and b in str(p_.get("src") or "") for b in bad_)]
+        out = [p_ for p_ in out if p_ not in dropped]
+        AGT["dropped"] = [f"{p_.get('symbol')} {p_.get('side')} · {p_.get('src')}" for p_ in dropped][:8]
     seen, uniq = set(), []
     for p_ in out:
         k = (p_["symbol"], p_["side"])
@@ -7330,7 +7420,7 @@ def agent_snapshot(sym=None, side=None):
         warn.append(f"{len(stale)} charts-ல கடைசி candle 10 நிமிஷத்துக்கு மேல பழசு — அவற்றை நம்பாதீங்க")
     snap = {"asof": t.strftime("%Y-%m-%d %H:%M"), "market_open": bool(market_open(t)), "doctor": rep, "competition": comp, "radar": radar[:30],
             "challenge": chal, "sectors": sec, "news": news_rows, "daily": daily, "rise": rise, "routine": AG.routine(hm),
-            "selected": sym, "sel": sel, "strikes": strikes, "warnings": warn, "picks": picks, "ten": ten_view(), "chat": AG.CHAT["log"][-6:],
+            "selected": sym, "sel": sel, "strikes": strikes, "warnings": warn, "picks": picks, "ten": ten_view(), "dropped": AGT.get("dropped") or [], "chat": AG.CHAT["log"][-6:],
             "limits": ["tick / footprint / market depth history இல்லை", "Moneycontrol · Reuters · Trendlyne paid feeds இல்லை",
                        "delivery % data இல்லை", "orders இல்லை — research + paper மட்டும்"]}
     AGT["snap"] = snap
@@ -9246,6 +9336,8 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/health":
             return self._send(200, "ok", "text/plain")
         # 📲 service worker / manifest / icon — secret இல்லை, login இல்லாம (phone push register-க்கு)
+        if self.path.startswith("/lwc.js"):              # v210 TradingView Lightweight Charts (Apache-2.0), served locally
+            return self._send(200, (ROOT / "web" / "lwc.js").read_bytes(), "application/javascript; charset=utf-8")
         if self.path in ("/sw.js", "/manifest.json", "/icon.svg"):
             ct = {"/sw.js": "application/javascript; charset=utf-8", "/manifest.json": "application/manifest+json", "/icon.svg": "image/svg+xml"}[self.path]
             return self._send(200, (ROOT / "web" / self.path.lstrip("/")).read_bytes(), ct)

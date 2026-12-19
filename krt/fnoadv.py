@@ -336,6 +336,132 @@ def stage(d, acc, dist, sig_today):
     return 0, "— neutral", "NONE", []
 
 
+def trendlines(d, look=180, k=4):
+    """🤖 auto trendlines from CONFIRMED pivots (k bars each side). Resistance = line through the last two pivot highs that no CLOSE
+    crossed between them; support = same with pivot lows. → points as (date, price) + today's value of the extended line."""
+    w = d.iloc[-look:]
+    n = len(w)
+    H, L, C = w["high"].values, w["low"].values, w["close"].values
+    ph = [i for i in range(k, n - k) if H[i] == H[i - k:i + k + 1].max()]
+    pl = [i for i in range(k, n - k) if L[i] == L[i - k:i + k + 1].min()]
+
+    def fit(idx, arr, above):
+        for a_ in range(len(idx) - 1, 0, -1):
+            for b_ in range(a_ - 1, max(-1, a_ - 5), -1):
+                i, j = idx[b_], idx[a_]
+                if j - i < 8:
+                    continue
+                slope = (arr[j] - arr[i]) / (j - i)
+                line = arr[i] + slope * (np.arange(i, j + 1) - i)
+                seg = C[i:j + 1]
+                if (above and (seg > line * 1.003).any()) or (not above and (seg < line * 0.997).any()):
+                    continue
+                now = arr[i] + slope * (n - 1 - i)
+                return {"p1": [str(w.index[i].date()), round(float(arr[i]), 2)], "p2": [str(w.index[j].date()), round(float(arr[j]), 2)],
+                        "now": round(float(now), 2), "slope_pct": round(float(slope / arr[j] * 100), 3),
+                        "broken": bool(C[-1] > now) if above else bool(C[-1] < now)}
+        return None
+    return {"res": fit(ph, H, True), "sup": fit(pl, L, False)}
+
+
+def zones(d, look=250, k=4):
+    """price ZONES (not single lines): confirmed pivot highs + lows clustered within 0.6 × ATR → [low, high] band, strength = touches."""
+    w = d.iloc[-look:]
+    a = float(d["atr"].iloc[-1]) or float(w["close"].iloc[-1]) * 0.02
+    H, L = w["high"].values, w["low"].values
+    pts = [float(H[i]) for i in range(k, len(w) - k) if H[i] == H[i - k:i + k + 1].max()]
+    pts += [float(L[i]) for i in range(k, len(w) - k) if L[i] == L[i - k:i + k + 1].min()]
+    for col in ("hh250", "ll250"):
+        v = d[col].iloc[-1]
+        if pd.notna(v):
+            pts.append(float(v))
+    pts.sort()
+    Z, cur = [], []
+    for p_ in pts:
+        if cur and p_ - cur[0] > 0.8 * a:
+            Z.append(cur)
+            cur = []
+        cur.append(p_)
+    if cur:
+        Z.append(cur)
+    out = []
+    for z in Z:
+        lo, hi = min(z), max(z)
+        if hi - lo < 0.3 * a:
+            mid = (hi + lo) / 2
+            lo, hi = mid - 0.15 * a, mid + 0.15 * a
+        out.append({"lo": round(lo, 2), "hi": round(hi, 2), "touches": len(z)})
+    c = float(d["close"].iloc[-1])
+    inside = [z for z in out if z["lo"] <= c <= z["hi"]]
+    # price INSIDE a zone: its upper part acts as resistance, its lower part as support (so the nearest level is never skipped)
+    for z in inside:
+        if z["hi"] - c >= 0.2 * a:
+            out.append({"lo": round(c + 0.05 * a, 2), "hi": z["hi"], "touches": z["touches"], "inside": True})
+        if c - z["lo"] >= 0.75 * a:                     # a support right under the price = whipsaw → only when ≥ 0.75 ATR below
+            out.append({"lo": z["lo"], "hi": round(c - 0.5 * a, 2), "touches": z["touches"], "inside": True})
+    res = sorted([z for z in out if z["lo"] > c], key=lambda z: z["lo"])
+    sup = sorted([z for z in out if z["hi"] < c and c - z["lo"] >= 0.75 * a], key=lambda z: -z["hi"])
+    return {"res": res[:4], "sup": sup[:4], "inside": inside[:1], "atr": round(a, 2)}
+
+
+def story(d, s):
+    """TMPV-style read-out: zones → BULLISH ABOVE / BEARISH BELOW plans + plain-language bullets + 4 tiles. All from the candles."""
+    Z = zones(d)
+    c = float(d["close"].iloc[-1])
+    a = Z["atr"]
+    R, Sp = Z["res"], Z["sup"]
+    r1, r2 = (R + [None, None])[:2]
+    s1, s2 = (Sp + [None, None])[:2]
+    # bull: above the nearest resistance zone's LOW edge
+    bt = (r1["hi"] if r1.get("inside") or r1["lo"] - c < 0.3 * a else r1["lo"]) if r1 else c + 1.5 * a
+    bT = [r1["hi"] if r1 and r1["hi"] - bt >= 0.7 * a else bt + 1.5 * a]
+    bT.append(r2["lo"] if r2 and r2["lo"] > bT[0] + 0.5 * a else bT[0] + 1.5 * a)
+    bT.append(r2["hi"] if r2 and r2["hi"] > bT[1] + 0.5 * a else bT[1] + 1.5 * a)
+    bstop = s1["hi"] if s1 and bt - s1["hi"] <= 3.5 * a else bt - 2 * a
+    # bear: below the nearest support zone's LOW edge
+    st = s1["lo"] if s1 else c - 1.5 * a
+    sT = [s2["hi"] if s2 and st - s2["hi"] >= 0.7 * a else st - 1.5 * a]
+    sT.append(s2["lo"] if s2 and s2["lo"] < sT[0] - 0.5 * a else sT[0] - 1.5 * a)
+    sT.append(sT[1] - 1.5 * a)
+    sstop = min(c, r1["lo"]) if r1 else c
+    ph, pl = pivots(d, k=4, look=120)
+    lh = len(ph) >= 2 and ph[-1][1] < ph[-2][1]
+    ll = len(pl) >= 2 and pl[-1][1] < pl[-2][1]
+    hh = len(ph) >= 2 and ph[-1][1] > ph[-2][1]
+    hl = len(pl) >= 2 and pl[-1][1] > pl[-2][1]
+    x = d.iloc[-1]
+    struct = ("Higher highs + higher lows (uptrend)" if hh and hl else "Lower highs + lower lows (downtrend)" if lh and ll
+              else "Lower highs (selling on rallies)" if lh else "Higher lows (buying on dips)" if hl else "Sideways range")
+    trend = "UP" if c > x["ema50"] > x["sma200"] else "DOWN" if c < x["ema50"] < x["sma200"] else "SIDE"
+    rsi_ = float(x["rsi"]) if pd.notna(x["rsi"]) else 50
+    mom = int(max(0, min(100, rsi_ * 0.6 + (20 if c > x["ema20"] else 0) + (20 if x["ema20"] > d["ema20"].iloc[-6] else 0))))
+    mom_lbl = "Strong — buyers in control" if mom >= 70 else "Positive" if mom >= 55 else "Weak — sellers in control" if mom < 40 else "Neutral"
+    zt = lambda z: f"₹{z['lo']:,.0f}–{z['hi']:,.0f}" if z else "—"
+    near_s = s1 and (c - s1["hi"]) <= 1.2 * a
+    near_r = r1 and (r1["lo"] - c) <= 1.2 * a
+    big = [("Stock clear uptrend-ல (EMA50 > SMA200 மேல)" if trend == "UP" else "Stock downtrend-ல (EMA50 < SMA200 கீழ)" if trend == "DOWN" else "Stock sideways / தெளிவான trend இல்லை"),
+           struct,
+           (f"Price support zone {zt(s1)} அருகில்" if near_s else f"Price resistance zone {zt(r1)} அருகில்" if near_r else f"Price இரண்டு zones நடுவுல ({zt(s1)} ↔ {zt(r1)})"),
+           f"Sellers active: {zt(r1)}" + (f" · major resistance {zt(r2)}" if r2 else ""),
+           (f"Trend மாற {zt(r1)} மேல strong breakout வேணும்" if trend != "UP" else f"Trend தொடர {zt(s1)} hold ஆகணும்")]
+    what = [struct.split(" (")[0] + " உருவாகுது",
+            f"கடைசி 20 நாள் range ₹{d['low'].iloc[-20:].min():,.0f}–{d['high'].iloc[-20:].max():,.0f}",
+            f"₹{bt:,.0f} மேல daily close → fresh upside ({' → '.join(f'{t:,.0f}' for t in bT)})",
+            f"₹{st:,.0f} கீழ close → downside ({' → '.join(f'{t:,.0f}' for t in sT)})"]
+    if s.get("today"):
+        what.append("இன்னைக்கு signals: " + ", ".join(s["today"][:3]))
+    take = [(f"Bias bullish — ₹{st:,.0f} கீழ போகாத வரைக்கும்" if trend == "UP" else f"Bias bearish — ₹{bt:,.0f} உடைக்காத வரைக்கும்" if trend == "DOWN"
+             else f"₹{st:,.0f}–₹{bt:,.0f} range-க்குள்ள காத்திருங்க"),
+            f"{zt(s1)} = key support ({s1['touches'] if s1 else 0} தடவை தொட்டது)",
+            f"Upside-க்கு ₹{bt:,.0f} மேல volume-ஓட breakout பாருங்க",
+            "Daily candle close confirmation-க்கு அப்புறம் தான் entry"]
+    return {"zones": Z, "bull": {"trigger": round(bt, 2), "targets": [round(t, 2) for t in bT], "stop": round(bstop, 2)},
+            "bear": {"trigger": round(st, 2), "targets": [round(max(t, 0.01), 2) for t in sT], "stop": round(sstop, 2)},
+            "big": big, "what": what, "take": take,
+            "tiles": {"structure": struct, "bias": ("Bullish above ₹%s" % f"{st:,.0f}") if trend == "UP" else ("Bearish till ₹%s" % f"{bt:,.0f}") if trend == "DOWN" else f"Range ₹{st:,.0f}–{bt:,.0f}",
+                      "support": f"{zt(s1)} · {s1['touches'] if s1 else 0} touches" if s1 else "—", "momentum": mom, "momentum_lbl": mom_lbl}}
+
+
 def targets(d, side):
     """trigger + 3 targets from the base (measured move) and ATR; stop = base / swing invalidation."""
     c = float(d["close"].iloc[-1])
@@ -346,16 +472,32 @@ def targets(d, side):
     height = max(bh - bl, 2 * a)
     if side == "BEAR":
         trig = sup[0] if sup else bl
-        T = [trig - 0.5 * height, trig - height, trig - 1.618 * height]
-        nxt = [s for s in sup[1:] if s < trig]
-        if nxt:
-            T[0] = max(T[0], nxt[0]) if nxt[0] < trig - a else T[0]
-        stop = min(bh, trig + 2 * a)
-        return {"trigger": round(trig, 2), "targets": [round(max(t, 0.01), 2) for t in T], "stop": round(stop, 2), "base": [round(bl, 2), round(bh, 2)]}
+        if trig >= c:
+            trig = min(c, bl)
+        T = [trig - 1.5 * a, trig - 3 * a, trig - max(3.5 * a, min(5 * a, height))]
+        real = [x for x in sup if x < trig * 0.997]
+        for i in range(3):
+            near = [x for x in real if abs(x - T[i]) <= 0.6 * a]
+            if near:
+                T[i] = near[0]
+        T = sorted(T, reverse=True)
+        stop = min(bh, trig + 2 * a, c + 2.5 * a)
+        return {"trigger": round(trig, 2), "targets": [round(max(t, 0.01), 2) for t in T], "stop": round(stop, 2), "base": [round(bl, 2), round(bh, 2)],
+                "atr": round(a, 2), "rr1": round((trig - T[0]) / max(stop - trig, 1e-9), 2)}
     trig = res[0] if res and res[0] < c * 1.15 else bh
-    T = [trig + 0.5 * height, trig + height, trig + 1.618 * height]
-    stop = max(bl, trig - 2 * a)
-    return {"trigger": round(trig, 2), "targets": [round(t, 2) for t in T], "stop": round(stop, 2), "base": [round(bl, 2), round(bh, 2)]}
+    if trig <= c:                                       # already broken out → next resistance / recent high is the trigger
+        trig = max(c, bh)
+    # v210: realistic targets — 1.5 / 3 / min(5 ATR, base height) above the trigger, snapped to a REAL resistance when one sits in range
+    T = [trig + 1.5 * a, trig + 3 * a, trig + max(3.5 * a, min(5 * a, height))]
+    real = [r for r in res if r > trig * 1.003]
+    for i in range(3):
+        near = [r for r in real if abs(r - T[i]) <= 0.6 * a]
+        if near:
+            T[i] = near[0]
+    T = sorted(T)
+    stop = max(bl, trig - 2 * a, c - 2.5 * a)
+    return {"trigger": round(trig, 2), "targets": [round(t, 2) for t in T], "stop": round(stop, 2), "base": [round(bl, 2), round(bh, 2)],
+            "atr": round(a, 2), "rr1": round((T[0] - trig) / max(trig - stop, 1e-9), 2)}
 
 
 def mtf(d):
@@ -540,6 +682,9 @@ def analyse(D, nifty, sector_of=None, now=None):
     # score every stock: stage + accumulation + PROVEN strategies only (lift > 1.1, n ≥ 30)
     good = {k for k, v in bt.items() if v.get("lift") and v["lift"] > 1.1 and v["n"] >= 30}
     for s in stocks.values():
+        P = s["plan"]
+        near = P.get("trigger") and s["side"] == "BULL" and 0 <= (P["trigger"] / s["close"] - 1) * 100 <= 3
+        s["breakout_soon"] = bool(near and s["stage"] in (1, 2, 3))
         recent_good = [k for k in s["recent"] if k in good]
         s["proven_recent"] = recent_good
         lift = max([bt[k]["lift"] for k in recent_good], default=0)
@@ -548,6 +693,12 @@ def analyse(D, nifty, sector_of=None, now=None):
         sc += 5 if (s["rs63"] or 0) > 0 else 0
         sc += 5 if s["mtf"]["Weekly"].endswith("Bullish") else 0
         s["score"] = int(min(100, sc))
+        # 🎰 jackpot possible = the "before the big move" picture: base + accumulation + proven trigger + leadership, not yet run away
+        jk = [("stage 2–5", s["stage"] in (2, 3, 4, 5) and s["side"] == "BULL"), ("accumulation ≥ 65", s["acc"] >= 65),
+              ("proven signal (lift > 1.1)", bool(recent_good)), ("NIFTY-ஐ விட strong (RS 63d > 0)", (s["rs63"] or 0) > 0),
+              ("weekly bullish", s["mtf"]["Weekly"].endswith("Bullish")), ("52W high-க்கு 15 %-க்குள்", s["from_52h"] is not None and s["from_52h"] >= -15)]
+        s["jackpot_checks"] = [[a_, bool(b_)] for a_, b_ in jk]
+        s["jackpot"] = all(b_ for _, b_ in jk)
         bsc = {3: 60, 4: 70, 6: 55, 7: 50}.get(s["stage"], 0) if s["side"] == "BEAR" else 0
         s["bear_score"] = int(min(100, bsc + 0.3 * s["dist"]))
     # market regime + breadth
@@ -579,9 +730,9 @@ def analyse(D, nifty, sector_of=None, now=None):
 
 
 SECTIONS = [
-    ("best", "🏆 Best setup today"), ("ready", "🎯 Breakout ready"), ("confirmed", "🚀 Confirmed breakouts"), ("forming", "🧩 Breakout forming"),
+    ("best", "🏆 Best setup today"), ("bigmovers", "🎰 Jackpot / big movers"), ("soon", "⏰ Breakout விரைவில் (≤3 %)"), ("ready", "🎯 Breakout ready"), ("confirmed", "🚀 Confirmed breakouts"), ("forming", "🧩 Breakout forming"),
     ("accum", "🌱 Early accumulation"), ("retest", "🔁 Retest opportunities"), ("momentum", "📈 Momentum continuation"),
-    ("bigmovers", "💥 Potential big movers"), ("bear_ready", "🔻 Breakdown ready"), ("bear_conf", "🔻 Confirmed breakdowns"),
+    ("bear_ready", "🔻 Breakdown ready"), ("bear_conf", "🔻 Confirmed breakdowns"),
     ("bear_trend", "🔻 Strong bearish"), ("distribution", "⚠ Distribution / exit"), ("false", "🪤 False breakout"),
 ]
 
@@ -597,7 +748,8 @@ def lists(R):
         "accum": pick(lambda s: s["stage"] == 1, lambda s: -s["acc"]),
         "retest": pick(lambda s: s["stage"] == 5, lambda s: -s["score"]),
         "momentum": pick(lambda s: s["stage"] == 6 and s["side"] == "BULL", lambda s: -(s["rs63"] or 0)),
-        "bigmovers": pick(lambda s: s["side"] == "BULL" and s["proven_recent"] and s["acc"] >= 50, lambda s: -s["score"]),
+        "bigmovers": pick(lambda s: s["jackpot"] or (s["side"] == "BULL" and s["proven_recent"] and s["acc"] >= 60), lambda s: (not s["jackpot"], -s["score"])),
+        "soon": pick(lambda s: s["breakout_soon"], lambda s: -s["score"]),
         "bear_ready": pick(lambda s: s["stage"] == 3 and s["side"] == "BEAR", lambda s: -s["bear_score"]),
         "bear_conf": pick(lambda s: s["stage"] == 4 and s["side"] == "BEAR", lambda s: -s["bear_score"]),
         "bear_trend": pick(lambda s: s["stage"] == 6 and s["side"] == "BEAR", lambda s: (s["rs63"] or 0)),

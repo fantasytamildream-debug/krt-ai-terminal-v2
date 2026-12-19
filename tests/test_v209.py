@@ -52,7 +52,7 @@ def test_server_build_and_views(monkeypatch):
     assert v["n"] == 6 and v["bt"] and "NIFTY" not in v["all"]
     d = S.fa_stock("S1")
     json.dumps(d)
-    assert d["ok"] and len(d["bars"]) == 160 and d["projection"]["horizons"] and d["match"]["n"] > 0
+    assert d["ok"] and len(d["bars"]) == 500 and "trend" in d and "jackpot_checks" in d["stock"] and d["projection"]["horizons"] and d["match"]["n"] > 0
 
 
 def test_frontend():
