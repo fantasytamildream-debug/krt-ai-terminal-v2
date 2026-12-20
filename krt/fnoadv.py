@@ -175,34 +175,39 @@ BEAR = {"52-week low breakdown", "Donchian 20 breakdown", "Previous month low br
 
 
 # ───────────────────────── forward outcomes (for backtest only) ─────────────────────────
-def forward(d, n=FWD):
-    """per day: max gain / max loss over the NEXT n sessions (from that day's close), n-day return, and whether +BIG_UP came before −BIG_DN.
-    Used ONLY to score past signals — never as an input to a live signal."""
-    c = d["close"].values
-    h = d["high"].values
-    l = d["low"].values
+def forward(d, n=FWD, up=None, dn=None):
+    """per day: max gain / max loss over the NEXT n sessions (from that day's close), n-day return, and whether +up % came before −dn %.
+    Vectorised (sliding windows). Used ONLY to score past signals — never as an input to a live signal."""
+    up = BIG_UP if up is None else up
+    dn = BIG_DN if dn is None else dn
+    from numpy.lib.stride_tricks import sliding_window_view as sw
+    c = d["close"].values.astype(float)
+    h = d["high"].values.astype(float)
+    l = d["low"].values.astype(float)
     N = len(c)
     mfe = np.full(N, np.nan)
     mae = np.full(N, np.nan)
     ret = np.full(N, np.nan)
     big = np.full(N, np.nan)
     bigd = np.full(N, np.nan)
-    for i in range(N - n):
-        e = c[i]
-        hh = h[i + 1:i + 1 + n]
-        ll = l[i + 1:i + 1 + n]
-        mfe[i] = (hh.max() / e - 1) * 100
-        mae[i] = (ll.min() / e - 1) * 100
-        ret[i] = (c[i + n] / e - 1) * 100
-        up_hit = np.where(hh >= e * (1 + BIG_UP / 100))[0]
-        dn_hit = np.where(ll <= e * (1 - BIG_DN / 100))[0]
-        u = up_hit[0] if len(up_hit) else 999
-        dd = dn_hit[0] if len(dn_hit) else 999
-        big[i] = 1.0 if u < dd else 0.0                       # same-day touch of both = counted as a loss (conservative)
-        # bearish: −BIG_UP before +BIG_DN
-        dn2 = np.where(ll <= e * (1 - BIG_UP / 100))[0]
-        up2 = np.where(hh >= e * (1 + BIG_DN / 100))[0]
-        bigd[i] = 1.0 if (dn2[0] if len(dn2) else 999) < (up2[0] if len(up2) else 999) else 0.0
+    if N > n + 1:
+        m = N - n
+        Hw = sw(h[1:], n)[:m]
+        Lw = sw(l[1:], n)[:m]
+        e = c[:m][:, None]
+        mfe[:m] = (Hw.max(1) / c[:m] - 1) * 100
+        mae[:m] = (Lw.min(1) / c[:m] - 1) * 100
+        ret[:m] = (c[n:n + m] / c[:m] - 1) * 100
+
+        def first(mask):
+            anyh = mask.any(1)
+            return np.where(anyh, mask.argmax(1), 999)
+        u = first(Hw >= e * (1 + up / 100))
+        dd = first(Lw <= e * (1 - dn / 100))
+        big[:m] = (u < dd).astype(float)                   # same-bar touch of both = loss (conservative)
+        d2 = first(Lw <= e * (1 - up / 100))
+        u2 = first(Hw >= e * (1 + dn / 100))
+        bigd[:m] = (d2 < u2).astype(float)
     return pd.DataFrame({"mfe": mfe, "mae": mae, "ret": ret, "big": big, "bigd": bigd}, index=d.index)
 
 
@@ -600,20 +605,55 @@ def match(cur, library, top=25):
                                                             for r, i in zip(rows[:8], idx[:8])]}
 
 
+def base_info(d, max_len=200):
+    """the current base: longest recent window (≥ 20 days) whose high-low depth ≤ 35 % and whose top is within 15 % of today's close."""
+    c = float(d["close"].iloc[-1])
+    best = None
+    for k in range(20, min(max_len, len(d) - 1) + 1, 5):
+        w = d.iloc[-k:]
+        hi, lo = float(w["high"].max()), float(w["low"].min())
+        depth = (hi - lo) / hi * 100
+        if depth <= 35 and c >= hi * 0.85:
+            best = {"days": k, "hi": round(hi, 2), "lo": round(lo, 2), "depth": round(depth, 1), "from_top": round((c / hi - 1) * 100, 1)}
+        elif best and depth > 35:
+            break
+    return best
+
+
+def big_history(d, n=60, up=50.0):
+    """how many times THIS stock gained +50 % within 60 sessions in its history (non-overlapping) — the "does it make big moves" fact."""
+    c, h = d["close"].values, d["high"].values
+    out, i = [], 0
+    while i < len(c) - n:
+        g = (h[i + 1:i + 1 + n].max() / c[i] - 1) * 100
+        if g >= up:
+            out.append([str(d.index[i].date()), round(g)])
+            i += n
+        else:
+            i += 5
+    return out[-5:]
+
+
 # ───────────────────────── universe run ─────────────────────────
-def analyse(D, nifty, sector_of=None, now=None):
+def analyse(D, nifty, sector_of=None, now=None, cfg=None):
     """D: {sym: daily df}. → full result (per-stock latest view + pooled strategy backtest + pre-big-move study)."""
     sector_of = sector_of or {}
+    cfg = dict({"fwd": FWD, "up": BIG_UP, "dn": BIG_DN, "move": MOVE20, "pre": 10, "lib_step": 5, "min_bars": 260}, **(cfg or {}))
+    FW, MV = cfg["fwd"], cfg["move"]
     stocks, bt_rows, lib, pre = {}, [], [], {}
+    rs_raw = {}
     base_n = base_big = 0
     errors = []
     for sym, raw in D.items():
         try:
-            if raw is None or len(raw) < 260:
+            if raw is None or len(raw) < cfg["min_bars"]:
                 continue
             d = with_rs(frame(raw), nifty)
             S = signals(d)
-            F = forward(d)
+            F = forward(d, FW, cfg["up"], cfg["dn"])
+            cl_ = d["close"]
+            rs_raw[sym] = float(np.nansum([0.4 * (cl_.iloc[-1] / cl_.iloc[-63] - 1), 0.2 * (cl_.iloc[-1] / cl_.iloc[-126] - 1),
+                                           0.2 * (cl_.iloc[-1] / cl_.iloc[-189] - 1), 0.2 * (cl_.iloc[-1] / cl_.iloc[-252] - 1)])) if len(cl_) > 252 else np.nan
             ok = F["big"].notna()
             # strategy backtest rows (signal day → next 20 sessions)
             for col in S.columns:
@@ -623,10 +663,10 @@ def analyse(D, nifty, sector_of=None, now=None):
                     bt_rows.append((col, sym, int(m.sum()), f["mfe"].values, f["mae"].values, f["ret"].values,
                                     (f["bigd"] if col in BEAR else f["big"]).values))
             # pre-big-move: day i starts a +20 % in 20 sessions move → signals on days i-10..i-1
-            st = (F["mfe"] >= MOVE20) & ~(F["mfe"].shift().fillna(0) >= MOVE20)
+            st = (F["mfe"] >= MV) & ~(F["mfe"].shift().fillna(0) >= MV)
             base_n += int(ok.sum())
-            base_big += int((F["mfe"] >= MOVE20).sum())
-            win = S.rolling(10, min_periods=1).max().shift().fillna(0).astype(bool)
+            base_big += int((F["mfe"] >= MV).sum())
+            win = S.rolling(cfg["pre"], min_periods=1).max().shift().fillna(0).astype(bool)
             for col in S.columns:
                 if col in BEAR:
                     continue
@@ -635,13 +675,13 @@ def analyse(D, nifty, sector_of=None, now=None):
                 if n_f:
                     p = pre.setdefault(col, [0, 0, 0])
                     p[0] += n_f
-                    p[1] += int((fired & (F["mfe"] >= MOVE20)).sum())
+                    p[1] += int((fired & (F["mfe"] >= MV)).sum())
                     p[2] += int((win[col] & st).sum())
             # pattern library (every 5th day, past only)
-            for i in range(60, len(d) - FWD, 5):
+            for i in range(60, len(d) - FW, cfg["lib_step"]):
                 vv = vec(d, i)
                 if vv is not None and not np.isnan(F["mfe"].iloc[i]):
-                    lib.append((sym, str(d.index[i].date()), vv, float(F["mfe"].iloc[i]), float(F["ret"].iloc[i]), float(F["big"].iloc[i])))
+                    lib.append((sym, str(d.index[i].date()), vv.astype(np.float32), float(F["mfe"].iloc[i]), float(F["ret"].iloc[i]), float(F["big"].iloc[i])))
             today = [k for k in S.columns if bool(S[k].iloc[-1])]
             recent = {k: str(S.index[S[k]][-1].date()) for k in S.columns if S[k].iloc[-10:].any()}
             acc, dist, parts, win_acc = accumulation(d)
@@ -657,9 +697,16 @@ def analyse(D, nifty, sector_of=None, now=None):
                            "side": stg[2], "why": stg[3], "today": today, "recent": recent, "plan": targets(d, side), "mtf": mtf(d),
                            "above50": bool(x["close"] > x["sma50"]) if pd.notna(x["sma50"]) else None,
                            "above200": bool(x["close"] > x["sma200"]) if pd.notna(x["sma200"]) else None,
-                           "vec": vec(d, len(d) - 1)}
+                           "vec": vec(d, len(d) - 1), "base": base_info(d),
+                           "turnover_cr": round(float((d["close"] * d["volume"]).iloc[-50:].mean() / 1e7), 2),
+                           "hi_all": round(float(d["high"].max()), 2), "big_moves": big_history(d)}
         except Exception as e:                           # one bad history never stops the universe
             errors.append(f"{sym}: {type(e).__name__} {str(e)[:60]}")
+    # RS rating 1–99 (IBD-style weighted 3/6/9/12-month return, percentile across this universe)
+    vals_ = sorted(v for v in rs_raw.values() if not np.isnan(v))
+    for sym, v in rs_raw.items():
+        if sym in stocks:
+            stocks[sym]["rs_rating"] = None if np.isnan(v) or not vals_ else int(max(1, min(99, round(np.searchsorted(vals_, v) / len(vals_) * 99))))
     # pooled backtest per strategy
     by = {}
     for col, sym, n, mfe, mae, ret, big in bt_rows:
@@ -755,4 +802,43 @@ def lists(R):
         "bear_trend": pick(lambda s: s["stage"] == 6 and s["side"] == "BEAR", lambda s: (s["rs63"] or 0)),
         "distribution": pick(lambda s: s["stage"] == 7, lambda s: -s["dist"]),
         "false": pick(lambda s: "Failed breakout (bearish)" in s["recent"], lambda s: -s["dist"]),
+    }
+
+
+SECTIONS_HOLD = [
+    ("multi", "🎰 Multibagger watch"), ("soon", "⏰ Breakout விரைவில் (≤5 %)"), ("fresh", "🚀 Fresh breakout (5 நாள்)"),
+    ("leaders", "👑 RS leaders (≥ 90)"), ("bases", "🌱 Accumulation bases"), ("pullback", "🔁 Uptrend pullback"),
+]
+
+
+def hold_flags(s):
+    """holding-horizon read of one stock (same per-stock data, different rules)."""
+    b = s.get("base") or {}
+    rs = s.get("rs_rating") or 0
+    tt = s["mtf"]["Weekly"].endswith("Bullish")
+    stage2 = s.get("above200") and s.get("above50")
+    chk = [("Stage 2 (50 / 200 DMA மேல)", bool(stage2)), (f"RS rating {rs} ≥ 80", rs >= 80), (f"accumulation {s['acc']} ≥ 50", s["acc"] >= 50),
+           (f"base {b.get('days', 0)} நாள் ≥ 30, depth {b.get('depth', 0)} % ≤ 35", bool(b) and b.get("days", 0) >= 30 and b.get("depth", 99) <= 35),
+           (f"base top-க்கு {b.get('from_top', -99)} % (≤ 10 %)", bool(b) and b.get("from_top", -99) >= -10),
+           ("weekly bullish", tt)]
+    s["hold_checks"] = [[a, bool(v)] for a, v in chk]
+    s["multi"] = all(v for _, v in chk)
+    s["hold_score"] = int(sum(1 for _, v in chk if v) / len(chk) * 70 + min(30, rs * 0.3))
+    return s
+
+
+def lists_hold(R):
+    S = [hold_flags(s) for s in R["stocks"].values()]
+    pick = lambda f, key, n=25: [s["symbol"] for s in sorted([s for s in S if f(s)], key=key)[:n]]
+    recent_brk = lambda s: any(k in s["recent"] for k in ("52-week high breakout", "All-time high breakout", "Multi-year resistance breakout",
+                                                         "Flat base breakout", "VCP breakout", "Darvas box breakout", "Weinstein Stage 2 breakout"))
+    return {
+        "multi": pick(lambda s: s["multi"], lambda s: -s["hold_score"]),
+        "soon": pick(lambda s: (s.get("base") or {}).get("from_top", -99) >= -5 and (s.get("base") or {}).get("days", 0) >= 25 and s.get("above50")
+                     and (s.get("rs_rating") or 0) >= 60, lambda s: -s["hold_score"]),
+        "fresh": pick(lambda s: recent_brk(s) and (s["rv"] or 0) >= 1.0 and s.get("above200"), lambda s: -(s.get("rs_rating") or 0)),
+        "leaders": pick(lambda s: (s.get("rs_rating") or 0) >= 90 and s.get("above50"), lambda s: -(s.get("rs_rating") or 0)),
+        "bases": pick(lambda s: s["stage"] in (1, 2) and s["acc"] >= 60, lambda s: -s["acc"]),
+        "pullback": pick(lambda s: s.get("above200") and (s.get("rs_rating") or 0) >= 70 and s["close"] <= s["plan"]["trigger"] * 0.93 and s["acc"] >= 50
+                         and s["dist"] < 40, lambda s: -(s.get("rs_rating") or 0)),
     }

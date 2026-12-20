@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v210"
+APP_VERSION = "v211"
 EVC = {"t": 0, "d": None}
 
 
@@ -2786,14 +2786,15 @@ def fa_view():
             "all": sorted(R["stocks"])}
 
 
-def fa_stock(sym):
+def fa_stock(sym, R=None, df=None, option=True):
     from krt import fnoadv as FAm
-    R = FA["R"]
+    R = R if R is not None else FA["R"]
     sym = str(sym or "").upper()
     if not R or sym not in R["stocks"]:
-        return {"ok": False, "msg": "இந்த stock இன்னும் build ஆகல (F&O list-ல இருக்கா? build முடிஞ்சதா?)"}
+        return {"ok": False, "msg": "இந்த stock இன்னும் build ஆகல (list-ல இருக்கா? build முடிஞ்சதா?)"}
     s = R["stocks"][sym]
-    df, _ = hist_daily(sym)
+    if df is None:
+        df, _ = hist_daily(sym)
     d = FAm.frame(df)
     tail = d.iloc[-500:]
     bars = [[str(i.date()), round(float(r.open), 2), round(float(r.high), 2), round(float(r.low), 2), round(float(r.close), 2), float(r.volume)]
@@ -2801,6 +2802,8 @@ def fa_stock(sym):
     lv = FAm.levels(d)
     strike = None
     try:
+        if not option:
+            raise StopIteration
         P = s["plan"]
         sd = "PE" if s["side"] == "BEAR" else "CE"
         pl = pat_option_plan(sym, sd, float(s["close"]), float(P["stop"]), float(P["targets"][0]), near=False)
@@ -2809,6 +2812,8 @@ def fa_stock(sym):
             strike = {"side": sd, "strike": o.get("strike"), "expiry": pl.get("expiry"), "ltp": o.get("ltp"), "lot": o.get("lot"),
                       "sl": o.get("sl"), "targets": o.get("targets"), "risk": o.get("risk"), "ok": o.get("ok"), "delta": o.get("delta"),
                       "why": "next-month expiry (swing) · ATM / 1-strike ITM · premium SL & targets from the stock plan × delta"}
+    except StopIteration:
+        strike = None
     except Exception as e:
         strike = {"err": f"{type(e).__name__}: {str(e)[:80]}"}
     return {"ok": True, "stock": _fa_row(s), "trend": FAm.trendlines(d), "strike": strike, "story": FAm.story(d, s), "acc_parts": s["acc_parts"], "projection": FAm.projection(d),
@@ -2816,6 +2821,234 @@ def fa_stock(sym):
             "bt_today": {k: R["bt"].get(k) for k in list(s["recent"])}, "bars": bars, "res": lv[0], "sup": lv[1],
             "ema": {"ema20": [round(float(x), 2) for x in tail["ema20"]], "ema50": [round(float(x), 2) for x in tail["ema50"]]},
             "marks": [[str(i.date()), k] for k in (s.get("proven_recent") or list(s["recent"]))[:2] for i in [pd.Timestamp(s["recent"].get(k, s["date"]))]]}
+
+
+STK = {"R": None, "lists": None, "busy": False, "done": 0, "total": 0, "stage": "", "err": None, "built": None, "day": None, "meta": None,
+       "lock": threading.Lock()}
+STK_DIR = ROOT / "data" / "cache" / "stk"
+STK_FILE = ROOT / "data" / "cache" / "stk_result.pkl"
+STK_CFG = {"min_price": 50.0, "min_turnover_cr": 3.0, "pre_turnover_cr": 0.5, "years": 3, "gap": 0.4,
+           "skip": ("BEES", "ETF", "LIQUID", "NIFTY", "SENSEX", "GILT", "-RE", "IETF")}
+STK_META_URLS = [("https://www.niftyindices.com/IndexConstituent/ind_niftytotalmarket_list.csv", "NIFTY TOTAL MARKET"),
+                 ("https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv", "NIFTY 500"),
+                 ("https://www.niftyindices.com/IndexConstituent/ind_niftymicrocap250_list.csv", "NIFTY MICROCAP 250")]
+
+
+def stk_meta():
+    """company name + INDUSTRY + index membership from NSE index constituent lists (cached 7 days). Index membership is the
+    "worthy company" proxy (size + liquidity screens of NSE) — the terminal has no fundamentals feed."""
+    fp = ROOT / "data" / "cache" / "stk_meta.json"
+    try:
+        if fp.exists() and time.time() - fp.stat().st_mtime < 7 * 86400:
+            return json.loads(fp.read_text())
+    except Exception:
+        pass
+    import csv
+    import io
+    import requests
+    out = {}
+    for url, tag in STK_META_URLS:
+        try:
+            r = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.niftyindices.com/"})
+            if r.status_code != 200:
+                continue
+            for row in csv.DictReader(io.StringIO(r.text)):
+                sy = (row.get("Symbol") or "").strip().upper()
+                if sy:
+                    m = out.setdefault(sy, {"name": (row.get("Company Name") or "").strip(), "industry": (row.get("Industry") or "").strip(), "idx": []})
+                    if tag not in m["idx"]:
+                        m["idx"].append(tag)
+        except Exception:
+            continue
+    if out:
+        try:
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text(json.dumps(out))
+        except Exception:
+            pass
+    return out
+
+
+def _stk_hist(sym, tok, q=None):
+    """3-year daily per stock, cached as a pickle. Missing days: today's FULL quote after the close → one candle (no extra call);
+    a longer gap → one small candle call."""
+    fp = STK_DIR / f"{re.sub(r'[^A-Z0-9&-]', '_', sym)}.pkl"
+    df = None
+    try:
+        if fp.exists():
+            df = pd.read_pickle(fp)
+    except Exception:
+        df = None
+    t0 = now_ist().tz_localize(None)
+    sess = pd.Timestamp(_hd_session_day(now_ist())).normalize()
+    called = False
+    if df is None or len(df) < 60:
+        df = get_angel().candles("NSE", tok, "ONE_DAY", t0 - pd.Timedelta(days=365 * STK_CFG["years"] + 10), t0)
+        called = True
+    else:
+        last = pd.Timestamp(df.index[-1]).normalize()
+        if last < sess:
+            after_close = t0.hour * 60 + t0.minute >= 15 * 60 + 40 and t0.normalize() == sess
+            if q and after_close and (sess - last).days <= 4 and q.get("open") and q.get("ltp"):
+                row = pd.DataFrame({"open": [float(q["open"])], "high": [float(q["high"])], "low": [float(q["low"])], "close": [float(q["ltp"])],
+                                    "volume": [float(q.get("tradeVolume") or 0)]}, index=[sess])
+                df = pd.concat([df, row])
+            else:
+                new = get_angel().candles("NSE", tok, "ONE_DAY", last - pd.Timedelta(days=5), t0)
+                called = True
+                if new is not None and len(new):
+                    if t0.hour * 60 + t0.minute < 15 * 60 + 35:
+                        new = new[pd.to_datetime(new.index).normalize() < t0.normalize()]
+                    df = pd.concat([df, new[df.columns.intersection(new.columns)]])
+    if df is not None and len(df):
+        df = df[~df.index.duplicated(keep="last")].sort_index()
+        try:
+            STK_DIR.mkdir(parents=True, exist_ok=True)
+            df.to_pickle(fp)
+        except Exception:
+            pass
+    return df, called
+
+
+def stk_build():
+    """v211 📈 STOCKS (holding) — every NSE stock Angel lists → no penny (≥ ₹50) → liquid (50-day turnover ≥ ₹3 Cr) → 3-year daily →
+    krt.fnoadv in HOLDING mode (60-session backtest, +30 % before −12 %, pre-move study on +50 % moves). No alerts, no notifications."""
+    from krt import fnoadv as FAm
+    if STK["busy"] or not STK["lock"].acquire(blocking=False):
+        return
+    try:
+        STK.update(busy=True, err=None, done=0, stage="universe")
+        inst = load_inst(ROOT / "data" / "cache")
+        eq = inst.get("eq") or {}
+        meta = stk_meta()
+        STK["meta"] = meta
+        names = [n for n in eq if not any(x in n for x in STK_CFG["skip"]) and n not in WT_IDX and n.isascii()]
+        qs = get_angel().quotes({"NSE": [eq[n] for n in names]})                         # 50 per call
+        pre = []
+        for n in names:
+            q = qs.get(str(eq[n])) or {}
+            ltp, vol = float(q.get("ltp") or 0), float(q.get("tradeVolume") or 0)
+            if ltp >= STK_CFG["min_price"] and (ltp * vol / 1e7 >= STK_CFG["pre_turnover_cr"] or n in meta):
+                pre.append((n, q))
+        STK.update(total=len(pre), stage="history")
+        D = {}
+        for n, q in pre:
+            try:
+                df, called = _stk_hist(n, eq[n], q)
+                if df is not None and len(df) >= 260:
+                    tv = float((df["close"] * df["volume"]).iloc[-50:].mean()) / 1e7
+                    if float(df["close"].iloc[-1]) >= STK_CFG["min_price"] and tv >= STK_CFG["min_turnover_cr"]:
+                        D[n] = df
+                if called:
+                    time.sleep(STK_CFG["gap"])
+            except Exception:
+                pass
+            STK["done"] += 1
+        STK["stage"] = "analyse"
+        nif, _ = _fa_hist("NIFTY", inst)
+        sec = {k: v.get("industry") for k, v in meta.items() if v.get("industry")}
+        from krt.money import SECTOR as _SEC
+        for k, v in _SEC.items():
+            sec.setdefault(k, v)
+        R = FAm.analyse(D, nif, sec, cfg={"fwd": 60, "up": 30, "dn": 12, "move": 50, "pre": 20, "lib_step": 10})
+        for k, v in R["stocks"].items():
+            m = meta.get(k) or {}
+            v.update(company=m.get("name"), index=m.get("idx") or [], fno=k in set(inst.get("fno") or []))
+        del D
+        import gc
+        gc.collect()
+        STK.update(R=R, lists=FAm.lists_hold(R), built=now_ist().strftime("%Y-%m-%d %H:%M"), day=str(now_ist().date()), stage="done")
+        try:
+            import pickle
+            with open(STK_FILE, "wb") as f_:
+                pickle.dump({"R": R, "built": STK["built"], "day": STK["day"]}, f_)
+        except Exception:
+            traceback.print_exc()
+    except Exception as e:
+        STK["err"] = f"{type(e).__name__}: {str(e)[:120]}"
+        traceback.print_exc()
+    finally:
+        STK["busy"] = False
+        STK["lock"].release()
+
+
+def stk_restore():
+    try:
+        import pickle
+        from krt import fnoadv as FAm
+        if STK["R"] is None and STK_FILE.exists():
+            with open(STK_FILE, "rb") as f_:
+                j = pickle.load(f_)
+            STK.update(R=j["R"], lists=FAm.lists_hold(j["R"]), built=j.get("built"), day=j.get("day"))
+    except Exception:
+        traceback.print_exc()
+
+
+def stk_loop():
+    """daily after the close (16:00+) or on holidays / weekends; never during market hours unless you press Build."""
+    stk_restore()
+    time.sleep(420)
+    while True:
+        try:
+            t = now_ist()
+            hm = t.strftime("%H:%M")
+            off = t.weekday() >= 5 or hm >= "16:00" or hm < "08:30"
+            if angel_configured() and off and STK["day"] != str(t.date()):
+                stk_build()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(900)
+
+
+def stk_view():
+    from krt import fnoadv as FAm
+    if STK["R"] is None:
+        stk_restore()
+    R = STK["R"]
+    base = {"busy": STK["busy"], "done": STK["done"], "total": STK["total"], "stage": STK["stage"], "built": STK["built"], "err": STK["err"],
+            "sections": FAm.SECTIONS_HOLD, "cfg": {k: v for k, v in STK_CFG.items() if k != "skip"},
+            "missing": ["Fundamentals (sales / profit / ROE / debt)", "Promoter / FII / DII holdings", "Order book, results calendar",
+                        "Delivery %", "Bulk / block deals"]}
+    if not R:
+        return base
+    L = STK["lists"] or {}
+    used = {x for v in L.values() for x in v}
+    secs = R["sectors"][:40]
+    return {**base, "lists": L, "stocks": {k: _fa_row(R["stocks"][k]) for k in used if k in R["stocks"]}, "bt": sorted(({"name": k, **v} for k, v in R["bt"].items()),
+            key=lambda r: -(r["lift"] or 0)), "base_rate": R["base_rate"], "breadth": R["breadth"], "sectors": secs, "n": len(R["stocks"]),
+            "all": sorted(R["stocks"])}
+
+
+def stk_news(sym, name=None):
+    """last ~30 days of headlines (Google News RSS) — fetched only when you open a stock. Headlines only, not judged as good / bad."""
+    try:
+        from krt import news as NW
+        import urllib.parse
+        q = urllib.parse.quote(f"{name or sym} share when:30d")
+        items = NW._get(f"https://news.google.com/rss/search?q={q}&hl=en-IN&gl=IN&ceid=IN:en", "Google News")[:8]
+        items = sorted(items, key=lambda x: x.get("dt").timestamp() if x.get("dt") else 0, reverse=True)
+        return [{"title": x.get("title"), "src": x.get("source"), "time": x["dt"].strftime("%d-%m-%Y") if x.get("dt") else "",
+                 "url": x.get("link")} for x in items]
+    except Exception as e:
+        return [{"title": f"news கிடைக்கல ({type(e).__name__})", "src": "", "time": "", "url": None}]
+
+
+def stk_stock(sym):
+    from krt import fnoadv as FAm
+    R = STK["R"]
+    sym = str(sym or "").upper()
+    if not R or sym not in R["stocks"]:
+        return {"ok": False, "msg": "இந்த stock list-ல இல்லை (penny / குறைந்த turnover / build ஆகல)"}
+    fp = STK_DIR / f"{re.sub(r'[^A-Z0-9&-]', '_', sym)}.pkl"
+    df = pd.read_pickle(fp) if fp.exists() else None
+    if df is None:
+        return {"ok": False, "msg": "history file இல்லை — Build மறுபடி ஓட்டுங்க"}
+    out = fa_stock(sym, R=R, df=df, option=False)
+    s = R["stocks"][sym]
+    FAm.hold_flags(s)
+    out["stock"] = _fa_row(s)
+    out["news"] = stk_news(sym, s.get("company"))
+    return out
 
 
 def hist_daily(sym):
@@ -9392,6 +9625,18 @@ class H(BaseHTTPRequestHandler):
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": str(e)[:150]}))
             return self._send(404, _json({"ok": False}))
+        if self.path.startswith("/api/stocks"):          # 📈 v211 Stocks (holding) — read-only, no alerts
+            from urllib.parse import urlparse, parse_qs
+            qq = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            try:
+                if qq.get("build") and not STK["busy"]:
+                    threading.Thread(target=stk_build, daemon=True, name="stk").start()
+                if qq.get("sym"):
+                    return self._send(200, _json(stk_stock(qq["sym"])))
+                return self._send(200, _json({"ok": True, **stk_view()}))
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(200, _json({"ok": False, "msg": f"stocks: {type(e).__name__} {str(e)[:120]}"}))
         if self.path.startswith("/api/fnoadv"):          # 🚀 v209 F&O Advanced Level (read-only)
             from urllib.parse import urlparse, parse_qs
             qq = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -10078,6 +10323,7 @@ if __name__ == "__main__":
     threading.Thread(target=news_loop, daemon=True).start()
     threading.Thread(target=gu_loop, daemon=True).start()
     threading.Thread(target=fa_loop, daemon=True, name="fa").start()     # v209 F&O Advanced Level (daily, after close)
+    threading.Thread(target=stk_loop, daemon=True, name="stk").start()   # v211 Stocks (holding) — after close, no alerts
     threading.Thread(target=elite_loop, daemon=True).start()
     threading.Thread(target=power_loop, daemon=True).start()
     threading.Thread(target=v4_loop, daemon=True).start()

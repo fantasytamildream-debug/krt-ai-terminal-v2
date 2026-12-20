@@ -629,7 +629,8 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
     <button role="tab" data-p="tr">Today calls</button>
     <button role="tab" data-p="hi">History P/L</button>
 
-  </nav>
+    <button role="tab" data-p="st" style="color:#c084fc;font-weight:800">📈 Stocks</button>
+</nav>
 
   <section class="pane" id="p-cc"></section>
   <section class="pane" id="p-cl" hidden><div id="aiTop"></div><div id="cotdTop"></div><div class="callboard" id="callboard" aria-live="polite"><div class="cempty">Calls load ஆகுது…</div></div><div id="bestTop"></div><div id="callTable"></div><div id="callsRest"></div><div id="strongBelow"></div><div id="v4strip"></div></section>
@@ -639,6 +640,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
   <section class="pane" id="p-jv" hidden><div id="jvTop"></div><div id="jvBody"></div></section>
   <section class="pane" id="p-tri" hidden></section>
   <section class="pane" id="p-cr" hidden></section>
+  <section class="pane" id="p-st" hidden><div class="cempty">📈 Stocks loading…</div></section>
   <section class="pane" id="p-fa" hidden><div class="cempty">🚀 F&O Advanced Level loading…</div></section>
   <section class="pane" id="p-agent" hidden><div class="cempty">🤖 Mannan AI agent loading…</div></section>
   <section class="pane" id="p-dh" hidden></section>
@@ -4061,11 +4063,15 @@ function agHTML(A){ if(!A) return '<div class="cempty">🤖 loading…</div>'; i
 async function agAsk(){ const q=($("agQ")||{}).value||""; if(!q.trim()) return; const box=$("agChat"); if(box) box.innerHTML+=`<div class="ag-msg" style="background:#1e293b">🙋 ${esc(q)}</div><div class="ag-msg" id="agWait" style="background:#2e1065">🤖 யோசிக்கிறேன்…</div>`;
   $("agQ").value=""; try{ const r=await fetch("/api/agent/ask",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({q})}); const j=await r.json(); const w=$("agWait"); if(w){ w.id=""; w.textContent="🤖 "+(j.answer||j.msg||"—"); } }catch(e){ const w=$("agWait"); if(w){ w.id=""; w.textContent="🤖 தொடர்பு கிடைக்கல"; } } }
 /* ═══ v209 🚀 F&O ADVANCED LEVEL — big moves BEFORE they start (daily, real candles, every rule backtested) ═══ */
-let FAS=null, FAQ="best", FAD=null, FAT=0;
-async function faLoad(build){ try{ const r=await fetch("/api/fnoadv"+(build?"?build=1":"")); FAS=await r.json(); }catch(e){ FAS={ok:false,msg:String(e)}; }
-  const p=$("p-fa"); if(p&&!p.hidden) p.innerHTML=faHTML(FAS); }
-async function faOpen(sym){ FAD={loading:sym}; $("p-fa").innerHTML=faHTML(FAS); try{ const r=await fetch("/api/fnoadv?sym="+encodeURIComponent(sym)); FAD=await r.json(); }catch(e){ FAD={ok:false,msg:String(e)}; }
-  $("p-fa").innerHTML=faHTML(FAS); const d=$("faDet"); if(d) d.scrollIntoView({behavior:"smooth",block:"start"}); }
+let FAS=null, FAQ="best", FAD=null, FAT=0, FAM="fa";
+const FA_STORE={fa:{S:null,Q:"best",D:null},st:{S:null,Q:"multi",D:null}};
+const FAP=()=>"p-"+FAM, FAURL=()=>FAM==="st"?"/api/stocks":"/api/fnoadv";
+function faRe(){ const p=$(FAP()); if(p) p.innerHTML=faHTML(FAS); }
+function faSwitch(m){ FA_STORE[FAM]={S:FAS,Q:FAQ,D:FAD}; FAM=m; ({S:FAS,Q:FAQ,D:FAD}=FA_STORE[m]); faRe(); faLoad(); }
+async function faLoad(build){ try{ const r=await fetch(FAURL()+(build?"?build=1":"")); FAS=await r.json(); }catch(e){ FAS={ok:false,msg:String(e)}; }
+  const p=$(FAP()); if(p&&!p.hidden) p.innerHTML=faHTML(FAS); }
+async function faOpen(sym){ FAD={loading:sym}; $(FAP()).innerHTML=faHTML(FAS); try{ const r=await fetch(FAURL()+"?sym="+encodeURIComponent(sym)); FAD=await r.json(); }catch(e){ FAD={ok:false,msg:String(e)}; }
+  $(FAP()).innerHTML=faHTML(FAS); const d=$("faDet"); if(d) d.scrollIntoView({behavior:"smooth",block:"start"}); }
 const FA_STG={0:"#64748b",1:"#84cc16",2:"#22c55e",3:"#f59e0b",4:"#16a34a",5:"#0ea5e9",6:"#3b82f6",7:"#dc2626"};
 function faCard(s){ if(!s) return ""; const P=s.plan||{}, bear=s.side==="BEAR", c=bear?"#dc2626":FA_STG[s.stage]||"#64748b", dt=P.trigger?((P.trigger/s.close-1)*100):null;
   return `<div class="rrow" style="border:2px solid ${c};padding:7px;cursor:pointer" onclick="faOpen('${esc(s.symbol)}')">
@@ -4074,13 +4080,18 @@ function faCard(s){ if(!s) return ""; const P=s.plan||{}, bear=s.side==="BEAR", 
    <div style="font-size:12.5px">${bear?"🔻":"🎯"} trigger <b>₹${n2(P.trigger)}</b>${dt!=null?` (${dt>=0?"+":""}${dt.toFixed(1)}%)`:""} → ${(P.targets||[]).map((t,i)=>`<span class="${bear?"dn":"up"}">${bear?"S":"T"}${i+1} ₹${n2(t)}</span>`).join(" · ")} · 🛑 ₹${n2(P.stop)}</div>
    ${(s.why||[]).length?`<div class="hint" style="font-size:11.5px">${s.why.map(esc).join(" · ")}</div>`:""}
    ${(s.proven_recent||[]).length?`<div style="font-size:11.5px;color:#fbbf24">⭐ proven: ${s.proven_recent.map(esc).join(", ")}</div>`:""}
-   ${s.jackpot?'<div class="seclight jack" style="font-size:12px;margin-top:3px">🎰 JACKPOT MOVE POSSIBLE</div>':s.breakout_soon?'<div class="seclight" style="font-size:12px;margin-top:3px">⏰ Breakout விரைவில்</div>':""}</div>`; }
+   ${FAM==="st"?faHoldBits(s):(s.jackpot?'<div class="seclight jack" style="font-size:12px;margin-top:3px">🎰 JACKPOT MOVE POSSIBLE</div>':s.breakout_soon?'<div class="seclight" style="font-size:12px;margin-top:3px">⏰ Breakout விரைவில்</div>':"")}</div>`; }
+function faHoldBits(s){ const b=s.base||{};
+  return `<div style="font-size:12px;margin-top:2px">${s.company?`<b>${esc(s.company)}</b> · `:""}${(s.index||[]).length?`<span style="color:#86efac">✓ ${esc(s.index[0])}</span> · `:'<span class="hint">index-ல இல்லை</span> · '}${s.fno?"F&O · ":""}₹${n2(s.turnover_cr)} Cr/day</div>
+   <div style="font-size:12.5px">RS rating <b style="color:${(s.rs_rating||0)>=80?"#4ade80":"#e2e8f0"}">${s.rs_rating??"–"}</b>${b.days?` · base ${b.days} நாள் · depth ${b.depth}% · top-க்கு ${b.from_top}%`:""}${s.from_52h!=null?` · 52W high-லிருந்து ${s.from_52h}%`:""}</div>
+   ${(s.big_moves||[]).length?`<div class="hint" style="font-size:11px">📜 இதுக்கு முன் 60 நாள்ல +50%: ${s.big_moves.map(m=>`${esc(m[0].slice(0,7))} +${m[1]}%`).join(" · ")}</div>`:""}
+   ${s.multi?'<div class="seclight jack" style="font-size:12px;margin-top:3px">🎰 MULTIBAGGER WATCH — 6/6 checks</div>':`<div class="hint" style="font-size:11px">checks ${(s.hold_checks||[]).filter(x=>x[1]).length}/6 · hold score ${s.hold_score??"–"}</div>`}`; }
 let FAOV={ema:false,trend:true,tgt:true,vol:true,zone:true}, FACH=null;
 function lwcLoad(){ if(window.LightweightCharts) return Promise.resolve(true); if(window._lwcP) return window._lwcP;
   window._lwcP=new Promise(res=>{ const sc=document.createElement("script"); sc.src="/lwc.js"; sc.onload=()=>res(true); sc.onerror=()=>res(false); document.head.appendChild(sc); }); return window._lwcP; }
 function faPlan(D){ const s=D.stock, P=s.plan||{}, bear=s.side==="BEAR", c=s.close, pc=v=>((v/c-1)*100), T=D.trend||{}, K=D.strike;
   const dist=P.trigger?pc(P.trigger):null, done=bear?(c<=P.trigger):(c>=P.trigger);
-  const jk=s.jackpot?`<div class="seclight jack" style="font-size:15px">🎰 JACKPOT MOVE POSSIBLE — ${(s.jackpot_checks||[]).map(x=>x[0]).join(" · ")}</div>`
+  const jk=FAM==="st"?"":s.jackpot?`<div class="seclight jack" style="font-size:15px">🎰 JACKPOT MOVE POSSIBLE — ${(s.jackpot_checks||[]).map(x=>x[0]).join(" · ")}</div>`
     :`<details style="margin:2px 0"><summary class="hint" style="cursor:pointer">🎰 jackpot checks ${(s.jackpot_checks||[]).filter(x=>x[1]).length}/${(s.jackpot_checks||[]).length}</summary>${(s.jackpot_checks||[]).map(([a,b])=>`<span style="color:${b?"#86efac":"#fca5a5"};font-size:12px">${b?"✓":"✗"} ${esc(a)}</span>`).join(" · ")}</details>`;
   const tl=(x,n,col)=>x?`<span style="color:${col}">📐 ${n} line இன்னைக்கு ₹${n2(x.now)} ${x.broken?"<b>— உடைஞ்சது ✓</b>":""}</span>`:"";
   return `<div style="border:3px solid ${bear?"#dc2626":"#22c55e"};border-radius:12px;padding:8px 10px;background:${bear?"rgba(220,38,38,.10)":"rgba(34,197,94,.10)"}">
@@ -4157,9 +4168,11 @@ function faProj(P){ if(!P) return ""; const H=P.horizons||{}, sd=P.same_day_to_m
    <div class="hint">"மேல முடிஞ்சது" = காலம் முடிவில் விலை மேல. "+10% touch" = இடையில ஒரு தடவையாவது தொட்டது — ரெண்டும் வேற. இது இந்த stock-ஓட பழைய data மட்டும், prediction இல்லை.</div>`; }
 function faDetail(){ if(!FAD) return ""; if(FAD.loading) return `<div id="faDet" class="ag-card">⏳ ${esc(FAD.loading)} loading…</div>`; if(!FAD.ok) return `<div id="faDet" class="ag-card">⚠ ${esc(FAD.msg||"")}</div>`;
   const s=FAD.stock, M=FAD.match, bt=FAD.bt_today||{};
-  return `<div id="faDet" class="ag-card" style="border:3px solid #0ea5e9;margin-top:8px"><div class="ctop"><b style="font-size:18px">${esc(s.symbol)} — ${esc(s.stage_label)}</b><button class="pickbtn" onclick="FAD=null;$('p-fa').innerHTML=faHTML(FAS)">✕</button></div>
+  return `<div id="faDet" class="ag-card" style="border:3px solid #0ea5e9;margin-top:8px"><div class="ctop"><b style="font-size:18px">${esc(s.symbol)} — ${esc(s.stage_label)}</b><button class="pickbtn" onclick="FAD=null;faRe()">✕</button></div>
+   ${FAM==="st"?`<div style="margin-bottom:6px">${faHoldBits(s)}<div style="font-size:12.5px;margin-top:3px">${(s.hold_checks||[]).map(([a,b])=>`<span style="color:${b?"#86efac":"#fca5a5"}">${b?"✓":"✗"} ${esc(a)}</span>`).join(" · ")}</div></div>`:""}
    ${faChart(FAD)}
    <div style="margin-top:8px">${faSheet(FAD)}</div>
+   ${FAM==="st"&&FAD.news?`<div class="ag-card" style="margin-top:6px"><b>📰 கடைசி 30 நாள் news</b> <small class="hint">headlines மட்டும் — நல்லது / கெட்டது நீங்களே படிச்சு முடிவு பண்ணுங்க</small>${FAD.news.length?FAD.news.map(x=>`<div style="font-size:12.5px;margin-top:2px">• ${x.url?`<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>`:esc(x.title)} <span class="hint">${esc(x.src||"")} ${esc(x.time||"")}</span></div>`).join(""):'<div class="hint">news இல்லை</div>'}</div>`:""}
    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:8px;margin-top:6px">
     <div><b>📊 Multi-timeframe</b>${Object.entries(s.mtf||{}).map(([k,v])=>`<div>${k}: <b class="${/Bull/.test(v)?"up":/Bear/.test(v)?"dn":""}">${esc(v)}</b></div>`).join("")}<div class="hint">4h / 1h / 15m / 5m → Chart Room</div>
      <div style="margin-top:4px"><b>🧠 ஏன் இந்த stage</b>${(s.why||[]).map(w=>`<div>• ${esc(w)}</div>`).join("")||'<div class="hint">—</div>'}</div></div>
@@ -4172,16 +4185,18 @@ function faDetail(){ if(!FAD) return ""; if(FAD.loading) return `<div id="faDet"
    <div style="margin-top:6px"><b>📅 Price projection (இந்த stock-ஓட history)</b>${faProj(FAD.projection)}</div></div>`; }
 function faHTML(F){ if(!F) return '<div class="cempty">loading…</div>'; if(F.ok===false) return `<div class="cempty">⚠ ${esc(F.msg||"")}</div>`;
   const B=F.breadth||{}, L=F.lists||{}, S=F.stocks||{}, sec=F.sections||[];
-  const head=`<div class="ag-card" style="border:3px solid #22c55e"><h3>🚀 F&O ADVANCED LEVEL — பெரிய move-ஐ முன்னாடியே பிடிக்க <small class="hint">daily candles (~5 வருடம்) · NSE F&O stocks · ${F.n||0} stocks · built ${esc(F.built||"—")}</small></h3>
-    ${F.busy?`<div style="color:#fbbf24">⏳ building… ${F.done}/${F.total} stocks (முதல் தடவை ~5–10 நிமிஷம் — Angel-ஐ மெதுவா கேட்குது)</div>`:""}${F.err?`<div style="color:#fca5a5">⚠ ${esc(F.err)}</div>`:""}
-    ${B.n?`<div>🧭 Market: <b>${esc(B.regime||"—")}</b> · 50-DMA மேல ${B.above50}% · 200-DMA மேல ${B.above200}% · 52W high அருகில் ${B.near_52h} stocks · base rate (எந்த நாளும் 20 நாள்ல +20%): <b>${F.base_rate}%</b></div>`:""}
-    <div style="margin-top:4px"><button class="pickbtn" onclick="faLoad(1)">🔄 Rebuild</button> <input id="faSym" placeholder="எந்த F&O stock-உம் (உதா ANGELONE)" style="width:220px" onkeydown="if(event.key==='Enter')faOpen(this.value.trim().toUpperCase())"> <button class="pickbtn" onclick="faOpen($('faSym').value.trim().toUpperCase())">🔍</button></div>
+  const ST_=FAM==="st";
+  const head=`<div class="ag-card" style="border:3px solid ${ST_?"#a855f7":"#22c55e"}">${ST_?`<h3>📈 STOCKS — Multibagger / holding watch <small class="hint">எல்லா NSE stocks · penny இல்லை (≥ ₹${(F.cfg||{}).min_price||50}) · 50-day turnover ≥ ₹${(F.cfg||{}).min_turnover_cr||3} Cr · 3 வருட daily · ${F.n||0} stocks · built ${esc(F.built||"—")} · 🔕 alerts / notifications இல்லை</small></h3>`
+      :`<h3>🚀 F&O ADVANCED LEVEL — பெரிய move-ஐ முன்னாடியே பிடிக்க <small class="hint">daily candles (~5 வருடம்) · NSE F&O stocks · ${F.n||0} stocks · built ${esc(F.built||"—")}</small></h3>`}
+    ${F.busy?`<div style="color:#fbbf24">⏳ building… ${esc(F.stage||"")} ${F.done}/${F.total} stocks (${ST_?"முதல் தடவை 15–25 நிமிஷம் · அப்புறம் தினமும் market close-க்கு அப்புறம் தானா":"முதல் தடவை ~5–10 நிமிஷம்"} — Angel-ஐ மெதுவா கேட்குது)</div>`:""}${F.err?`<div style="color:#fca5a5">⚠ ${esc(F.err)}</div>`:""}
+    ${B.n?`<div>🧭 Market: <b>${esc(B.regime||"—")}</b> · 50-DMA மேல ${B.above50}% · 200-DMA மேல ${B.above200}% · 52W high அருகில் ${B.near_52h} stocks · base rate (எந்த நாளும் ${FAM==="st"?"60 நாள்ல +50%":"20 நாள்ல +20%"}): <b>${F.base_rate}%</b></div>`:""}
+    <div style="margin-top:4px"><button class="pickbtn" onclick="faLoad(1)">🔄 Rebuild</button> <input id="faSym" placeholder="${FAM==="st"?"எந்த stock-உம் (உதா CUPID)":"எந்த F&O stock-உம் (உதா ANGELONE)"}" style="width:220px" onkeydown="if(event.key==='Enter')faOpen(this.value.trim().toUpperCase())"> <button class="pickbtn" onclick="faOpen($('faSym').value.trim().toUpperCase())">🔍</button></div>
     <details style="margin-top:3px"><summary class="hint" style="cursor:pointer">இந்த tab-ல இல்லாதது (data source இல்லை — guess பண்ணல)</summary><div class="hint">${(F.missing||[]).map(esc).join(" · ")}</div></details></div>`;
-  if(!F.lists) return `<div class="ag">${head}${F.busy?"":'<div class="cempty">இன்னும் build ஆகல — 🔄 Rebuild அழுத்துங்க (market close-க்கு அப்புறம் தானா ஓடும்).</div>'}</div>`;
-  const chips=sec.map(([k,t])=>`<button class="pickbtn" style="${FAQ===k?"background:#16a34a;color:#fff":""}" onclick="FAQ='${k}';$('p-fa').innerHTML=faHTML(FAS)">${t} (${(L[k]||[]).length})</button>`).join("")+
-    `<button class="pickbtn" style="${FAQ==="bt"?"background:#f59e0b;color:#000":""}" onclick="FAQ='bt';$('p-fa').innerHTML=faHTML(FAS)">🧪 Strategy backtest</button><button class="pickbtn" style="${FAQ==="sec"?"background:#f59e0b;color:#000":""}" onclick="FAQ='sec';$('p-fa').innerHTML=faHTML(FAS)">🏭 Sector rotation</button>`;
+  if(!F.lists) return `<div class="ag">${head}${F.busy?"":`<div class="cempty">இன்னும் build ஆகல — 🔄 Rebuild அழுத்துங்க (market close-க்கு அப்புறம் தானா ஓடும்${ST_?" · market நேரத்துல build பண்ணா live scans மெதுவாகலாம்":""}).</div>`}</div>`;
+  const chips=sec.map(([k,t])=>`<button class="pickbtn" style="${FAQ===k?"background:#16a34a;color:#fff":""}" onclick="FAQ='${k}';faRe()">${t} (${(L[k]||[]).length})</button>`).join("")+
+    `<button class="pickbtn" style="${FAQ==="bt"?"background:#f59e0b;color:#000":""}" onclick="FAQ='bt';faRe()">🧪 Strategy backtest</button><button class="pickbtn" style="${FAQ==="sec"?"background:#f59e0b;color:#000":""}" onclick="FAQ='sec';faRe()">🏭 Sector rotation</button>`;
   let body="";
-  if(FAQ==="bt") body=`<div class="hint">ஒவ்வொரு strategy-உம் ${F.n} stocks × ~5 வருடம் daily-ல test. <b>BIG</b> = 20 நாள்ல −7% வர்றதுக்கு முன்னாடி +10% தொட்டது. <b>lift</b> = signal-க்கு அப்புறம் 10 நாள்ல +20% move ஆரம்பிச்சது எத்தனை மடங்கு அதிகம் (base ${F.base_rate}%). lift > 1.1 + 30 signals = ⭐ proven, score-ல சேரும்.</div>
+  if(FAQ==="bt") body=`<div class="hint">ஒவ்வொரு strategy-உம் ${F.n} stocks daily-ல test. ${FAM==="st"?"<b>BIG</b> = 60 நாள்ல −12% வர்றதுக்கு முன்னாடி +30% தொட்டது. <b>lift</b> = signal-க்கு அப்புறம் 20 நாள்ல +50% move ஆரம்பிச்சது எத்தனை மடங்கு அதிகம்":"<b>BIG</b> = 20 நாள்ல −7% வர்றதுக்கு முன்னாடி +10% தொட்டது. <b>lift</b> = signal-க்கு அப்புறம் 10 நாள்ல +20% move ஆரம்பிச்சது எத்தனை மடங்கு அதிகம்"} (base ${F.base_rate}%). lift > 1.1 + 30 signals = ⭐ proven, score-ல சேரும்.</div>
     <table style="font-size:12px"><tr><th>Strategy</th><th>side</th><th>signals</th><th>20d win</th><th>BIG</th><th>avg 20d</th><th>MFE / MAE</th><th>+20% after</th><th>lift</th><th>caught starts</th></tr>
     ${(F.bt||[]).map(r=>`<tr style="${r.lift>1.1&&r.n>=30?"background:rgba(245,158,11,.12)":""}"><td>${r.lift>1.1&&r.n>=30?"⭐ ":""}${esc(r.name)}</td><td>${r.side}</td><td>${r.n}${r.low?" LOW":""}</td><td>${r.win20}%</td><td>${r.big}%</td><td class="${r.avg20>=0?"up":"dn"}">${r.avg20}%</td><td>${r.mfe}% / ${r.mae}%</td><td>${r.p_move20??"–"}%</td><td><b>${r.lift??"–"}</b></td><td>${r.starts_caught}</td></tr>`).join("")}</table>`;
   else if(FAQ==="sec") body=`<table style="font-size:12.5px"><tr><th>Sector</th><th>stocks</th><th>இன்னைக்கு</th><th>RS 21d vs NIFTY</th><th>50-DMA மேல</th><th>Leaders</th><th>Laggards</th></tr>${(F.sectors||[]).map(r=>`<tr><td><b>${esc(r.sector)}</b></td><td>${r.n}</td><td class="${r.chg>=0?"up":"dn"}">${r.chg}%</td><td class="${r.rs21>=0?"up":"dn"}">${r.rs21}</td><td>${r.above50}%</td><td>${r.leaders.map(x=>`<a href="#" onclick="faOpen('${esc(x)}');return false">${esc(x)}</a>`).join(", ")}</td><td class="hint">${r.laggards.map(esc).join(", ")}</td></tr>`).join("")}</table>`;
@@ -4189,8 +4204,9 @@ function faHTML(F){ if(!F) return '<div class="cempty">loading…</div>'; if(F.o
   setTimeout(faDraw,0);
   return `<div class="ag">${head}<div style="margin:6px 0">${chips}</div>${faDetail()}<div style="margin-top:6px">${body}</div>
     <div class="hint" style="margin-top:6px">⚠ score = setup quality, win % இல்லை · daily candle close-க்கு அப்புறம் தான் confirm · இது calls கொடுக்காது, watchlist மட்டும் — entry-க்கு Rising / Spider / Chart Room பாருங்க · paper first.</div></div>`; }
-setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="fa"]'); if(b) b.addEventListener("click",()=>setTimeout(()=>{ $("p-fa").innerHTML=faHTML(FAS); faLoad(); },60)); },0);
-setInterval(()=>{ const p=$("p-fa"); if(p&&!p.hidden&&FAS&&FAS.busy) faLoad(); },8000);
+setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="fa"]'); if(b) b.addEventListener("click",()=>setTimeout(()=>faSwitch("fa"),60));
+  const b2=document.querySelector('#tabs button[data-p="st"]'); if(b2) b2.addEventListener("click",()=>setTimeout(()=>faSwitch("st"),60)); },0);
+setInterval(()=>{ const p=$(FAP()); if(p&&!p.hidden&&FAS&&FAS.busy) faLoad(); },8000);
 setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="agent"]'); if(b) b.addEventListener("click",()=>setTimeout(()=>{ $("p-agent").innerHTML=agHTML(AGS); agLoad(); },60)); },0);
 setInterval(()=>{ const p=$("p-agent"); if(p&&!p.hidden&&!document.activeElement.closest?.(".ag .ag-chat")) agLoad(); },15000);   /* v202: 15 s — AI picks stay fresh */
 /* v196 🧠 CONFLUENCE SETUPS — every F&O daily chart through the 20 combinations */
@@ -6415,7 +6431,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v210";
+const APPV="v211";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

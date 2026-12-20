@@ -2,7 +2,9 @@ import numpy as np
 import pandas as pd
 import server as S
 from krt import fnoadv as FA
-from test_v209 import mk
+import os, sys
+sys.path.insert(0, os.path.dirname(__file__))
+from test_v209 import mk  # noqa: E402
 
 
 def test_trendline_resistance():
