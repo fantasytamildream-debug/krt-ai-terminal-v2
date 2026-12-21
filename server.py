@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v215"
+APP_VERSION = "v216"
 EVC = {"t": 0, "d": None}
 
 
@@ -2748,6 +2748,22 @@ def fa_restore():
         traceback.print_exc()
 
 
+def _mkt_hours(t=None):
+    t = t or now_ist()
+    hm = t.strftime("%H:%M")
+    return t.weekday() < 5 and "09:00" <= hm <= "15:35"
+
+
+def _core_ready():
+    """v215: live essentials done? (deep scan result + market-behaviour memory) — heavy background builders wait for these."""
+    try:
+        from krt import behaviour as BH
+        mem = BH.M.get("built") is not None
+    except Exception:
+        mem = True
+    return bool(STATE.get("full")) and not STATE.get("full_running") and mem
+
+
 def fa_loop():
     fa_restore()                                       # v210: last build shown at once
     time.sleep(240)                                    # let the morning / start-up scans go first
@@ -2756,6 +2772,8 @@ def fa_loop():
             t = now_ist()
             hm = t.strftime("%H:%M")
             stale = FA["R"] is None or (FA["day"] != str(t.date()) and (hm >= "15:45" or t.weekday() >= 5 or hm < "09:00"))
+            if _mkt_hours(t):
+                stale = False                          # v215: market hours = live scans first; build after 15:45 (or 🔄 Rebuild)
             if angel_configured() and stale:
                 fa_build()
         except Exception:
@@ -2773,6 +2791,8 @@ def fa_view():
         fa_restore()
     R = FA["R"]
     base = {"busy": FA["busy"], "done": FA["done"], "total": FA["total"], "built": FA["built"], "err": FA["err"],
+            "wait": (None if FA["R"] is not None or FA["busy"] or not _mkt_hours() else
+                     "Market நேரம் — live scans வேகமா இருக்க இந்த build 15:45-க்கு அப்புறம் தானா ஓடும் (அல்லது 🔄 Rebuild — ஆனா live scan மெதுவாகும்)"),
             "sections": FAm.SECTIONS, "missing": ["Fundamentals (sales / profit / ROE …)", "Delivery %", "FII / DII / MF / promoter holdings",
                                                    "Bulk / block deals, insider trades", "Futures rollover / basis history", "IV rank history",
                                                    "ML model zoo (XGBoost / LSTM …)", "4h / 1h multi-timeframe (daily-based only here)", "F&O ban list"]}
@@ -3087,6 +3107,15 @@ def intel_get(sym, asof=None, side_hint=None):
     if kind == "STOCK" and sym not in (inst.get("eq") or {}):
         return {"ok": False, "msg": f"{sym}: NSE equity list-ல இல்லை (spelling?)"}
     d5 = _wt_frame(sym, t0, inst) if kind != "MCX" or sym in WT_MCX else None
+    if kind == "INDEX" and (d5 is None or len(d5) < 200):    # v215: market memory still loading → 9 days of spot 5-min straight from Angel
+        try:
+            from krt.instruments import INDEX_SPOT
+            ex, tok = INDEX_SPOT[sym]
+            x = get_angel().candles(ex, tok, "FIVE_MINUTE", t0 - pd.Timedelta(days=9), t0)
+            if x is not None and len(x):
+                d5 = x[x.index + pd.Timedelta(minutes=5) <= t0]
+        except Exception:
+            pass
     if d5 is None and kind == "MCX":
         f = (inst.get("mcx_fut") or {}).get(sym)
         if f:
@@ -4228,6 +4257,9 @@ def holding_loop():
                     traceback.print_exc()
                 finally:
                     PT["busy"] = False
+            if _mkt_hours(t) and not _core_ready() and len(HD.get("daily") or {}) < 50:
+                time.sleep(60)                         # v215: let the deep scan + market memory finish first after a restart
+                continue
             if angel_configured() and not HD["busy"]:      # v177: no longer skipped when RAM is high (it never ran on Render)
                 HD["busy"] = True
                 try:
@@ -9782,7 +9814,8 @@ class H(BaseHTTPRequestHandler):
                 except Exception:
                     return self._send(200, _json({"idx": list(WT_IDX), "mcx": list(WT_MCX), "fno": []}))
             try:
-                return self._send(200, _json(intel_get(qq.get("sym"), qq.get("asof") or None, qq.get("side"))))
+                with _interactive():                       # v215: the user is waiting — never queue behind background scans
+                    return self._send(200, _json(intel_get(qq.get("sym"), qq.get("asof") or None, qq.get("side"))))
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": f"intel: {type(e).__name__} {str(e)[:140]}"}))

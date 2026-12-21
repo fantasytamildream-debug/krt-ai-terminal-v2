@@ -4255,7 +4255,7 @@ function faHTML(F){ if(!F) return '<div class="cempty">loading…</div>'; if(F.o
   const ST_=FAM==="st";
   const head=`<div class="ag-card" style="border:3px solid ${ST_?"#a855f7":"#22c55e"}">${ST_?`<h3>📈 STOCKS — Multibagger / holding watch <small class="hint">எல்லா NSE stocks · penny இல்லை (≥ ₹${(F.cfg||{}).min_price||50}) · 50-day turnover ≥ ₹${(F.cfg||{}).min_turnover_cr||3} Cr · 3 வருட daily · ${F.n||0} stocks · built ${esc(F.built||"—")} · 🔕 alerts / notifications இல்லை</small></h3>`
       :`<h3>🚀 F&O ADVANCED LEVEL — பெரிய move-ஐ முன்னாடியே பிடிக்க <small class="hint">daily candles (~5 வருடம்) · NSE F&O stocks · ${F.n||0} stocks · built ${esc(F.built||"—")}</small></h3>`}
-    ${F.busy?`<div style="color:#fbbf24">⏳ building… ${esc(F.stage||"")} ${F.done}/${F.total} stocks (${ST_?"முதல் தடவை 15–25 நிமிஷம் · அப்புறம் தினமும் market close-க்கு அப்புறம் தானா":"முதல் தடவை ~5–10 நிமிஷம்"} — Angel-ஐ மெதுவா கேட்குது)</div>`:""}${F.err?`<div style="color:#fca5a5">⚠ ${esc(F.err)}</div>`:""}
+    ${F.wait?`<div style="color:#fbbf24">⏸ ${esc(F.wait)}</div>`:""}${F.busy?`<div style="color:#fbbf24">⏳ building… ${esc(F.stage||"")} ${F.done}/${F.total} stocks (${ST_?"முதல் தடவை 15–25 நிமிஷம் · அப்புறம் தினமும் market close-க்கு அப்புறம் தானா":"முதல் தடவை ~5–10 நிமிஷம்"} — Angel-ஐ மெதுவா கேட்குது)</div>`:""}${F.err?`<div style="color:#fca5a5">⚠ ${esc(F.err)}</div>`:""}
     ${B.n?`<div>🧭 Market: <b>${esc(B.regime||"—")}</b> · 50-DMA மேல ${B.above50}% · 200-DMA மேல ${B.above200}% · 52W high அருகில் ${B.near_52h} stocks · base rate (எந்த நாளும் ${FAM==="st"?"60 நாள்ல +50%":"20 நாள்ல +20%"}): <b>${F.base_rate}%</b></div>`:""}
     <div style="margin-top:4px"><button class="pickbtn" onclick="faLoad(1)">🔄 Rebuild</button> <input id="faSym" placeholder="${FAM==="st"?"எந்த stock-உம் (உதா CUPID)":"எந்த F&O stock-உம் (உதா ANGELONE)"}" style="width:220px" onkeydown="if(event.key==='Enter')faOpen(this.value.trim().toUpperCase())"> <button class="pickbtn" onclick="faOpen($('faSym').value.trim().toUpperCase())">🔍</button></div>
     <details style="margin-top:3px"><summary class="hint" style="cursor:pointer">இந்த tab-ல இல்லாதது (data source இல்லை — guess பண்ணல)</summary><div class="hint">${(F.missing||[]).map(esc).join(" · ")}</div></details></div>`;
@@ -4272,7 +4272,7 @@ function faHTML(F){ if(!F) return '<div class="cempty">loading…</div>'; if(F.o
   return `<div class="ag">${head}<div style="margin:6px 0">${chips}</div>${faDetail()}<div style="margin-top:6px">${body}</div>
     <div class="hint" style="margin-top:6px">⚠ score = setup quality, win % இல்லை · daily candle close-க்கு அப்புறம் தான் confirm · இது calls கொடுக்காது, watchlist மட்டும் — entry-க்கு Rising / Spider / Chart Room பாருங்க · paper first.</div></div>`; }
 setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="fa"]'); if(b) b.addEventListener("click",()=>setTimeout(()=>faSwitch("fa"),60)); },0);
-setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="ki"]'); if(b) b.addEventListener("click",()=>setTimeout(()=>{ if(!INT.R) intelHome(); },40)); },0);
+setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="ki"]'); if(b) b.addEventListener("click",()=>setTimeout(()=>{ if(!INT.R&&!INT.sym) intelHome(); },40)); },0);
 setInterval(()=>{ const p=$(FAP()); if(p&&!p.hidden&&FAS&&FAS.busy) faLoad(); },8000);
 setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="agent"]'); if(b) b.addEventListener("click",()=>setTimeout(()=>{ $("p-agent").innerHTML=agHTML(AGS); agLoad(); },60)); },0);
 setInterval(()=>{ const p=$("p-agent"); if(p&&!p.hidden&&!document.activeElement.closest?.(".ag .ag-chat")) agLoad(); },15000);   /* v202: 15 s — AI picks stay fresh */
@@ -6498,7 +6498,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v215";
+const APPV="v216";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -7069,7 +7069,7 @@ function intelFab(){ if($("intelFab")) return; const b=document.createElement("b
   b.onclick=()=>{ const s=prompt("🧠 KRT AI INTELLIGENCE — symbol (NIFTY / BANKNIFTY / TCS / CRUDEOIL …)",INT.last||"NIFTY"); if(s) intelOpen(intelSym(s)); }; document.body.appendChild(b); }
 
 function intelOpen(sym){ INT.sym=intelSym(sym); INT.asof=""; if(!INT.sym) return intelHome(); try{ if(typeof ocClose==="function"&&$("ocModal")&&$("ocModal").style.display!=="none") ocClose(); }catch(e){}
-  goTab("ki"); const m=$("intelM"); if(!m) return; m.innerHTML=`<div class="ib"><div class="hint" style="padding:30px;font-size:15px">🧠 ${esc(INT.sym)} — KRT AI INTELLIGENCE கணக்கு போடறேன் (5-min · 15m · 1H · 4H · Daily · Weekly · Monthly)…</div></div>`; intelLoad(); }
+  goTab("ki"); const m=$("intelM"); if(!m) return; m.innerHTML=`<div class="ib"><div class="isec" style="border-color:#7c3aed">${intelSearchBox()}<div class="hint" style="padding:18px 4px;font-size:15px">⏳ ${esc(INT.sym)} — கணக்கு போடறேன் (5-min · 15m · 1H · 4H · Daily · Weekly · Monthly) · முதல் தடவை 10–30 நொடி…</div></div></div>`; intelLoad(); }
 function intelClose(){ INT.auto=false; clearInterval(INT.tm); INT.R=null; INT.sym=null; intelHome(); }
 const INTL={idx:["NIFTY","BANKNIFTY","FINNIFTY","SENSEX"],mcx:["GOLD","SILVER","CRUDEOIL","NATURALGAS","COPPER"],fno:[],got:false};
 async function intelList(){ if(INTL.got) return; try{ const j=await (await fetch("/api/intel?list=1",{cache:"no-store"})).json(); if(j.idx){ Object.assign(INTL,j); INTL.got=true; const d=$("intDL"); if(d) d.innerHTML=intelOpts(); } }catch(e){} }
@@ -7080,7 +7080,7 @@ function intelSearchBox(){ return `<div style="display:flex;gap:6px;flex-wrap:wr
 function intelHome(){ const m=$("intelM"); if(!m) return; intelList();
   m.innerHTML=`<div class="ib"><div class="isec" style="border-color:#7c3aed"><h3 style="font-size:18px">🧠 KRT AI INTELLIGENCE — Indian Market Intelligence</h3>${intelSearchBox()}
   <div class="m" style="font-size:12.5px;margin-top:8px">Index (NIFTY · BANKNIFTY · FINNIFTY · SENSEX), எந்த NSE stock-ம், MCX (GOLD · SILVER · CRUDEOIL · NATURALGAS · COPPER) — பெயர் type பண்ணி Enter. HTF→LTF structure · 1H / 15M volume profile · premium / discount · quarterly theory · confluence zones · 2 scenarios · 22-point checklist · options. Read-only — order இல்லை, alert இல்லை.</div></div></div>`; }
-async function intelLoad(){ try{ const j=await (await fetch(`/api/intel?sym=${encodeURIComponent(INT.sym)}${INT.asof?"&asof="+encodeURIComponent(INT.asof):""}`,{cache:"no-store"})).json(); INT.R=j; }catch(e){ INT.R={ok:false,msg:"network: "+e}; } intelRender(); }
+async function intelLoad(){ const sy=INT.sym; try{ const ac=new AbortController(), tmo=setTimeout(()=>ac.abort(),90000); const j=await (await fetch(`/api/intel?sym=${encodeURIComponent(INT.sym)}${INT.asof?"&asof="+encodeURIComponent(INT.asof):""}`,{cache:"no-store",signal:ac.signal})).json(); clearTimeout(tmo); if(sy!==INT.sym) return; INT.R=j; }catch(e){ INT.R={ok:false,msg:String(e).includes("abort")?"90 நொடி ஆகியும் பதில் வரல — server busy. 🔄 Refresh அழுத்துங்க.":"network: "+e}; } intelRender(); }
 function intelAuto(on){ INT.auto=on; clearInterval(INT.tm); if(on) INT.tm=setInterval(()=>{ const pn=$("p-ki"); if(pn&&!pn.hidden&&INT.sym) intelLoad(); },60000); }
 const iN=v=>v==null||isNaN(v)?"—":"₹"+Number(v).toLocaleString("en-IN",{maximumFractionDigits:2});
 const iCol=c=>c==="green"?"#22c55e":c==="red"?"#ef4444":c==="yellow"?"#eab308":"#64748b";
