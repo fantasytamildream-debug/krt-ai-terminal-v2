@@ -95,20 +95,40 @@ class Angel:
 
     CANDLE_PER_MIN = 100          # v88: 150 → 100 (Angel historical API limit-க்கு நல்ல இடைவெளி · எல்லா loops சேர்த்து)
 
+    CANDLE_PER_HOUR = 4500        # v219: Angel getCandleData cap = 3/s · 180/min · 5000/HOUR — the hour cap was never guarded
+    HOUR_RESERVE = 300            # last 300 of the hour are kept for requests the user is waiting on
+
+    def hour_used(self):
+        w = getattr(self, "_hwin", None) or []
+        now = time.time()
+        return sum(1 for x in list(w) if now - x <= 3600)
+
     def _candle_slot(self):
-        """Sliding 60-sec window: நிமிடத்துக்கு CANDLE_PER_MIN-க்கு மேல் candle request போகாது (காத்திருக்கும்)."""
+        """Sliding 60-sec window: நிமிடத்துக்கு CANDLE_PER_MIN-க்கு மேல் candle request போகாது (காத்திருக்கும்).
+        v219: + sliding 1-hour window — background loops stop at CANDLE_PER_HOUR − reserve, so Angel never blocks the account."""
         import collections
         with self._lk:
             w = self.__dict__.setdefault("_cwin", collections.deque())
+            h = self.__dict__.setdefault("_hwin", collections.deque())
             now = time.time()
             while w and now - w[0] > 60:
                 w.popleft()
-            wait = (60 - (now - w[0]) + 0.05) if len(w) >= self.CANDLE_PER_MIN and not self._is_interactive() else 0
+            while h and now - h[0] > 3600:
+                h.popleft()
+            inter = self._is_interactive()
+            wait = (60 - (now - w[0]) + 0.05) if len(w) >= self.CANDLE_PER_MIN and not inter else 0
+            cap = self.CANDLE_PER_HOUR if inter else self.CANDLE_PER_HOUR - self.HOUR_RESERVE
+            hwait = (3600 - (now - h[0]) + 0.05) if len(h) >= cap else 0
+        if hwait > 0:
+            self.hour_waits = getattr(self, "hour_waits", 0) + 1
+            time.sleep(min(hwait, 60 if not inter else 5))
         if wait > 0:
             self.rate_waits = getattr(self, "rate_waits", 0) + 1
             time.sleep(min(wait, 30))
         with self._lk:
-            self._cwin.append(time.time())
+            t_ = time.time()
+            self._cwin.append(t_)
+            self._hwin.append(t_)
 
     def _call(self, fn, *a, gap=0.4, tries=4):
         self.ensure()

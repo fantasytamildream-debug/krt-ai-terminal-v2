@@ -47,3 +47,44 @@ def test_mem_high_follows_real_limit():
     if S.MEM_LIMIT and S.MEM_LIMIT >= 600 and not os.environ.get("KRT_MEM_HIGH"):
         assert S.MEM_HIGH == int(S.MEM_LIMIT * 0.78)
     assert "mem_limit" in S.sys_state()
+
+
+def _R(price=100.0, live=True):
+    z = {"lo": 98.0, "hi": 99.0, "mid": 98.5, "score": 3}
+    zb = {"lo": 103.0, "hi": 104.0, "mid": 103.5, "score": 3}
+    return {"ok": True, "atr15": 1.0, "final": "WAIT FOR RETRACEMENT",
+            "header": {"symbol": "NIFTY", "kind": "INDEX", "price": price, "time": "2026-12-21 10:55", "htf": "BULL", "live": live},
+            "bull": {"zone": z, "entry": [98.0, 99.0], "sl": 97.5, "targets": [102.0, 104.0, 106.0], "status": "WAITING", "why": "", "confirm": "MSS"},
+            "bear": {"zone": zb, "entry": [103.0, 104.0], "sl": 104.5, "targets": [100.0, 98.0, 96.0], "status": "WAITING", "why": "", "confirm": "MSS"}}
+
+
+def test_intel_live_wait_far_and_take_at_zone(monkeypatch):
+    monkeypatch.setitem(S.TICK, "items", {"NIFTY": {"ltp": 101.0}})
+    monkeypatch.setattr(S, "pat_option_plan", lambda *a, **k: {"expiry": "2026-12-30", "sel": {"ltp": 50.0, "delta": 0.5, "strike": 101, "lot": 75}})
+    R = S.intel_live(_R(), "NIFTY", {"fno": []})
+    bull = next(c for c in R["calls"] if c["side"] == "BULL")
+    assert bull["verdict"].startswith("⏳") and bull["dist"] == 2.0 and "2.00 points" in bull["why"]
+    assert bull["option"]["at_zone"] and bull["option"]["entry"][1] < 50          # premium estimated at the zone, not today's LTP
+    bear = next(c for c in R["calls"] if c["side"] == "BEAR")
+    assert bear["verdict"].startswith("❌")                                       # against the HTF
+    R2 = _R()
+    R2["bull"]["status"] = "CONFIRMED"
+    monkeypatch.setitem(S.TICK, "items", {"NIFTY": {"ltp": 98.6}})
+    c = next(c for c in S.intel_live(R2, "NIFTY", {"fno": []})["calls"] if c["side"] == "BULL")
+    assert c["verdict"].startswith("✅") and c["option"]["entry"][0] <= 50 <= c["option"]["entry"][1] * 1.0001 + 1
+    t = S.intel_telegram(S.intel_live(R2, "NIFTY", {"fno": []}))
+    assert "BUY NIFTY 101 CE" in t and "Buying Range" in t and "Stoploss" in t
+
+
+def test_intel_live_sl_broken(monkeypatch):
+    monkeypatch.setitem(S.TICK, "items", {"NIFTY": {"ltp": 97.0}})
+    monkeypatch.setattr(S, "pat_option_plan", lambda *a, **k: {})
+    c = next(c for c in S.intel_live(_R(), "NIFTY", {"fno": []})["calls"] if c["side"] == "BULL")
+    assert "DON'T" in c["verdict"]
+
+
+def test_angel_hour_guard():
+    from krt.angel_api import Angel
+    assert Angel.CANDLE_PER_HOUR <= 4800 and Angel.HOUR_RESERVE > 0
+    src = open(os.path.join(os.path.dirname(__file__), "..", "server.py"), encoding="utf-8").read()
+    assert 'qq.get("build") and not FA["busy"] and not _mkt_hours()' in src and "while not _bg_heavy_ok():" in src

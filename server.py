@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v218"
+APP_VERSION = "v219"
 EVC = {"t": 0, "d": None}
 
 
@@ -2707,6 +2707,10 @@ def fa_build(force=False):
         D = {}
         for s_ in syms:
             called = False
+            while not _bg_heavy_ok():
+                FA["stage"] = "⏸ Angel மணிநேர limit பக்கம் — live scans-க்கு இடம் விட்டு காத்திருக்கு"
+                time.sleep(30)
+            FA["stage"] = ""
             try:
                 df, called = _fa_hist(s_, inst)
                 if df is not None and len(df) >= 260:
@@ -2715,7 +2719,7 @@ def fa_build(force=False):
                 pass
             FA["done"] += 1
             if called:
-                time.sleep(0.35)
+                time.sleep(2.0 if _mkt_hours() else 0.35)      # v219: gentle in market hours
         nif, _ = _fa_hist("NIFTY", inst)
         sec = dict(SEC_EXTRA)
         sec.update(_SEC)
@@ -2752,6 +2756,18 @@ def _mkt_hours(t=None):
     t = t or now_ist()
     hm = t.strftime("%H:%M")
     return t.weekday() < 5 and "09:00" <= hm <= "15:35"
+
+
+def _angel_hour():
+    try:
+        return ANGEL.hour_used() if ANGEL is not None and hasattr(ANGEL, "hour_used") else 0
+    except Exception:
+        return 0
+
+
+def _bg_heavy_ok(t=None):
+    """v219: may a heavy background builder (F&O Advanced / holding fetch) use Angel now? Not when the hour budget is getting used up."""
+    return _angel_hour() < 3000
 
 
 def _core_ready():
@@ -2791,8 +2807,9 @@ def fa_view():
         fa_restore()
     R = FA["R"]
     base = {"busy": FA["busy"], "done": FA["done"], "total": FA["total"], "built": FA["built"], "err": FA["err"],
+            "stage": FA.get("stage") or "",
             "wait": (None if FA["R"] is not None or FA["busy"] or not _mkt_hours() else
-                     "Market நேரம் — live scans வேகமா இருக்க இந்த build 15:45-க்கு அப்புறம் தானா ஓடும் (அல்லது 🔄 Rebuild — ஆனா live scan மெதுவாகும்)"),
+                     "Market நேரம் — live scans வேகமா இருக்க இந்த build 15:45-க்கு அப்புறம் தானா ஓடும் (🔄 Rebuild-ம் market நேரத்துல ஓடாது)"),
             "sections": FAm.SECTIONS, "missing": ["Fundamentals (sales / profit / ROE …)", "Delivery %", "FII / DII / MF / promoter holdings",
                                                    "Bulk / block deals, insider trades", "Futures rollover / basis history", "IV rank history",
                                                    "ML model zoo (XGBoost / LSTM …)", "4h / 1h multi-timeframe (daily-based only here)", "F&O ban list"]}
@@ -3097,8 +3114,14 @@ def intel_get(sym, asof=None, side_hint=None):
         return {"ok": False, "msg": "symbol வேணும்"}
     key = (sym, asof or "")
     hit = INTEL["cache"].get(key)
-    if hit and time.time() - hit[0] < (600 if asof else 45):
-        return hit[1]
+    if hit and time.time() - hit[0] < (600 if asof else 90):
+        R = dict(hit[1])
+        if R.get("ok") and not asof:
+            try:
+                intel_live(R, sym, load_inst(ROOT / "data" / "cache"))
+            except Exception as e:
+                R["live_err"] = f"{type(e).__name__}"
+        return R
     inst = load_inst(ROOT / "data" / "cache")
     t0 = now_ist().tz_localize(None)
     kind = "INDEX" if sym in IN.IDX else "MCX" if sym in IN.MCX or sym in WT_MCX else "STOCK"
@@ -3131,7 +3154,11 @@ def intel_get(sym, asof=None, side_hint=None):
             f = (inst.get("mcx_fut") or {}).get(sym)
             dd = get_angel().candles("MCX", f[0], "ONE_DAY", t0 - pd.Timedelta(days=400), t0) if f else None
         else:
-            dd, _ = hist_daily(sym)
+            hd_ = HD.get("nifty") if sym == "NIFTY" else (HD.get("daily") or {}).get(sym)
+            if hd_ is not None and len(hd_) > 200:
+                dd = hd_.astype(float)                       # v219: already in memory (1.5 y) → no Angel call
+            else:
+                dd, _ = hist_daily(sym)
     except Exception:
         dd = None
     vol5, basis = None, 0.0
@@ -3163,38 +3190,143 @@ def intel_get(sym, asof=None, side_hint=None):
     trend_fn = lambda h1: FAm.trendlines(FAm.frame(h1), look=min(180, len(h1)))
     R = IN.analyse(sym, d5, dd, t0, vol5=vol5, basis=basis, oi=oi, smc_fn=smc_fn, trend_fn=trend_fn, kind=kind)
     R["asof"] = asof
-    # options — underlying first, then the contract on its own quote; a KRT call ONLY when the setup is confirmed
-    if R.get("ok") and kind in ("INDEX", "STOCK") and (kind == "INDEX" or sym in set(inst.get("fno") or [])):
-        side = "BULL" if R["header"]["htf"] == "BULL" else "BEAR" if R["header"]["htf"] == "BEAR" else (side_hint.upper() if side_hint else None)
-        sc = R["bull"] if side == "BULL" else R["bear"] if side == "BEAR" else {}
-        opt = {"side": "CE" if side == "BULL" else "PE" if side == "BEAR" else None}
-        if not side:
-            opt["err"] = "HTF mixed — CE / PE பக்கம் முடிவாகல, strike காட்டல"
-        try:
-            if side and sc.get("sl") and sc.get("targets"):
-                pl = pat_option_plan(sym, opt["side"], R["header"]["price"], sc["sl"], sc["targets"][0], near=True)
-                o = (pl or {}).get("sel") or {}
-                if o.get("strike"):
-                    dte = (pd.Timestamp(str(pl.get("expiry"))) - t0.normalize()).days if pl.get("expiry") else None
-                    spr = o.get("spread")
-                    opt.update(strike=o.get("strike"), expiry=pl.get("expiry"), ltp=o.get("ltp"), lot=o.get("lot"), delta=o.get("delta"),
-                               spread=spr, sl=o.get("sl"), targets=o.get("targets"), risk=o.get("risk"), contract=o.get("contract"),
-                               dte=dte, expiry_risk="HIGH (≤ 2 days)" if dte is not None and dte <= 2 else "normal",
-                               liquidity_risk="HIGH (spread > 3 %)" if spr and spr > 3 else "ok" if spr is not None else "—",
-                               greeks_note="delta from the terminal's option model · gamma / theta / vega not loaded")
-                    if "SETUP" in R["final"] and "INVALID" not in R["final"] and o.get("ltp"):
-                        lt = float(o["ltp"])
-                        opt["call"] = {"text": f"{sym} {o.get('strike')} {opt['side']} {pl.get('expiry')}", "buy": [round(lt * 0.985, 2), round(lt * 1.015, 2)],
-                                       "targets": o.get("targets"), "sl": o.get("sl"), "note": "premium targets = delta estimate from the stock plan; risk ≤ ₹2,500/lot planned"}
-        except Exception as e:
-            opt["err"] = f"{type(e).__name__}: {str(e)[:80]}"
-        R["options"] = opt
-    R["telegram"] = IN.telegram_text(R)
     INTEL["cache"][key] = (time.time(), R)
     if len(INTEL["cache"]) > 40:
         for k in sorted(INTEL["cache"], key=lambda k: INTEL["cache"][k][0])[:15]:
             INTEL["cache"].pop(k, None)
+    R = dict(R)
+    if R.get("ok") and not asof:
+        try:
+            intel_live(R, sym, inst)
+        except Exception as e:
+            traceback.print_exc()
+            R["live_err"] = f"{type(e).__name__}: {str(e)[:80]}"
+    R["telegram"] = intel_telegram(R)
     return R
+
+
+def _intel_ltp(sym, kind, inst):
+    """live price: ticker first (indices / MCX, every few seconds), else one quote call."""
+    x = (TICK.get("items") or {}).get(sym)
+    if x and x.get("ltp"):
+        return float(x["ltp"]), "live"
+    try:
+        if kind == "STOCK":
+            ex, tok = "NSE", (inst.get("eq") or {}).get(sym)
+        elif kind == "MCX":
+            f = (inst.get("mcx_fut") or {}).get(sym) or []
+            ex, tok = "MCX", (f[0] if f else None)
+        else:
+            from krt.instruments import INDEX_SPOT
+            ex, tok = INDEX_SPOT[sym]
+        q = opt_quotes([(ex, str(tok))], ttl=8, force=True).get(str(tok)) or {}
+        if q.get("ltp"):
+            return float(q["ltp"]), "live quote"
+    except Exception:
+        pass
+    return None, None
+
+
+def intel_live(R, sym, inst):
+    """v219 KRT-format LIVE call cards (CE + PE) on the live price — TAKE only when price is AT the zone and the 5-min confirmation
+    came; otherwise WAIT with exactly how far price has to come. Premium entry / SL / targets = live option LTP ± delta × move."""
+    h = R["header"]
+    kind = h["kind"]
+    ltp, src = _intel_ltp(sym, kind, inst)
+    live = ltp or h["price"]
+    R["live"] = {"price": round(live, 2), "src": src or "last 5-min close", "t": real_hms() if ltp else h["time"],
+                 "chg": round(live - h["price"], 2)}
+    a15 = R.get("atr15") or max(live * 0.002, 0.05)
+    htf = h["htf"]
+    has_opt = kind in ("INDEX", "MCX") or sym in set(inst.get("fno") or [])
+    cards = []
+    for side, sc in (("BULL", R["bull"]), ("BEAR", R["bear"])):
+        up = side == "BULL"
+        c = {"side": side, "opt": "CE" if up else "PE"}
+        if not sc.get("zone"):
+            c.update(verdict="NO SETUP", why="இந்த பக்கம் confluence zone இல்லை")
+            cards.append(c)
+            continue
+        zlo, zhi = sc["entry"]
+        sl, T = sc["sl"], sc["targets"]
+        edge = zhi if up else zlo
+        inside = zlo <= live <= zhi
+        near = inside or (0 <= (live - zhi if up else zlo - live) <= 0.35 * a15)
+        dist = round((live - zhi) if up else (zlo - live), 2)          # >0 → price still has to come (down for CE, up for PE)
+        broken = (live < sl) if up else (live > sl)
+        passed = (live >= T[0]) if up else (live <= T[0])
+        entry_spot = live if near else round((zlo + zhi) / 2, 2)
+        risk_pts = abs(entry_spot - sl)
+        rr = round(abs(T[0] - entry_spot) / max(risk_pts, 1e-9), 2)
+        against = (htf == "BEAR" and up) or (htf == "BULL" and not up)
+        if broken:
+            v, why = "❌ DON'T TAKE", f"price SL ₹{sl:,.2f}-ஐ தாண்டிடுச்சு — setup invalid"
+        elif passed:
+            v, why = "❌ MISSED", f"price ஏற்கனவே T1 ₹{T[0]:,.2f} தொட்டுடுச்சு — துரத்த வேண்டாம்"
+        elif against:
+            v, why = "❌ DON'T TAKE", f"HTF {htf.lower()} — இந்த பக்கம் trend-க்கு எதிர்"
+        elif rr < 1.5:
+            v, why = "❌ DON'T TAKE", f"R:R {rr} (< 1.5) — reward குறைவு"
+        elif near and sc.get("status") == "CONFIRMED" and h["live"]:
+            v, why = "✅ TAKE NOW", sc["why"]
+        elif near:
+            v, why = "🟡 READY — confirmation வேணும்", f"price zone-ல இருக்கு · {sc['confirm']}"
+        else:
+            pct = abs(dist) / live * 100
+            v, why = "⏳ WAIT", (f"spot ₹{edge:,.2f}-க்கு {'இறங்கி' if up else 'ஏறி'} வரணும் — இன்னும் {abs(dist):,.2f} points ({pct:.2f}%) தூரம். "
+                                 f"இப்போ entry எடுத்தா late / தப்பான இடம்")
+        if htf == "SIDE" and v.startswith("✅"):
+            v, why = "🟡 READY — HTF mixed", why + " · Daily/4H/1H ஒத்துப்போகல — கவனம், 1 lot மட்டும்"
+        if not h["live"] and v.startswith("✅"):
+            v, why = "⏳ WAIT", "market closed — அடுத்த session-ல live-ஆ பாருங்க"
+        c.update(verdict=v, why=why, zone=[zlo, zhi], spot_entry=entry_spot, spot_sl=sl, spot_t=T, rr=rr, dist=dist, near=near,
+                 status=sc.get("status"))
+        if has_opt:
+            try:
+                pl = pat_option_plan(sym, c["opt"], live, sl, T[0], near=True)
+                o = (pl or {}).get("sel") or {}
+                if o.get("ltp"):
+                    d = float(o.get("delta") or 0.5)
+                    est = max(0.05, float(o["ltp"]) - d * abs(live - entry_spot))
+                    psl = round(max(est - d * risk_pts, est * 0.5), 2)
+                    pt = [round(est + d * abs(t - entry_spot), 2) for t in T]
+                    lot = int(o.get("lot") or 1)
+                    band = min(est * 0.01, 0.25 * max(est - psl, 0.05))          # buying range never reaches the stop
+                    c["option"] = {"text": f"{sym} {int(o['strike']) if float(o['strike']).is_integer() else o['strike']} {c['opt']}", "expiry": pl.get("expiry"),
+                                   "ltp": o["ltp"], "entry": [round(est - band, 2), round(est + band, 2)], "sl": psl, "targets": pt, "lot": lot,
+                                   "risk": round((est + band - psl) * lot), "delta": round(d, 2), "spread": o.get("spread"), "contract": o.get("contract"),
+                                   "at_zone": not near}
+                else:
+                    c["option_err"] = (pl or {}).get("msg") or "option quote இல்லை"
+            except Exception as e:
+                c["option_err"] = f"{type(e).__name__}"
+        cards.append(c)
+    order = {"✅": 0, "🟡": 1, "⏳": 2, "❌": 3, "NO": 4}
+    cards.sort(key=lambda c: (order.get(c["verdict"].split()[0], 5), 0 if (c["side"] == htf) else 1))
+    R["calls"] = cards
+    R["has_opt"] = has_opt
+    return R
+
+
+def intel_telegram(R):
+    if not R.get("ok"):
+        return f"{R.get('symbol') or ''}: {R.get('status') or R.get('msg') or ''}"
+    h, L = R["header"], R.get("live") or {}
+    out = [f"🧠 KRT AI INTELLIGENCE — {h['symbol']}", f"Spot ₹{L.get('price', h['price']):,.2f} · {L.get('t', h['time'])} · HTF {h['htf']} · {R['final']}", ""]
+    for c in R.get("calls") or []:
+        if not c.get("zone"):
+            continue
+        o = c.get("option")
+        if o:
+            out += [f"{c['verdict']}", f"BUY {o['text']} {o.get('expiry') or ''}".strip(),
+                    f"Buying Range: ₹{o['entry'][0]} – ₹{o['entry'][1]}" + (" (spot zone-க்கு வந்தா)" if o.get("at_zone") else ""),
+                    f"Target: " + " / ".join(f"₹{t}" for t in o["targets"]), f"Stoploss: ₹{o['sl']}"]
+        else:
+            out += [f"{c['verdict']}", f"{'BUY' if c['side'] == 'BULL' else 'SELL'} {h['symbol']}",
+                    f"Entry: ₹{c['zone'][0]:,.2f} – ₹{c['zone'][1]:,.2f}", "Target: " + " / ".join(f"₹{t:,.2f}" for t in c["spot_t"]), f"Stoploss: ₹{c['spot_sl']:,.2f}"]
+        out += [f"(spot SL ₹{c['spot_sl']:,.2f} · {c['why'][:90]})", ""]
+    out.append("⚠ paper first · not advice")
+    return "\n".join(out)
 
 
 def intel_shot(b64, mime, note=""):
@@ -4257,7 +4389,7 @@ def holding_loop():
                     traceback.print_exc()
                 finally:
                     PT["busy"] = False
-            if _mkt_hours(t) and not _core_ready() and len(HD.get("daily") or {}) < 50:
+            if _mkt_hours(t) and (not _core_ready() or not _bg_heavy_ok()) and len(HD.get("daily") or {}) < 50:
                 time.sleep(60)                         # v215: let the deep scan + market memory finish first after a restart
                 continue
             if angel_configured() and not HD["busy"]:      # v177: no longer skipped when RAM is high (it never ran on Render)
@@ -9054,6 +9186,9 @@ def speed_state():
             out["angel_min"] = sum(1 for x in list(win) if now_ - x <= 60)
             out["angel_cap"] = getattr(ag, "CANDLE_PER_MIN", None)
             out["angel_waits"] = getattr(ag, "rate_waits", 0)
+            out["angel_hour"] = ag.hour_used() if hasattr(ag, "hour_used") else None
+            out["angel_hour_cap"] = getattr(ag, "CANDLE_PER_HOUR", None)
+            out["angel_blocks"] = getattr(ag, "rate_hits", 0)
     except Exception:
         pass
     out.update({k: SPEED[k] for k in ("cpu_pct", "throttled_pct")})
@@ -9069,6 +9204,8 @@ def speed_state():
         tips.append(f"CPU throttled {out['throttled_pct']}% நேரம் — Render plan-ஓட CPU limit தான் தடை")
     if out.get("angel_cap") and out.get("angel_min", 0) >= out["angel_cap"] * 0.9:
         tips.append("Angel candle limit நிரம்பியிருக்கு — scans வரிசையில நிக்குது")
+    if out.get("angel_hour") and out["angel_hour"] >= 3500:
+        tips.append(f"Angel மணிநேர candle limit {out['angel_hour']}/5000 — பெரிய builds நிறுத்தி வைக்கப்பட்டது")
     if (out.get("status_ms") or 0) > 2500:
         tips.append(f"page data build {out['status_ms']} ms — slow sections: {', '.join(out.get('slow') or [])[:160]}")
     out["tips"] = tips
@@ -9936,7 +10073,7 @@ class H(BaseHTTPRequestHandler):
             from urllib.parse import urlparse, parse_qs
             qq = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             try:
-                if qq.get("build") and not FA["busy"]:
+                if qq.get("build") and not FA["busy"] and not _mkt_hours():
                     threading.Thread(target=fa_build, daemon=True, name="fa").start()
                 if qq.get("sym"):
                     return self._send(200, _json(fa_stock(qq["sym"])))

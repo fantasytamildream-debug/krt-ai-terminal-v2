@@ -6498,7 +6498,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v218";
+const APPV="v219";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -7159,6 +7159,20 @@ function iOpt(R){ const o=R.options; if(!o) return `<div class="isec"><h3>OPTION
   return `<div class="isec"><h3>OPTIONS INTELLIGENCE</h3>${o.strike?`<table><tr><th>Side</th><td>${o.side}</td><th>Strike</th><td>${o.strike}</td><th>Expiry</th><td>${esc(o.expiry||"—")} (${o.dte!=null?o.dte+" days":"—"})</td></tr>
   <tr><th>Premium LTP</th><td>${iN(o.ltp)}</td><th>Lot</th><td>${o.lot||"—"}</td><th>Delta</th><td>${o.delta??"—"}</td></tr><tr><th>Spread</th><td>${o.spread!=null?o.spread+"%":"—"}</td><th>Liquidity risk</th><td>${esc(o.liquidity_risk)}</td><th>Expiry risk</th><td>${esc(o.expiry_risk)}</td></tr></table><div class="m" style="font-size:11px">${esc(o.greeks_note||"")}</div>`:`<div class="m">contract கிடைக்கல ${esc(o.err||"")}</div>`}
   ${o.call?`<pre style="background:#020617;border:2px solid #22c55e;border-radius:8px;padding:10px;font-size:14px;color:#e5e7eb;margin-top:8px">${esc(o.call.text)}\nBuying Range: ${o.call.buy.map(v=>"₹"+v).join(" – ")}\nTarget: ${(o.call.targets||[]).map(v=>"₹"+v).join(" / ")}\nStoploss: ₹${o.call.sl}</pre><div class="m" style="font-size:11px">${esc(o.call.note)} · paper first</div>`:`<div class="y" style="margin-top:6px">KRT option call இப்போ இல்லை — setup CONFIRMED ஆனா மட்டும் காட்டுவோம் (இப்போ: ${esc(R.final)}).</div>`}</div>`; }
+function iCalls(R){ const C=R.calls||[], h=R.header, L=R.live||{};
+  const vc=v=>v.startsWith("✅")?"#22c55e":v.startsWith("🟡")?"#eab308":v.startsWith("⏳")?"#38bdf8":"#ef4444";
+  const card=c=>{ if(!c.zone) return `<div class="isec" style="flex:1;min-width:320px;margin:0"><b>${c.opt}</b> <span class="m">— ${esc(c.why||"")}</span></div>`;
+    const o=c.option, col=vc(c.verdict), up=c.side==="BULL";
+    const title=o?`BUY ${esc(o.text)} <span class="m" style="font-size:12px">${esc(o.expiry||"")}</span>`:`${up?"BUY":"SELL"} ${esc(h.symbol)} <span class="m" style="font-size:12px">${h.kind==="STOCK"?"(cash — options இல்லை)":""}</span>`;
+    const line=o?`Entry ₹${o.entry[0]}–₹${o.entry[1]} · SL ₹${o.sl} · T ₹${o.targets.join(" / ₹")} · LTP ₹${o.ltp}`:`Entry ${iN(c.zone[0])}–${iN(c.zone[1])} · SL ${iN(c.spot_sl)} · T ${c.spot_t.map(iN).join(" / ")}`;
+    return `<div style="flex:1;min-width:340px;border:2px solid ${col};border-radius:12px;padding:10px;background:#0b1220">
+     <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b style="font-size:17px;color:${up?"#4ade80":"#f87171"}">${title}</b><span class="ichip" style="color:${col};border-color:${col};font-size:13px">${esc(c.verdict)}</span></div>
+     <div style="font-size:14.5px;font-weight:700;margin-top:4px">${line}</div>
+     ${o?`<div class="m" style="font-size:12px">1 lot ${o.lot} · risk ≈ ₹${Number(o.risk).toLocaleString("en-IN")} · delta ${o.delta}${o.spread!=null?` · spread ${o.spread}%`:""}${o.at_zone?" · premium = spot zone-க்கு வந்தா உள்ள estimate":""}</div>`:(c.option_err?`<div class="m" style="font-size:12px">option: ${esc(c.option_err)}</div>`:"")}
+     <div style="font-size:12.5px;margin-top:4px">Spot: zone ${iN(c.zone[0])}–${iN(c.zone[1])} · SL ${iN(c.spot_sl)} · T1 ${iN(c.spot_t[0])} · R:R ${c.rr}</div>
+     <div style="font-size:13px;margin-top:4px;color:${col}">${esc(c.why)}</div></div>`; };
+  return `<div class="isec" style="border-color:#22c55e"><h3>📢 LIVE CALL — KRT format <span class="m" style="font-size:11.5px">spot ${iN(L.price)} · ${esc(L.src||"")} · ${esc(L.t||"")} · ✅ TAKE = zone-ல இருக்கு + 5-min confirm · ⏳ WAIT = price இன்னும் வரல</span></h3>
+   <div style="display:flex;gap:10px;flex-wrap:wrap">${C.map(card).join("")||'<span class="m">calls இல்லை</span>'}</div>${R.live_err?`<div class="m">live: ${esc(R.live_err)}</div>`:""}</div>`; }
 function iChart(R){ const K=R.k15||[]; if(K.length<5) return ""; const W=Math.min(1240,window.innerWidth-60),H=300, lo=Math.min(...K.map(k=>k[3])), hi=Math.max(...K.map(k=>k[2])), pad=(hi-lo)*.06, L=lo-pad, Hh=hi+pad, y=v=>8+(Hh-v)/(Hh-L)*(H-16), bw=(W-90)/K.length, x=i=>4+i*bw;
   const O=INT.ov, ln=(v,c,t,d)=>v==null||v<L||v>Hh?"":`<line x1="0" x2="${W-86}" y1="${y(v)}" y2="${y(v)}" stroke="${c}" ${d?'stroke-dasharray="4 3"':""}/><text x="${W-84}" y="${y(v)+3}" fill="${c}" font-size="9.5">${t} ${v}</text>`;
   let s=K.map((k,i)=>`<line x1="${x(i)+bw/2}" x2="${x(i)+bw/2}" y1="${y(k[2])}" y2="${y(k[3])}" stroke="${k[4]>=k[1]?"#22c55e":"#ef4444"}"/><rect x="${x(i)+1}" y="${y(Math.max(k[1],k[4]))}" width="${Math.max(1,bw-2)}" height="${Math.max(1,Math.abs(y(k[1])-y(k[4])))}" fill="${k[4]>=k[1]?"#22c55e":"#ef4444"}"/>`).join("");
@@ -7174,18 +7188,15 @@ function intelRender(){ const m=$("intelM"); if(!m) return; const R=INT.R||{};
   const tool=`<div class="itool" style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;position:sticky;top:0;background:#05070df2;padding:6px 0;z-index:2">
    <b style="font-size:16px;background:linear-gradient(90deg,#a78bfa,#38bdf8);-webkit-background-clip:text;color:transparent">🧠 KRT AI INTELLIGENCE</b>
    <input id="intSym" list="intDL" autocomplete="off" value="${esc(INT.sym||"")}" placeholder="🔍 symbol" style="width:150px;background:#0f172a;color:#fff;border:2px solid #7c3aed;border-radius:8px;padding:4px 8px;font-size:14px" onkeydown="if(event.key==='Enter')intelOpen(this.value)"><datalist id="intDL">${intelOpts()}</datalist>
-   <button onclick="intelLoad()">🔄 Refresh</button><label><input type="checkbox" ${INT.auto?"checked":""} onchange="intelAuto(this.checked)"> Auto (60s)</label>
-   <label title="historical replay — அந்த நேரம் வரை உள்ள candles மட்டும்">⏪ Replay <input id="intAsof" type="datetime-local" value="${esc(INT.asof)}" style="background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px" onchange="INT.asof=this.value.replace('T',' ');intelLoad()"></label>${INT.asof?`<button onclick="INT.asof='';intelLoad()">● Live</button>`:""}
-   <button onclick="intelCopy()">📋 Copy Telegram</button><button onclick="document.body.classList.add('iprint');window.print();setTimeout(()=>document.body.classList.remove('iprint'),500)">🖨 PDF</button><button onclick="const e=$('intelM');(e.requestFullscreen||e.webkitRequestFullscreen||(()=>{})).call(e)">⛶</button>
-   <label>🖼 TradingView screenshot <input type="file" accept="image/*" style="display:none" onchange="intelShot(this.files[0])"></label><button onclick="intelClose()" style="margin-left:auto;background:#7f1d1d">✕ புது search</button></div>`;
-  if(!R.ok){ m.innerHTML=`<div class="ib">${tool}<div class="isec y">⚠ ${esc(R.msg||R.status||"error")}</div><div id="intShotOut"></div></div>`; return; }
+   <button onclick="intelLoad()">🔄 Refresh</button><button onclick="intelCopy()">📋 Copy Telegram</button><button onclick="document.body.classList.add('iprint');window.print();setTimeout(()=>document.body.classList.remove('iprint'),500)">🖨 PDF</button><button onclick="const e=$('intelM');(e.requestFullscreen||e.webkitRequestFullscreen||(()=>{})).call(e)">⛶</button><button onclick="intelClose()" style="margin-left:auto;background:#7f1d1d">✕ புது search</button></div>`;
+  if(!R.ok){ m.innerHTML=`<div class="ib">${tool}<div class="isec y">⚠ ${esc(R.msg||R.status||"error")}</div></div>`; return; }
   const h=R.header, chip=(t,c)=>`<span class="ichip" style="color:${c||"#e5e7eb"}">${t}</span>`, bc=v=>v==="BULL"?"#4ade80":v==="BEAR"?"#f87171":"#facc15";
   m.innerHTML=`<div class="ib">${tool}
-  <div class="isec" style="border-color:#7c3aed"><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:baseline"><b style="font-size:22px">${esc(h.symbol)}</b><span class="m">${esc(h.exchange)} · ${esc(h.kind)}</span><b style="font-size:22px;color:#38bdf8">${iN(h.price)}</b><span class="m">${esc(h.time)} IST · ${esc(h.fresh)}</span>${R.asof?chip("⏪ REPLAY "+esc(R.asof),"#facc15"):""}</div>
+  <div class="isec" style="border-color:#7c3aed"><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:baseline"><b style="font-size:22px">${esc(h.symbol)}</b><span class="m">${esc(h.exchange)} · ${esc(h.kind)}</span><b style="font-size:24px;color:#38bdf8">${iN((R.live||{}).price??h.price)}</b><span class="ichip" style="color:${h.live?"#4ade80":"#94a3b8"}">${h.live?"● LIVE "+esc((R.live||{}).t||""):"market closed"}</span><span class="m">analysis candle ${esc(h.time)} · ${esc(h.fresh)}</span></div>
    <div style="margin-top:6px">${chip("HTF "+h.htf,bc(h.htf))}${chip("LTF "+h.ltf,bc(h.ltf))}${chip("1H VP: "+esc(h.vp1))}${chip("15M VP: "+esc(h.vp15))}${chip(esc(h.pd))}${chip("Quarter "+esc(h.quarter||"—"),"#a78bfa")}${h.kill?chip("⏱ "+esc(h.kill),"#facc15"):""}${chip("➡ "+esc(h.exec),h.exec.includes("BULL")?"#4ade80":h.exec.includes("BEAR")?"#f87171":"#facc15")}</div>
    <div class="m" style="font-size:11px;margin-top:4px">Volume source: ${esc(h.volume_source)}${R.basis?` · basis ${R.basis}`:""} · ${R.notes.map(esc).join(" · ")} · AI-ஆல் எந்த எண்ணும் உருவாக்கப்படல; auto order இல்லை.</div></div>
-  ${iSec1(R)}${iVP(R.vp1,h.price,"2 · 1H FIXED RANGE VOLUME PROFILE (estimated)")}${iVP(R.vp15,h.price,"3 · 15M FIXED RANGE VOLUME PROFILE (estimated)")}${iSec3(R)}${iSec4(R)}${iSec5(R)}${iSec6(R)}${iSec7(R)}${iSec8(R)}${iOpt(R)}${iChart(R)}${iConcl(R)}
-  <div class="isec"><h3>BACKTEST</h3><b class="y">${esc(R.backtest.status)}</b> — ${esc(R.backtest.why)}</div><div id="intShotOut"></div>
+  ${iCalls(R)}${iSec1(R)}${iVP(R.vp1,h.price,"2 · 1H FIXED RANGE VOLUME PROFILE (estimated)")}${iVP(R.vp15,h.price,"3 · 15M FIXED RANGE VOLUME PROFILE (estimated)")}${iSec3(R)}${iSec4(R)}${iSec5(R)}${iSec6(R)}${iSec7(R)}${iSec8(R)}${iChart(R)}${iConcl(R)}
+  <div class="isec"><h3>BACKTEST</h3><b class="y">${esc(R.backtest.status)}</b> — ${esc(R.backtest.why)}</div>
   <div class="m" style="font-size:11px;text-align:center;padding:10px">Deterministic analysis · score ≠ win % · paper trade first · not investment advice</div></div>`; }
 function intelCopy(){ const t=(INT.R||{}).telegram||""; try{ navigator.clipboard.writeText(t); toast("📋 Telegram text copy ஆச்சு (நீங்களே paste பண்ணுங்க — auto send இல்லை)"); }catch(e){ prompt("Copy:",t); } }
 function intelShot(f){ if(!f) return; const o=$("intShotOut"); if(o) o.innerHTML=`<div class="isec">⏳ screenshot படிக்கிறேன்…</div>`; const rd=new FileReader();
