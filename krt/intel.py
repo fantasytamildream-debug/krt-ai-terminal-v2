@@ -395,7 +395,14 @@ def analyse(sym, d5, dd, now, vol5=None, basis=0.0, oi=None, smc_fn=None, trend_
     mcx = kind == "MCX"
     if d5 is None or len(d5) < 40:
         return {"ok": False, "symbol": sym, "status": "INSUFFICIENT DATA", "msg": "5-min candles குறைவு / கிடைக்கல"}
-    vol5 = vol5 if vol5 is not None and len(vol5) else d5
+    if "volume" not in d5.columns:
+        d5 = d5.assign(volume=0.0)
+    vsrc = None
+    if vol5 is None or not len(vol5) or "volume" not in vol5.columns or float(vol5["volume"].sum()) <= 0:
+        vol5, basis = d5, 0.0
+    if float(vol5["volume"].sum()) <= 0:                  # no volume anywhere → time-at-price (TPO) profile, labelled
+        vol5 = d5.assign(volume=1.0)
+        vsrc = "NO VOLUME — time-at-price (TPO) profile, not volume"
     c = float(d5["close"].iloc[-1])
     last_t = d5.index[-1]
     m15, m30, h1, h4 = (resample(d5, r, mcx) for r in ("15min", "30min", "60min", "240min"))
@@ -431,7 +438,7 @@ def analyse(sym, d5, dd, now, vol5=None, basis=0.0, oi=None, smc_fn=None, trend_
     if v15:
         m = m15.tail(8)
         va = vol5.groupby(vol5.index.floor("15min"))["volume"].sum()
-        rv = float(va.iloc[-1] / va.tail(30).mean()) if len(va) > 5 and va.tail(30).mean() else None
+        rv = float(va.iloc[-1] / va.tail(30).mean()) if len(va) > 5 and va.tail(30).mean() > 0 and not vsrc else None
         if m["close"].iloc[-1] > v15["vah"] and (rv or 0) >= 1.5:
             extra.append("Volume breakout (15M close above VAH, RVOL %.1f×)" % rv)
         if m["close"].iloc[-1] < v15["val"] and (rv or 0) >= 1.5:
@@ -440,7 +447,7 @@ def analyse(sym, d5, dd, now, vol5=None, basis=0.0, oi=None, smc_fn=None, trend_
             extra.append("Failed value-area breakout (top)")
         if (m["low"].iloc[-4:-1] < v15["val"]).any() and m["close"].iloc[-1] > v15["val"]:
             extra.append("Failed value-area breakdown (bottom)")
-        if len(va) > 8 and va.tail(4).mean() < 0.6 * va.tail(30).mean():
+        if not vsrc and len(va) > 8 and va.tail(4).mean() < 0.6 * va.tail(30).mean():
             extra.append("Volume dry-up (last hour)")
         if rv and rv >= 2:
             extra.append(f"Relative volume expansion {rv:.1f}×")
@@ -585,7 +592,7 @@ def analyse(sym, d5, dd, now, vol5=None, basis=0.0, oi=None, smc_fn=None, trend_
     rvol = None
     try:
         va_ = vol5.groupby(vol5.index.floor("15min"))["volume"].sum()
-        rvol = round(float(va_.iloc[-1] / va_.tail(30).mean()), 2)
+        rvol = round(float(va_.iloc[-1] / va_.tail(30).mean()), 2) if va_.tail(30).mean() > 0 and not vsrc else None
     except Exception:
         pass
     sweep = bool(ses.get("q_sweep")) or any("sweep" in (r or "").lower() for r in [])
@@ -668,7 +675,7 @@ def analyse(sym, d5, dd, now, vol5=None, basis=0.0, oi=None, smc_fn=None, trend_
     hdr = {"symbol": sym, "kind": kind, "exchange": "MCX" if mcx else "NSE", "price": round(c, 2), "time": str(last_t)[:16], "session": ses["model"],
            "live": ses["live"], "htf": htf, "ltf": ltf, "vp1": v1c.get("pos", "—"), "vp15": v15c.get("pos", "—"), "pd": pd1.get("zone", "—"),
            "quarter": ses.get("current"), "kill": ses.get("kill"), "exec": final, "fresh": fresh,
-           "volume_source": "index futures (proxy, basis-corrected)" if kind == "INDEX" else "instrument 5-min volume"}
+           "volume_source": vsrc or ("index futures (proxy, basis-corrected)" if kind == "INDEX" and basis else "instrument 5-min volume")}
     k15 = [[str(t)[:16], round(float(r.open), 2), round(float(r.high), 2), round(float(r.low), 2), round(float(r.close), 2)] for t, r in m15.tail(90).iterrows()]
     ns = len(set(d5.index.normalize()))
     bt = {"status": "DATA UNAVAILABLE", "why": f"இங்க {ns} session 5-min data மட்டும் இருக்கு — நம்பகமான backtest-க்கு குறைந்தது 60 session வேணும். win % கணக்கு போடல (கற்பனை எண் தர மாட்டோம்).", "sessions": ns}

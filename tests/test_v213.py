@@ -147,3 +147,26 @@ def test_scenario_status_flow():
     df2.iloc[-1, df2.columns.get_loc("close")] = 99.0
     assert IN.scenario("BULL", z, 99.0, 0.5, 1.0, df2, [108], "10:45", "10:40", None)["status"] == "INVALIDATED"
     assert IN.scenario("BEAR", None, 1, 1, 1, df, [], "", "", None)["status"] == "NO TRADE"
+
+
+def test_v214_button_everywhere():
+    h = open(os.path.join(os.path.dirname(__file__), "..", "web", "index.html"), encoding="utf-8").read()
+    assert 'data-p="ki"' in h and 'id="p-ki"' in h and "function intelHome" in h and "function intelB" in h and 'list="intDL"' in h
+    assert "${intelB(o.symbol||o.underlying||o.name)}" in h          # option chart popup
+    assert "${intelB(SMSEL)}" in h and "${intelB(c.symbol)}" in h and "${intelB((D.stock||{}).symbol)}" in h and "${intelB(o.sym)}" in h
+
+
+def test_index_without_volume_column():
+    d5 = five(seed=9).drop(columns=["volume"])            # spot index frames have no volume
+    R = IN.analyse("NIFTY", d5, None, d5.index[-1] + pd.Timedelta(minutes=5))
+    json.dumps(R, default=str, allow_nan=False)
+    assert R["ok"] and "TPO" in R["header"]["volume_source"] and R["vp1"]
+    fut = five(seed=9)
+    fut[["open", "high", "low", "close"]] += 50                # futures 50 above spot
+    R2 = IN.analyse("NIFTY", d5, None, d5.index[-1] + pd.Timedelta(minutes=5), vol5=fut, basis=50.0)
+    assert "futures" in R2["header"]["volume_source"] and abs(R2["vp1"]["poc"] - R["vp1"]["poc"]) < 2
+
+
+def test_stocks_removed_server():
+    src = open(os.path.join(os.path.dirname(__file__), "..", "server.py"), encoding="utf-8").read()
+    assert 'threading.Thread(target=stk_loop' not in src

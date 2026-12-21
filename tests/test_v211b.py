@@ -68,4 +68,5 @@ def test_no_alerts_in_stocks_code():
 
 def test_frontend():
     h = open("web/index.html").read()
-    assert 'data-p="st"' in h and 'id="p-st"' in h and "function faSwitch(" in h and "MULTIBAGGER WATCH" in h
+    # v214: 📈 Stocks tab removed on request (heavy load)
+    assert 'data-p="st"' not in h and 'id="p-st"' not in h and "function faSwitch(" in h

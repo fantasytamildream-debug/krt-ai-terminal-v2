@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v213"
+APP_VERSION = "v215"
 EVC = {"t": 0, "d": None}
 
 
@@ -3082,6 +3082,8 @@ def intel_get(sym, asof=None, side_hint=None):
     inst = load_inst(ROOT / "data" / "cache")
     t0 = now_ist().tz_localize(None)
     kind = "INDEX" if sym in IN.IDX else "MCX" if sym in IN.MCX or sym in WT_MCX else "STOCK"
+    if kind == "INDEX" and sym not in WT_IDX:
+        return {"ok": False, "msg": f"{sym}: இந்த index-க்கு 5-min data source இல்லை (NIFTY / BANKNIFTY / FINNIFTY / SENSEX மட்டும்)"}
     if kind == "STOCK" and sym not in (inst.get("eq") or {}):
         return {"ok": False, "msg": f"{sym}: NSE equity list-ல இல்லை (spelling?)"}
     d5 = _wt_frame(sym, t0, inst) if kind != "MCX" or sym in WT_MCX else None
@@ -3091,6 +3093,9 @@ def intel_get(sym, asof=None, side_hint=None):
             d5 = get_angel().candles("MCX", f[0], "FIVE_MINUTE", t0 - pd.Timedelta(days=6), t0)
             if d5 is not None and len(d5):
                 d5 = d5[d5.index <= t0.floor("5min") - pd.Timedelta(minutes=5)]
+    if d5 is not None and len(d5) and "volume" not in d5.columns:
+        d5 = d5.copy()
+        d5["volume"] = 0.0                                   # spot index = no volume (futures give the proxy below)
     dd = None
     try:
         if kind == "MCX":
@@ -3106,7 +3111,7 @@ def intel_get(sym, asof=None, side_hint=None):
         if fu:
             try:
                 vol5 = get_angel().candles(fu[3], fu[0], "FIVE_MINUTE", t0 - pd.Timedelta(days=9), t0)
-                if vol5 is not None and len(vol5) and d5 is not None and len(d5):
+                if vol5 is not None and len(vol5) and d5 is not None and len(d5) and "volume" in vol5.columns:
                     vol5 = vol5[vol5.index <= d5.index[-1]]
                     common = vol5.index.intersection(d5.index)
                     if len(common):
@@ -9770,12 +9775,20 @@ class H(BaseHTTPRequestHandler):
         if self.path.startswith("/api/intel"):            # 🧠 v213 KRT AI INTELLIGENCE (read-only)
             from urllib.parse import urlparse, parse_qs
             qq = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            if qq.get("list"):
+                try:
+                    inst_ = load_inst(ROOT / "data" / "cache")
+                    return self._send(200, _json({"idx": list(WT_IDX), "mcx": list(WT_MCX), "fno": sorted(n for n in (inst_.get("fno") or []) if n in (inst_.get("eq") or {}))}))
+                except Exception:
+                    return self._send(200, _json({"idx": list(WT_IDX), "mcx": list(WT_MCX), "fno": []}))
             try:
                 return self._send(200, _json(intel_get(qq.get("sym"), qq.get("asof") or None, qq.get("side"))))
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": f"intel: {type(e).__name__} {str(e)[:140]}"}))
-        if self.path.startswith("/api/stocks"):          # 📈 v211 Stocks (holding) — read-only, no alerts
+        if self.path.startswith("/api/stocks"):          # v214: removed (heavy) — nothing is built
+            return self._send(200, _json({"ok": False, "msg": "📈 Stocks tab நீக்கப்பட்டது (v214)"}))
+        if self.path.startswith("/api/stocks_old"):
             from urllib.parse import urlparse, parse_qs
             qq = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             try:
@@ -10478,7 +10491,7 @@ if __name__ == "__main__":
     threading.Thread(target=news_loop, daemon=True).start()
     threading.Thread(target=gu_loop, daemon=True).start()
     threading.Thread(target=fa_loop, daemon=True, name="fa").start()     # v209 F&O Advanced Level (daily, after close)
-    threading.Thread(target=stk_loop, daemon=True, name="stk").start()   # v211 Stocks (holding) — after close, no alerts
+    # v214: 📈 Stocks tab removed on request (heavy load) — stk_loop no longer started
     threading.Thread(target=elite_loop, daemon=True).start()
     threading.Thread(target=power_loop, daemon=True).start()
     threading.Thread(target=v4_loop, daemon=True).start()

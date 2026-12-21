@@ -553,8 +553,8 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
 @keyframes secblink{0%,100%{opacity:1}50%{opacity:.35}}
 /* v213 🧠 KRT AI INTELLIGENCE */
 .intelbtn{background:linear-gradient(90deg,#7c3aed,#0ea5e9);color:#fff;border:0;border-radius:8px;padding:3px 11px;font-weight:800;font-size:12px;cursor:pointer;box-shadow:0 0 10px #7c3aed88}
-#intelM{position:fixed;inset:0;z-index:9999;background:#05070dee;overflow:auto;color:#e5e7eb;font-family:inherit}
-#intelM .ib{max-width:1280px;margin:0 auto;padding:12px}
+#intelM{background:#05070d;color:#e5e7eb;font-family:inherit;border-radius:12px;min-height:300px}
+#intelM .ib{max-width:1280px;margin:0 auto;padding:12px}#intelM:fullscreen{overflow:auto}
 #intelM .isec{background:#0b1220;border:1px solid #1e293b;border-radius:12px;padding:12px;margin:10px 0}
 #intelM .isec h3{margin:0 0 8px;font-size:15px;color:#a78bfa;letter-spacing:.5px}
 #intelM .ig{display:grid;gap:8px}
@@ -565,7 +565,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
 #intelM .itool button,#intelM .itool label{background:#111827;border:1px solid #334155;color:#e5e7eb;border-radius:8px;padding:4px 10px;font-size:12.5px;cursor:pointer;margin:2px}
 #intelM .itool label{display:inline-flex;align-items:center;gap:4px;width:auto;min-height:0}#intelM .itool input[type=checkbox]{width:auto;height:auto;margin:0}#intelM .itool input[type=datetime-local]{width:auto;padding:2px 4px}
 #intelM .g{color:#4ade80}#intelM .r{color:#f87171}#intelM .y{color:#facc15}#intelM .m{color:#94a3b8}
-@media print{body>*:not(#intelM){display:none!important}#intelM{position:static;background:#fff;color:#000}#intelM .itool{display:none}#intelM .isec{break-inside:avoid;background:#fff;border-color:#999}}
+@media print{body.iprint *{visibility:hidden}body.iprint #intelM,body.iprint #intelM *{visibility:visible}body.iprint #intelM{position:absolute;left:0;top:0;width:100%;background:#fff;color:#000}#intelM .itool{display:none}#intelM .isec{break-inside:avoid;background:#fff;border-color:#999}}
 </style>
 <link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0b1220"><link rel="icon" href="/icon.svg">
 </head>
@@ -613,6 +613,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
     <button role="tab" data-p="tri">🔱 AI Triple Market Alpha</button>
     <button role="tab" data-p="cc" aria-selected="true">🏛 Command Center</button>
     <button role="tab" data-p="fa" style="background:linear-gradient(90deg,#0ea5e9,#22c55e);color:#fff;font-weight:900">🚀 F&O Advanced</button>
+    <button role="tab" data-p="ki" style="background:linear-gradient(90deg,#7c3aed,#0ea5e9);color:#fff;font-weight:900">🧠 KRT AI Intelligence</button>
     <button role="tab" data-p="agent" style="background:linear-gradient(90deg,#7c3aed,#db2777);color:#fff;font-weight:900">🤖 Mannan AI</button>
 
     <button role="tab" data-p="jv">🤖 JARVIS</button>
@@ -644,7 +645,6 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
     <button role="tab" data-p="tr">Today calls</button>
     <button role="tab" data-p="hi">History P/L</button>
 
-    <button role="tab" data-p="st" style="color:#c084fc;font-weight:800">📈 Stocks</button>
 </nav>
 
   <section class="pane" id="p-cc"></section>
@@ -655,7 +655,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
   <section class="pane" id="p-jv" hidden><div id="jvTop"></div><div id="jvBody"></div></section>
   <section class="pane" id="p-tri" hidden></section>
   <section class="pane" id="p-cr" hidden></section>
-  <section class="pane" id="p-st" hidden><div class="cempty">📈 Stocks loading…</div></section>
+  <section class="pane" id="p-ki" hidden><div id="intelM"></div></section>
   <section class="pane" id="p-fa" hidden><div class="cempty">🚀 F&O Advanced Level loading…</div></section>
   <section class="pane" id="p-agent" hidden><div class="cempty">🤖 Mannan AI agent loading…</div></section>
   <section class="pane" id="p-dh" hidden></section>
@@ -3761,7 +3761,7 @@ function advChart(id,K,o){ o=o||{}; K=K||[]; const n=K.length; const prev=ADV[id
   const rng=o.daily?[["3M",65],["6M",130],["1Y",250]]:[["1D",76],["2D",152],["All",9999]];
   return `<div class="advwrap" style="position:relative;user-select:none;margin-top:6px">
    ${o.sym&&!o.noMaster?`<div id="mb_${id}">${masterBanner(o.sym)}</div>`:""}
-   <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-bottom:4px">${o.sym?`<button class="intelbtn" onclick="intelOpen('${esc(String(o.sym).toUpperCase())}')">🧠 KRT AI INTELLIGENCE</button>`:""}${b("⛶ பெரிசா",`advFS('${id}')`,"full screen")}${b("＋",`advZoom('${id}',0.7)`,"zoom in")}${b("−",`advZoom('${id}',1.4)`,"zoom out")}${b("⟲",`advReset('${id}')`,"reset")}
+   <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-bottom:4px">${intelB(o.sym)}${b("⛶ பெரிசா",`advFS('${id}')`,"full screen")}${b("＋",`advZoom('${id}',0.7)`,"zoom in")}${b("−",`advZoom('${id}',1.4)`,"zoom out")}${b("⟲",`advReset('${id}')`,"reset")}
     ${rng.map(([t,v])=>b(t,`advRange('${id}',${v})`)).join("")}
     ${o.tfSym?`<span style="margin-left:6px">⏱ ${["5m","15m","1h","1D"].map(t=>`<button class="pickbtn" style="padding:1px 9px;font-size:12px;${(o.tf||"5m")===t?"background:#facc15;color:#0f172a":""}" onclick="crTF('${id}','${esc(o.tfSym)}','${t}')">${t}</button>`).join("")}</span>`:""}${b("🟢🔴 signals",`ADV['${id}'].show=!ADV['${id}'].show;advRedraw('${id}')`,"auto buy / sell markers on/off")}
     <small class="hint">scroll / pinch = zoom · drag = move · hover = date · time · price</small></div>
@@ -4224,7 +4224,7 @@ function faMonitor(D){ const M=D.monitor, ST=D.story, s=D.stock; if(!M||!ST) ret
    <div class="hint" style="font-size:11px;margin-top:6px">🟡 Pocket pivot = early watch · 🟢 Breakout = confirmation · 🔵 Retest = entry setup · 🔴 Failed = warning · BOS / CHoCH / OB / FVG = price-action read (institutional orders உறுதி இல்லை)</div></div>`; }
 function faChart(D){ if(!(D.bars||[]).length) return "";
   const tog=(k,t)=>`<button class="pickbtn" style="padding:1px 8px;${FAOV[k]?"background:#334155;color:#fff":""}" onclick="FAOV.${k}=!FAOV.${k};faDraw();this.style.background=FAOV.${k}?'#334155':''">${t}</button>`;
-  return `${faPlan(D)}<div style="margin:5px 0 2px">${tog("zone","🟥🟩 Zones")}${tog("trend","📐 Trendlines")}${tog("tgt","🎯 Above / below")}${tog("smc","🧠 SMC (OB · FVG)")}${tog("sig","🚦 Signals")}${tog("ema","EMA 20/50")}${tog("vol","Volume")} <small class="hint">mouse wheel / pinch = zoom · drag = move · 500 நாள்</small></div>
+  return `${faPlan(D)}<div style="margin:5px 0 2px">${intelB((D.stock||{}).symbol)}${tog("zone","🟥🟩 Zones")}${tog("trend","📐 Trendlines")}${tog("tgt","🎯 Above / below")}${tog("smc","🧠 SMC (OB · FVG)")}${tog("sig","🚦 Signals")}${tog("ema","EMA 20/50")}${tog("vol","Volume")} <small class="hint">mouse wheel / pinch = zoom · drag = move · 500 நாள்</small></div>
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start"><div id="faLC" style="flex:1 1 520px;min-width:300px;height:470px;border-radius:10px;overflow:hidden"></div><div style="flex:0 1 270px">${faMonitor(D)}</div></div>
     <div class="hint" style="font-size:11px">சிவப்பு பட்டை = resistance zone · பச்சை பட்டை = support zone · பச்சை கோடு = BULLISH ABOVE · சிவப்பு கோடு = BEARISH BELOW · ஊதா / நீலம் = AI trendlines · ↑ = proven signal நாள் · Charts by TradingView Lightweight Charts™</div>`; }
 function faProj(P){ if(!P) return ""; const H=P.horizons||{}, sd=P.same_day_to_month_end;
@@ -4271,8 +4271,8 @@ function faHTML(F){ if(!F) return '<div class="cempty">loading…</div>'; if(F.o
   setTimeout(faDraw,0);
   return `<div class="ag">${head}<div style="margin:6px 0">${chips}</div>${faDetail()}<div style="margin-top:6px">${body}</div>
     <div class="hint" style="margin-top:6px">⚠ score = setup quality, win % இல்லை · daily candle close-க்கு அப்புறம் தான் confirm · இது calls கொடுக்காது, watchlist மட்டும் — entry-க்கு Rising / Spider / Chart Room பாருங்க · paper first.</div></div>`; }
-setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="fa"]'); if(b) b.addEventListener("click",()=>setTimeout(()=>faSwitch("fa"),60));
-  const b2=document.querySelector('#tabs button[data-p="st"]'); if(b2) b2.addEventListener("click",()=>setTimeout(()=>faSwitch("st"),60)); },0);
+setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="fa"]'); if(b) b.addEventListener("click",()=>setTimeout(()=>faSwitch("fa"),60)); },0);
+setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="ki"]'); if(b) b.addEventListener("click",()=>setTimeout(()=>{ if(!INT.R) intelHome(); },40)); },0);
 setInterval(()=>{ const p=$(FAP()); if(p&&!p.hidden&&FAS&&FAS.busy) faLoad(); },8000);
 setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="agent"]'); if(b) b.addEventListener("click",()=>setTimeout(()=>{ $("p-agent").innerHTML=agHTML(AGS); agLoad(); },60)); },0);
 setInterval(()=>{ const p=$("p-agent"); if(p&&!p.hidden&&!document.activeElement.closest?.(".ag .ag-chat")) agLoad(); },15000);   /* v202: 15 s — AI picks stay fresh */
@@ -4650,7 +4650,7 @@ function ocPanel(o,D){ const A=D.an||{}, Q=A.quality||{}, J=A.jackpot||{}, pl=A.
 function ocDraw(){ const m=$("ocModal"); if(!m||!OCS) return; const o=OCS.o, D=OCS.d, K=(D&&D.candles)||[], A=(D&&D.an)||{};
   const st=A.status||(D&&!D.ok?"INSUFFICIENT DATA":"…"), sc=OCST[st]||"#22c55e";
   const togs=[["light","☀️ WHITE"],["sr","AUTO S/R"],["fib","FIB GOLDEN ZONE"],["trend","TRENDLINES"],["path","AI PATH ➜"],["smc","SMART MONEY"],["prob","PROBABILITY"],["jp","JACKPOT"],["vol","VOLUME"],["vwap","VWAP"],["plan","CALL PLAN"],["pa","📏 PA LEVELS"]];
-  m.innerHTML=`<div style="width:min(1120px,100%);background:#0f172a;border:2px solid ${(A.jackpot||{}).ok?"#f59e0b":"#2563eb"};border-radius:14px;padding:10px;color:#e2e8f0;box-shadow:0 10px 40px rgba(0,0,0,.6)">
+  m.innerHTML=`<div style="width:min(1120px,100%);background:#0f172a;border:2px solid ${(A.jackpot||{}).ok?"#f59e0b":"#2563eb"};border-radius:14px;padding:10px;color:#e2e8f0;box-shadow:0 10px 40px rgba(0,0,0,.6)">${intelB(o.symbol||o.underlying||o.name)}
    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
     <div><b style="font-size:18px" class="${o.side==="CE"?"up":"dn"}">${symIcon(o.symbol,22)}${esc(o.symbol)} ${o.strike!=null?n2(o.strike):""} ${esc(o.side||"")}</b> <b id="ocPx" style="font-size:16px">₹${n2((D||{}).ltp??A.px)}</b> <small class="hint">${D&&D.market_open?"● live 3 s":""}</small> <span class="hint">exp ${esc(o.expiry||"–")} · ${esc(o.exch||"NFO")} · ${esc(OCS.tf==="60"?"1H":OCS.tf+"m")} · ${D&&D.time?"as of "+esc(D.time)+" IST":""} · ${esc(o.from_src||"")}</span></div>
     <div style="display:flex;gap:5px;align-items:center">${[["1","1 MIN"],["5","5 MIN"],["15","15 MIN"],["60","1 HOUR"]].map(([t,l])=>`<button class="pickbtn" style="${OCS.tf===t?"background:#2563eb;color:#fff":""}" onclick="ocTf('${t}')">${l}</button>`).join("")}<button class="pickbtn" onclick="ocClose()">✕</button></div></div>
@@ -4948,7 +4948,7 @@ function smChartBlock(){ if(!SMSEL) return '<div class="hint">👆 Tap 📊 on a
   const C=SMCH||{}; if(C.loading) return `<div class="hint">Loading ${esc(SMSEL)} 5-min chart…</div>`; if(!C.ok) return `<div class="hint">⚠ ${esc(C.msg||"no chart")}</div>`;
   const tg=[["pos","Entry / SL / Target boxes"],["sweep","Liquidity sweep"],["fvg","FVG"],["ob","Order blocks"],["struct","HH / HL / LH / LL"],["bos","BOS / CHOCH / MSS"],["lvl","PDH / PDL / ORB"]];
   const st=(C.setups||[]).filter(s=>s.entry)[0];
-  return `<div class="ctop"><h2>📊 ${esc(SMSEL)} · 5-min SMC chart <small class="hint">${esc(C.src||"")}${C.mtf?` · 1H ${esc(C.mtf["1H"])} · 15m ${esc(C.mtf["15m"])} · 5m ${esc(C.mtf["5m"])}`:""}</small></h2>
+  return `${intelB(SMSEL)}<div class="ctop"><h2>📊 ${esc(SMSEL)} · 5-min SMC chart <small class="hint">${esc(C.src||"")}${C.mtf?` · 1H ${esc(C.mtf["1H"])} · 15m ${esc(C.mtf["15m"])} · 5m ${esc(C.mtf["5m"])}`:""}</small></h2>
      <span><button class="pickbtn" onclick="ccPick('${esc(SMSEL)}')">option strikes ↗</button> <button class="pickbtn" onclick="smPick('${esc(SMSEL)}')">↻</button></span></div>
    <div style="display:flex;gap:4px;flex-wrap:wrap;margin:4px 0">${tg.map(([k,l])=>`<button class="pickbtn ${SML[k]?"on":""}" style="font-size:11px" onclick="smLayer('${k}')">${l}</button>`).join("")}</div>
    ${smSvg(C.chart||{})}
@@ -6078,7 +6078,7 @@ function chartPanel(ch,s){ const c=ch.call||{}, P=(((s.bestpicks||{}).panel)||{}
   const vols=K.slice(-21,-1).map(k=>k[5]), av=vols.reduce((x,y)=>x+y,0)/(vols.length||1), lv=K[K.length-1][5], vx=av?lv/av:0, up=K[K.length-1][4]>=K[K.length-1][1];
   const lvl=(ce?["PDH","PWH","PMH"]:["PDL","PWL","PML"]).map(k=>L[k]?`${k} ${n2(L[k])} ${(ce?last>L[k]:last<L[k])?"✅ broken":"⏳ "+(ce?"above":"below")}`:"").filter(Boolean).join(" · ");
   const vd=(a.advice||{}).verdict;
-  return `<div class="cpbox" style="margin-top:8px;font-size:13px">
+  return `<div class="cpbox" style="margin-top:8px;font-size:13px">${intelB(c.symbol)}
     <div><b style="font-size:15px" class="${ce?"up":"dn"}">📣 ${ce?"CE":"PE"} ALERT${c.strike?` — take ${n2(c.strike)} ${esc(c.side)}`:""}</b> <span class="hint">${vd==="TAKE"?"✅ chart OK":vd==="AVOID"?"⛔ chart against":"⏳ chart waiting"}</span></div>
     ${c.entry?`<div class="cprow" style="margin:4px 0"><span>Entry <b>₹${n2(c.entry)}</b></span><span>SL <b class="dn">₹${n2(c.sl)}</b></span><span>T1 <b class="up">₹${n2((c.targets||[])[0])}</b></span><span>T2 <b class="up">₹${n2((c.targets||[])[1])}</b></span><span>T3 <b class="up">₹${n2((c.targets||[])[2])}</b></span></div>`:""}
     <div class="hint">👉 Now: ${esc(now.txt||"waiting for data")}</div>
@@ -6498,7 +6498,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v213";
+const APPV="v215";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -7061,12 +7061,27 @@ async function replay(){ const v=$("at").value; if(!v) return; dlg.close(); awai
 load();
 tickPoll();
 /* ═══ v213 🧠 KRT AI INTELLIGENCE — deterministic numbers from /api/intel · read-only · no orders · no alerts ═══ */
-const INT={sym:null,R:null,auto:false,tm:null,lang:"ta",asof:"",ov:{vp:true,zone:true,q:true,sc:true}};
-function intelOpen(sym){ INT.sym=String(sym||"").toUpperCase(); INT.asof=""; let m=$("intelM"); if(!m){ m=document.createElement("div"); m.id="intelM"; document.body.appendChild(m); }
-  m.style.display="block"; m.innerHTML=`<div class="ib"><div class="hint" style="padding:30px;font-size:15px">🧠 ${esc(INT.sym)} — KRT AI INTELLIGENCE கணக்கு போடறேன் (5-min · 15m · 1H · 4H · Daily · Weekly · Monthly)…</div></div>`; intelLoad(); }
-function intelClose(){ const m=$("intelM"); if(m) m.style.display="none"; INT.auto=false; clearInterval(INT.tm); }
+const INT={sym:null,R:null,auto:false,tm:null,lang:"ta",asof:"",last:null,ov:{vp:true,zone:true,q:true,sc:true}};
+function intelSym(x){ let v=String(x||"").toUpperCase().trim(); if(!v) return ""; v=v.split(/\s+/)[0].replace(/[^A-Z0-9&\-]/g,""); const m=v.match(/^(BANKNIFTY|FINNIFTY|MIDCPNIFTY|NIFTY|SENSEX|CRUDEOILM|CRUDEOIL|NATGASMINI|NATURALGAS|GOLDM|GOLD|SILVERM|SILVER|COPPER|ZINC)\d/); return m?m[1]:v; }
+function intelB(sym){ const v=intelSym(sym); if(!v) return ""; try{ INT.last=v; }catch(e){} return `<button class="intelbtn" style="margin:2px 6px 2px 0" onclick="event.stopPropagation();intelOpen('${esc(v)}')">🧠 KRT AI INTELLIGENCE</button>`; }
+function intelFab(){ if($("intelFab")) return; const b=document.createElement("button"); b.id="intelFab"; b.className="intelbtn"; b.textContent="🧠 KRT AI";
+  b.style.cssText="position:fixed;left:12px;bottom:14px;z-index:9000;padding:9px 14px;font-size:13px;border-radius:999px";
+  b.onclick=()=>{ const s=prompt("🧠 KRT AI INTELLIGENCE — symbol (NIFTY / BANKNIFTY / TCS / CRUDEOIL …)",INT.last||"NIFTY"); if(s) intelOpen(intelSym(s)); }; document.body.appendChild(b); }
+
+function intelOpen(sym){ INT.sym=intelSym(sym); INT.asof=""; if(!INT.sym) return intelHome(); try{ if(typeof ocClose==="function"&&$("ocModal")&&$("ocModal").style.display!=="none") ocClose(); }catch(e){}
+  goTab("ki"); const m=$("intelM"); if(!m) return; m.innerHTML=`<div class="ib"><div class="hint" style="padding:30px;font-size:15px">🧠 ${esc(INT.sym)} — KRT AI INTELLIGENCE கணக்கு போடறேன் (5-min · 15m · 1H · 4H · Daily · Weekly · Monthly)…</div></div>`; intelLoad(); }
+function intelClose(){ INT.auto=false; clearInterval(INT.tm); INT.R=null; INT.sym=null; intelHome(); }
+const INTL={idx:["NIFTY","BANKNIFTY","FINNIFTY","SENSEX"],mcx:["GOLD","SILVER","CRUDEOIL","NATURALGAS","COPPER"],fno:[],got:false};
+async function intelList(){ if(INTL.got) return; try{ const j=await (await fetch("/api/intel?list=1",{cache:"no-store"})).json(); if(j.idx){ Object.assign(INTL,j); INTL.got=true; const d=$("intDL"); if(d) d.innerHTML=intelOpts(); } }catch(e){} }
+const intelOpts=()=>[...INTL.idx,...INTL.mcx,...INTL.fno].map(x=>`<option value="${esc(x)}">`).join("");
+function intelSearchBox(){ return `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><input id="intQ" list="intDL" autocomplete="off" placeholder="🔍 NIFTY / SENSEX / BANKNIFTY / TCS / CRUDEOIL …" value="${esc(INT.sym||"")}" style="flex:1 1 260px;max-width:420px;font-size:16px;padding:8px 12px;background:#0f172a;color:#fff;border:2px solid #7c3aed;border-radius:10px" onkeydown="if(event.key==='Enter')intelOpen(this.value)"><datalist id="intDL">${intelOpts()}</datalist>
+  <button class="intelbtn" style="font-size:14px;padding:8px 16px" onclick="intelOpen($('intQ').value)">🧠 Analyse</button></div>
+  <div style="margin-top:6px">${[...INTL.idx,...INTL.mcx].map(x=>`<button class="pickbtn" style="margin:2px" onclick="intelOpen('${x}')">${x}</button>`).join("")}</div>`; }
+function intelHome(){ const m=$("intelM"); if(!m) return; intelList();
+  m.innerHTML=`<div class="ib"><div class="isec" style="border-color:#7c3aed"><h3 style="font-size:18px">🧠 KRT AI INTELLIGENCE — Indian Market Intelligence</h3>${intelSearchBox()}
+  <div class="m" style="font-size:12.5px;margin-top:8px">Index (NIFTY · BANKNIFTY · FINNIFTY · SENSEX), எந்த NSE stock-ம், MCX (GOLD · SILVER · CRUDEOIL · NATURALGAS · COPPER) — பெயர் type பண்ணி Enter. HTF→LTF structure · 1H / 15M volume profile · premium / discount · quarterly theory · confluence zones · 2 scenarios · 22-point checklist · options. Read-only — order இல்லை, alert இல்லை.</div></div></div>`; }
 async function intelLoad(){ try{ const j=await (await fetch(`/api/intel?sym=${encodeURIComponent(INT.sym)}${INT.asof?"&asof="+encodeURIComponent(INT.asof):""}`,{cache:"no-store"})).json(); INT.R=j; }catch(e){ INT.R={ok:false,msg:"network: "+e}; } intelRender(); }
-function intelAuto(on){ INT.auto=on; clearInterval(INT.tm); if(on) INT.tm=setInterval(()=>{ if($("intelM")&&$("intelM").style.display!=="none") intelLoad(); },60000); }
+function intelAuto(on){ INT.auto=on; clearInterval(INT.tm); if(on) INT.tm=setInterval(()=>{ const pn=$("p-ki"); if(pn&&!pn.hidden&&INT.sym) intelLoad(); },60000); }
 const iN=v=>v==null||isNaN(v)?"—":"₹"+Number(v).toLocaleString("en-IN",{maximumFractionDigits:2});
 const iCol=c=>c==="green"?"#22c55e":c==="red"?"#ef4444":c==="yellow"?"#eab308":"#64748b";
 function iMini(t){ const W=150,H=64,P=t.points||[]; if(!P.length) return `<svg width="${W}" height="${H}"><text x="8" y="36" fill="#64748b" font-size="11">no swings</text></svg>`;
@@ -7157,11 +7172,11 @@ function iConcl(R){ const C=R.conclusion||{}, L=INT.lang, rows=[["big_picture","
 function intelRender(){ const m=$("intelM"); if(!m) return; const R=INT.R||{};
   const tool=`<div class="itool" style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;position:sticky;top:0;background:#05070df2;padding:6px 0;z-index:2">
    <b style="font-size:16px;background:linear-gradient(90deg,#a78bfa,#38bdf8);-webkit-background-clip:text;color:transparent">🧠 KRT AI INTELLIGENCE</b>
-   <input id="intSym" value="${esc(INT.sym||"")}" style="width:120px;background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px;padding:3px 6px" onkeydown="if(event.key==='Enter'){INT.sym=this.value.toUpperCase();intelLoad()}">
-   <button onclick="INT.sym=$('intSym').value.toUpperCase();intelLoad()">🔄 Refresh</button><label><input type="checkbox" ${INT.auto?"checked":""} onchange="intelAuto(this.checked)"> Auto (60s)</label>
+   <input id="intSym" list="intDL" autocomplete="off" value="${esc(INT.sym||"")}" placeholder="🔍 symbol" style="width:150px;background:#0f172a;color:#fff;border:2px solid #7c3aed;border-radius:8px;padding:4px 8px;font-size:14px" onkeydown="if(event.key==='Enter')intelOpen(this.value)"><datalist id="intDL">${intelOpts()}</datalist>
+   <button onclick="intelLoad()">🔄 Refresh</button><label><input type="checkbox" ${INT.auto?"checked":""} onchange="intelAuto(this.checked)"> Auto (60s)</label>
    <label title="historical replay — அந்த நேரம் வரை உள்ள candles மட்டும்">⏪ Replay <input id="intAsof" type="datetime-local" value="${esc(INT.asof)}" style="background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px" onchange="INT.asof=this.value.replace('T',' ');intelLoad()"></label>${INT.asof?`<button onclick="INT.asof='';intelLoad()">● Live</button>`:""}
-   <button onclick="intelCopy()">📋 Copy Telegram</button><button onclick="window.print()">🖨 PDF</button><button onclick="document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen()">⛶</button>
-   <label>🖼 TradingView screenshot <input type="file" accept="image/*" style="display:none" onchange="intelShot(this.files[0])"></label><button onclick="intelClose()" style="margin-left:auto;background:#7f1d1d">✕ Close</button></div>`;
+   <button onclick="intelCopy()">📋 Copy Telegram</button><button onclick="document.body.classList.add('iprint');window.print();setTimeout(()=>document.body.classList.remove('iprint'),500)">🖨 PDF</button><button onclick="const e=$('intelM');(e.requestFullscreen||e.webkitRequestFullscreen||(()=>{})).call(e)">⛶</button>
+   <label>🖼 TradingView screenshot <input type="file" accept="image/*" style="display:none" onchange="intelShot(this.files[0])"></label><button onclick="intelClose()" style="margin-left:auto;background:#7f1d1d">✕ புது search</button></div>`;
   if(!R.ok){ m.innerHTML=`<div class="ib">${tool}<div class="isec y">⚠ ${esc(R.msg||R.status||"error")}</div><div id="intShotOut"></div></div>`; return; }
   const h=R.header, chip=(t,c)=>`<span class="ichip" style="color:${c||"#e5e7eb"}">${t}</span>`, bc=v=>v==="BULL"?"#4ade80":v==="BEAR"?"#f87171":"#facc15";
   m.innerHTML=`<div class="ib">${tool}
@@ -7176,7 +7191,7 @@ function intelShot(f){ if(!f) return; const o=$("intShotOut"); if(o) o.innerHTML
   rd.onload=async()=>{ const b64=String(rd.result).split(",")[1]; try{ const j=await (await fetch("/api/intel/shot",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({b64,mime:f.type,note:INT.sym||""})})).json();
     const e=$("intShotOut"); if(e) e.innerHTML=`<div class="isec"><h3>🖼 SCREENSHOT ANALYSIS</h3>${j.ok?`<div class="y" style="font-size:12px">${esc(j.label)}</div><div style="white-space:pre-wrap;font-size:13px;margin-top:6px">${esc(j.text)}</div>`:`<div class="y">${esc(j.msg)}</div>`}</div>`; }catch(err){ const e=$("intShotOut"); if(e) e.innerHTML=`<div class="isec y">⚠ ${esc(String(err))}</div>`; } };
   rd.readAsDataURL(f); }
-document.addEventListener("keydown",e=>{ if(e.key==="Escape"&&$("intelM")&&$("intelM").style.display!=="none") intelClose(); });
+
 
 </script>
 </body>
