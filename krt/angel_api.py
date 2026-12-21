@@ -137,15 +137,23 @@ class Angel:
         for i in range(tries):
             cd = getattr(self, "_cool", 0) - time.time()
             if cd > 0:
-                time.sleep(min(cd, 1.5 if self._is_interactive() else 5))               # rate-limit cool-down — எல்லா threads-ம் காத்திருக்கும்
+                if self._is_interactive():
+                    time.sleep(min(cd, 1.5))
+                else:
+                    while cd > 0:                      # v220: background waits the WHOLE cool-down (was 5 s → kept the block alive)
+                        time.sleep(min(cd, 5))
+                        cd = getattr(self, "_cool", 0) - time.time()
             self._wait(gap)
             try:
                 res = fn(*a)
             except Exception as e:
                 res, err = None, str(e)
                 if "access rate" in err.lower() or "rate limit" in err.lower() or "too many" in err.lower():
-                    self._cool = time.time() + 3 * (2 ** i)   # Angel "exceeding access rate" → 3 / 6 / 12 sec backoff
+                    n_ = getattr(self, "_hit_n", 0) + 1 if time.time() - getattr(self, "_hit_t", 0) < 120 else 1
+                    self._hit_n, self._hit_t = n_, time.time()
+                    self._cool = time.time() + min(60, 4 * (2 ** min(n_ - 1, 4)))   # v220: 4/8/16/32/60 s — repeated blocks back off longer
                     self.rate_hits = getattr(self, "rate_hits", 0) + 1
+                    self.last_block = time.strftime("%H:%M:%S")
                     continue
             if isinstance(res, dict) and res.get("status"):
                 return res

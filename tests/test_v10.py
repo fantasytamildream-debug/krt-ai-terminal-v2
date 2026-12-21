@@ -35,9 +35,13 @@ def test_rate_error_backoff_escalates(monkeypatch):
         if n["i"] < 3:
             raise Exception("Couldn't parse the JSON response received from the server: b'Access denied because of exceeding access rate'")
         return {"status": True, "data": []}
-    assert ag._call(fn)["status"]
+    ag._TL.on = True                                 # v220: interactive = short waits (background waits the full cool-down)
+    try:
+        assert ag._call(fn)["status"]
+    finally:
+        ag._TL.on = False
     assert n["i"] == 3 and ag.rate_hits == 2
-    assert cools[1] >= 2 and cools[2] >= 5           # 3 sec → 6 sec
+    assert ag._hit_n == 2 and ag._cool - time.time() >= 6      # 4 s → 8 s (v220 escalation)
 
 
 def test_swing_off():
@@ -127,4 +131,4 @@ def test_daily_levels_saved_every_40(monkeypatch):
             return df.copy()
     names = [f"S{i}" for i in range(100)]
     FS.ensure_daily(Ag(), {"eq": {n: n for n in names}}, names, pd.Timestamp("2026-11-06"), lambda m: None)
-    assert saves == [40, 80] and len(FS.C["bars"]) == 100                   # இடையிலேயே save ஆகுது
+    assert saves == [20, 40, 60, 80] and len(FS.C["bars"]) == 100                   # இடையிலேயே save ஆகுது

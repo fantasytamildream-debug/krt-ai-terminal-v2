@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v219"
+APP_VERSION = "v220"
 EVC = {"t": 0, "d": None}
 
 
@@ -2725,6 +2725,15 @@ def fa_build(force=False):
         sec.update(_SEC)
         R = FAm.analyse(D, nif, sec)
         FA.update(R=R, lists=FAm.lists(R), built=now_ist().strftime("%Y-%m-%d %H:%M"), day=str(now_ist().date()), t=time.time())
+        try:                                              # v220: + GitHub copy (without the big pattern library)
+            from krt.store import Store
+            st_ = Store("fnoadv.json", default={}, min_gap=0)
+            st_.load()
+            st_.data = {"R": _py({k: v for k, v in R.items() if k != "lib"}), "built": FA["built"], "day": FA["day"]}
+            st_.dirty = True
+            st_.save(force=True)
+        except Exception:
+            traceback.print_exc()
         try:                                              # v210: saved → after a restart the tab opens instantly
             import pickle
             FA_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -2748,8 +2757,33 @@ def fa_restore():
             with open(FA_FILE, "rb") as f_:
                 j = pickle.load(f_)
             FA.update(R=j["R"], lists=FAm.lists(j["R"]), built=j.get("built"), day=j.get("day"))
+        if FA["R"] is None:                                # v220: disk wiped by a deploy → GitHub copy
+            from krt.store import Store
+            st_ = Store("fnoadv.json", default={}, min_gap=0)
+            j = st_.load() or {}
+            if j.get("R") and (j["R"].get("stocks")):
+                R = dict(j["R"], lib=[])
+                FA.update(R=R, lists=FAm.lists(R), built=j.get("built"), day=j.get("day"))
     except Exception:
         traceback.print_exc()
+
+
+def _py(o):
+    """numpy / pandas → plain JSON types (for the GitHub copies)."""
+    import math as _m
+    if isinstance(o, dict):
+        return {str(k): _py(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_py(v) for v in o]
+    if isinstance(o, np.ndarray):
+        return [_py(v) for v in o.tolist()]
+    if isinstance(o, np.generic):
+        o = o.item()
+    if isinstance(o, float) and (_m.isnan(o) or _m.isinf(o)):
+        return None
+    if isinstance(o, (pd.Timestamp,)):
+        return str(o)
+    return o
 
 
 def _mkt_hours(t=None):
@@ -3190,6 +3224,11 @@ def intel_get(sym, asof=None, side_hint=None):
     trend_fn = lambda h1: FAm.trendlines(FAm.frame(h1), look=min(180, len(h1)))
     R = IN.analyse(sym, d5, dd, t0, vol5=vol5, basis=basis, oi=oi, smc_fn=smc_fn, trend_fn=trend_fn, kind=kind)
     R["asof"] = asof
+    if not R.get("ok"):
+        cd_ = (getattr(ANGEL, "_cool", 0) - time.time()) if ANGEL is not None else 0
+        R["msg"] = (f"{sym}: Angel இப்போ candle data தரல (exceeding access rate — {round(cd_)} s block). 1–2 நிமிஷம் கழிச்சு 🔄 Refresh."
+                    if cd_ > 0 else f"{sym}: 5-min candles கிடைக்கல ({0 if d5 is None else len(d5)} bars) — Angel பதில் தரல / symbol சரியா? 1 நிமிஷம் கழிச்சு 🔄 Refresh.")
+        return R                                        # not cached → the next Refresh tries again
     INTEL["cache"][key] = (time.time(), R)
     if len(INTEL["cache"]) > 40:
         for k in sorted(INTEL["cache"], key=lambda k: INTEL["cache"][k][0])[:15]:
@@ -9189,6 +9228,9 @@ def speed_state():
             out["angel_hour"] = ag.hour_used() if hasattr(ag, "hour_used") else None
             out["angel_hour_cap"] = getattr(ag, "CANDLE_PER_HOUR", None)
             out["angel_blocks"] = getattr(ag, "rate_hits", 0)
+            out["angel_last_block"] = getattr(ag, "last_block", None)
+            cd_ = getattr(ag, "_cool", 0) - time.time()
+            out["angel_cooling"] = round(cd_) if cd_ > 0 else 0
     except Exception:
         pass
     out.update({k: SPEED[k] for k in ("cpu_pct", "throttled_pct")})
@@ -9204,6 +9246,8 @@ def speed_state():
         tips.append(f"CPU throttled {out['throttled_pct']}% நேரம் — Render plan-ஓட CPU limit தான் தடை")
     if out.get("angel_cap") and out.get("angel_min", 0) >= out["angel_cap"] * 0.9:
         tips.append("Angel candle limit நிரம்பியிருக்கு — scans வரிசையில நிக்குது")
+    if out.get("angel_cooling"):
+        tips.append(f"Angel இப்போ block பண்ணியிருக்கு (exceeding access rate) — {out['angel_cooling']} s காத்திருக்கு · கடைசி block {out.get('angel_last_block')}")
     if out.get("angel_hour") and out["angel_hour"] >= 3500:
         tips.append(f"Angel மணிநேர candle limit {out['angel_hour']}/5000 — பெரிய builds நிறுத்தி வைக்கப்பட்டது")
     if (out.get("status_ms") or 0) > 2500:
@@ -10368,6 +10412,9 @@ class H(BaseHTTPRequestHandler):
                 return self._send(503, _json({"err": "status is being built — retrying"}))
             try:
               STB.update(start=time.time(), tid=threading.get_ident(), where=None)
+              _iag = ANGEL if (ANGEL is not None and hasattr(ANGEL, "_TL")) else None
+              if _iag is not None:
+                  _iag._TL.on = True                    # v220: page build = the user is waiting → never queue behind background scans
               if time.time() - STC["t"] >= 3 or not STC["b"]:
                 cfg = load_settings().get("chartink", {})
                 full_ = STATE.get("full")
@@ -10422,6 +10469,11 @@ class H(BaseHTTPRequestHandler):
                 if STB["last_ms"] > 8000:
                     print("⚠ slow status build", STB["last_ms"], "ms:", _slow, flush=True)
             finally:
+                try:
+                    if _iag is not None:
+                        _iag._TL.on = False
+                except Exception:
+                    pass
                 STB.update(start=None, where=None)
                 STATUS_LOCK.release()
             return self._send_status()                  # socket write outside the lock (slow phone never blocks others)

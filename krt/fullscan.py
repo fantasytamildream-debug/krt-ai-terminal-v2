@@ -82,7 +82,7 @@ def ensure_daily(ag, inst, names, session, prog):
     for i, n in enumerate(todo):
         if i % 10 == 0:
             prog(f"Daily levels {i}/{len(todo)}")
-        if i and i % 40 == 0:               # v90: 40-க்கு ஒருமுறை GitHub-ல் save — Render restart ஆனாலும் 0-ல் இருந்து இல்லை
+        if i and i % 20 == 0:               # v90: 40 → v220: 20-க்கு ஒருமுறை GitHub-ல் save — Render restart ஆனாலும் 0-ல் இருந்து இல்லை
             _save_bars()
         tok = inst["eq"].get(n)
         df = ag.candles("NSE", tok, "ONE_DAY", start, end) if tok else pd.DataFrame()
@@ -1919,8 +1919,10 @@ def import_bars(d):
     if not d or not d.get("bars"):
         return False
     s = pd.Timestamp(d["session"])
-    if C["session"] is not None and C["session"] != s:
-        return False
+    if C["session"] is not None and C["session"] > s:
+        return False                                   # bars.json is OLDER than what we have
+    if C["session"] is not None and C["session"] < s:  # v220: bars.json is NEWER (today's partial build) — it wins; the older
+        C.update(levels={}, avgvol={}, swings={}, feat={}, bars={})   # snapshot used to block it → all 218 again after every restart
     C.update(session=s, bars=d["bars"], levels=d.get("levels") or C.get("levels") or {},
              avgvol=d.get("avgvol") or C.get("avgvol") or {}, swings=d.get("swings") or C.get("swings") or {},
              feat=d.get("feat") or C.get("feat") or {})
