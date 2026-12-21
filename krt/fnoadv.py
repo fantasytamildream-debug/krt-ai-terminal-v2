@@ -467,6 +467,155 @@ def story(d, s):
                       "support": f"{zt(s1)} · {s1['touches'] if s1 else 0} touches" if s1 else "—", "momentum": mom, "momentum_lbl": mom_lbl}}
 
 
+def smc(d, look=160, k=3):
+    """daily Smart-Money read (price-action interpretation, NOT confirmed institutional orders):
+    BOS / CHoCH from confirmed swings · liquidity sweeps · last un-mitigated order blocks · un-filled fair-value gaps · volume spikes ·
+    lifecycle markers (🟡 pocket pivot → 🟢 breakout → 🔵 retest → 🔴 failed) · STRONG BUY / SELL days."""
+    if "rs63" not in d:
+        d = with_rs(d.copy(), None)
+    w = d.iloc[-look:]
+    n = len(w)
+    O, H, L, C, V = (w[c].values for c in ("open", "high", "low", "close", "volume"))
+    av = w["vavg"].values
+    T = [str(i.date()) for i in w.index]
+    sh = [i for i in range(k, n - k) if H[i] == H[i - k:i + k + 1].max()]
+    sl = [i for i in range(k, n - k) if L[i] == L[i - k:i + k + 1].min()]
+    marks, events = [], []
+    trend = 0
+    last_h = last_l = None
+    hi_i = lo_i = 0
+    for i in range(n):
+        while hi_i < len(sh) and sh[hi_i] + k <= i:          # a swing is only known k bars after it
+            last_h = sh[hi_i]
+            hi_i += 1
+        while lo_i < len(sl) and sl[lo_i] + k <= i:
+            last_l = sl[lo_i]
+            lo_i += 1
+        if last_h is not None and C[i] > H[last_h] and (i == 0 or C[i - 1] <= H[last_h]):
+            kind = "BOS" if trend >= 0 else "CHoCH"
+            events.append({"t": T[i], "kind": kind, "side": "UP", "price": round(float(H[last_h]), 2)})
+            trend = 1
+            # bullish order block = last down candle before the move
+            for j in range(i - 1, max(-1, i - 12), -1):
+                if C[j] < O[j]:
+                    events[-1]["ob"] = {"lo": round(float(L[j]), 2), "hi": round(float(H[j]), 2), "t": T[j], "side": "UP"}
+                    break
+        if last_l is not None and C[i] < L[last_l] and (i == 0 or C[i - 1] >= L[last_l]):
+            kind = "BOS" if trend <= 0 else "CHoCH"
+            events.append({"t": T[i], "kind": kind, "side": "DN", "price": round(float(L[last_l]), 2)})
+            trend = -1
+            for j in range(i - 1, max(-1, i - 12), -1):
+                if C[j] > O[j]:
+                    events[-1]["ob"] = {"lo": round(float(L[j]), 2), "hi": round(float(H[j]), 2), "t": T[j], "side": "DN"}
+                    break
+        # liquidity sweep: wick through the last swing, close back inside
+        if last_l is not None and L[i] < L[last_l] and C[i] > L[last_l]:
+            marks.append({"t": T[i], "kind": "SWEEP_UP", "price": round(float(L[i]), 2)})
+        if last_h is not None and H[i] > H[last_h] and C[i] < H[last_h]:
+            marks.append({"t": T[i], "kind": "SWEEP_DN", "price": round(float(H[i]), 2)})
+        if av[i] and V[i] >= 2.5 * av[i]:
+            marks.append({"t": T[i], "kind": "VOLSPIKE", "price": round(float(H[i] if C[i] >= O[i] else L[i]), 2), "x": round(float(V[i] / av[i]), 1)})
+    # order blocks still un-mitigated (price never CLOSED through them afterwards)
+    obs = []
+    for e in reversed(events):
+        ob = e.get("ob")
+        if not ob:
+            continue
+        j = T.index(ob["t"])
+        after = C[j + 1:]
+        if (ob["side"] == "UP" and (after < ob["lo"]).any()) or (ob["side"] == "DN" and (after > ob["hi"]).any()):
+            continue
+        obs.append(ob)
+        if len(obs) >= 4:
+            break
+    fvg = []
+    for i in range(n - 1, 2, -1):
+        if L[i] > H[i - 2] and (L[i + 1:] > H[i - 2]).all() if i + 1 < n else L[i] > H[i - 2]:
+            fvg.append({"lo": round(float(H[i - 2]), 2), "hi": round(float(L[i]), 2), "t": T[i - 1], "side": "UP"})
+        elif H[i] < L[i - 2] and ((H[i + 1:] < L[i - 2]).all() if i + 1 < n else True):
+            fvg.append({"lo": round(float(H[i]), 2), "hi": round(float(L[i - 2]), 2), "t": T[i - 1], "side": "DN"})
+        if len(fvg) >= 4:
+            break
+    # lifecycle from the strategy signals (same causal rules as the backtest)
+    S = signals(d).iloc[-look:]
+    life = []
+    for t_, row in S.iterrows():
+        tt = str(t_.date())
+        if row.get("Failed breakout (bearish)"):
+            life.append({"t": tt, "kind": "FAILED"})
+        elif row.get("Breakout retest"):
+            life.append({"t": tt, "kind": "RETEST"})
+        elif row.get("52-week high breakout") or row.get("Donchian 20 breakout") or row.get("Flat base breakout") or row.get("Darvas box breakout") \
+                or row.get("All-time high breakout") or row.get("VCP breakout"):
+            life.append({"t": tt, "kind": "BREAKOUT"})
+        elif row.get("Pocket pivot"):
+            life.append({"t": tt, "kind": "POCKET"})
+    # STRONG BUY / SELL days: ≥ 3 of 5 agree on that close
+    strong = []
+    e20, e50, rv = w["ema20"].values, w["ema50"].values, w["rv"].values
+    ev_up = {e["t"] for e in events if e["side"] == "UP"}
+    ev_dn = {e["t"] for e in events if e["side"] == "DN"}
+    brk = {x["t"] for x in life if x["kind"] == "BREAKOUT"}
+    for i in range(n):
+        up = [T[i] in brk, rv[i] >= 1.8, C[i] > e20[i] > e50[i], T[i] in ev_up, C[i] >= H[i] - 0.25 * (H[i] - L[i])]
+        dn = [S["Donchian 20 breakdown"].iloc[i] or S["52-week low breakdown"].iloc[i], rv[i] >= 1.8, C[i] < e20[i] < e50[i], T[i] in ev_dn,
+              C[i] <= L[i] + 0.25 * (H[i] - L[i])]
+        if sum(up) >= 4:
+            strong.append({"t": T[i], "kind": "STRONG_BUY", "n": int(sum(up))})
+        elif sum(dn) >= 4:
+            strong.append({"t": T[i], "kind": "STRONG_SELL", "n": int(sum(dn))})
+    # keep the chart clean: last 60 sessions, one of a kind per 5 sessions, few sweeps / spikes
+    cut = T[max(0, n - 60)]
+
+    def thin(rows, gap=5, cap=6):
+        out, lastk = [], {}
+        for r in rows:
+            if r["t"] < cut:
+                continue
+            i = T.index(r["t"])
+            if r["kind"] in lastk and i - lastk[r["kind"]] < gap:
+                continue
+            lastk[r["kind"]] = i
+            out.append(r)
+        return out[-cap:]
+    sw_ = thin([m for m in marks if m["kind"].startswith("SWEEP")], 8, 2)
+    vs_ = thin([m for m in marks if m["kind"] == "VOLSPIKE"], 5, 3)
+    return {"events": thin(events, 5, 4), "marks": sorted(sw_ + vs_, key=lambda m: m["t"]), "obs": obs, "fvg": fvg,
+            "life": thin(life, 5, 6), "strong": thin(strong, 5, 2)}
+
+
+def monitor(d, st, sm):
+    """SETUP MONITOR — one status from the dual plan + confirmations (all on the last CLOSED daily candle)."""
+    c = float(d["close"].iloc[-1])
+    x = d.iloc[-1]
+    B, R = st["bull"], st["bear"]
+    rv = float(x["rv"]) if pd.notna(x["rv"]) else 0
+    life = sm.get("life") or []
+    last5 = {e["kind"] for e in life if e["t"] >= str(d.index[-5].date())}
+    if "FAILED" in last5:
+        stt, col, why = "⚠ FAILED BREAKOUT", "#dc2626", "breakout-க்கு அப்புறம் level கீழ close — fake breakout, entry வேண்டாம்"
+    elif c > B["trigger"] and rv >= 1.5:
+        stt, col, why = "🟢 BREAKOUT CONFIRMED", "#16a34a", f"₹{B['trigger']:,.2f} மேல close + volume {rv:.1f}×"
+    elif c > B["trigger"]:
+        stt, col, why = "🟠 BREAKOUT — volume weak", "#f59e0b", f"மேல close ஆனா volume {rv:.1f}× (1.5× வேணும்) — fake breakout risk"
+    elif life and life[-1]["kind"] == "BREAKOUT" and life[-1]["t"] == str(d.index[-1].date()):
+        stt, col, why = "🟢 BREAKOUT SIGNAL — confirm பண்ணணும்", "#22c55e", f"இன்னைக்கு breakout signal; zone top ₹{B['trigger']:,.2f} மேல daily close + volume 1.5× வந்தா confirm"
+    elif "RETEST" in last5:
+        stt, col, why = "🔵 RETEST — ENTRY SETUP", "#0ea5e9", "breakout level-ஐ retest பண்ணி மேல close — stop base கீழ"
+    elif c < R["trigger"]:
+        stt, col, why = "🔴 BREAKDOWN", "#dc2626", f"₹{R['trigger']:,.2f} கீழ close"
+    elif "POCKET" in last5:
+        stt, col, why = "🟡 EARLY WATCH (pocket pivot)", "#eab308", "pocket pivot — base-க்குள்ள வாங்குறவங்க வர்றாங்க, breakout-க்கு காத்திரு"
+    else:
+        stt, col, why = "⏳ WAIT FOR CLOSE", "#eab308", f"₹{R['trigger']:,.2f} – ₹{B['trigger']:,.2f} range-க்குள்ள — daily close-க்கு காத்திரு"
+    rng = max(B["trigger"] - R["trigger"], 1e-9)
+    return {"status": stt, "color": col, "why": why, "pos": round(max(0.0, min(1.0, (c - R["trigger"]) / rng)) * 100),
+            "confirm": [["Daily close", "✓ மேல" if c > B["trigger"] else "✓ கீழ" if c < R["trigger"] else "Pending"],
+                        ["Volume", f"{rv:.1f}× / 1.5×"], ["Retest", "✓ seen" if "RETEST" in last5 else "Waiting"],
+                        ["Fake-breakout check", "⚠ failed recently" if "FAILED" in last5 else "OK"]],
+            "strong": (sm.get("strong") or [None])[-1]}
+
+
 def targets(d, side):
     """trigger + 3 targets from the base (measured move) and ATR; stop = base / swing invalidation."""
     c = float(d["close"].iloc[-1])
@@ -635,86 +784,89 @@ def big_history(d, n=60, up=50.0):
 
 
 # ───────────────────────── universe run ─────────────────────────
-def analyse(D, nifty, sector_of=None, now=None, cfg=None):
-    """D: {sym: daily df}. → full result (per-stock latest view + pooled strategy backtest + pre-big-move study)."""
-    sector_of = sector_of or {}
-    cfg = dict({"fwd": FWD, "up": BIG_UP, "dn": BIG_DN, "move": MOVE20, "pre": 10, "lib_step": 5, "min_bars": 260}, **(cfg or {}))
+CFG0 = {"fwd": FWD, "up": BIG_UP, "dn": BIG_DN, "move": MOVE20, "pre": 10, "lib_step": 5, "min_bars": 260}
+
+
+def one(sym, raw, nifty, cfg=None, sector_of=None):
+    """everything for ONE stock → part dict (stock row + backtest rows + pre-move counts + pattern windows). Independent of the others,
+    so a big universe can be analysed while it is still downloading (partial results)."""
+    cfg = dict(CFG0, **(cfg or {}))
     FW, MV = cfg["fwd"], cfg["move"]
-    stocks, bt_rows, lib, pre = {}, [], [], {}
-    rs_raw = {}
-    base_n = base_big = 0
-    errors = []
-    for sym, raw in D.items():
-        try:
-            if raw is None or len(raw) < cfg["min_bars"]:
-                continue
-            d = with_rs(frame(raw), nifty)
-            S = signals(d)
-            F = forward(d, FW, cfg["up"], cfg["dn"])
-            cl_ = d["close"]
-            rs_raw[sym] = float(np.nansum([0.4 * (cl_.iloc[-1] / cl_.iloc[-63] - 1), 0.2 * (cl_.iloc[-1] / cl_.iloc[-126] - 1),
-                                           0.2 * (cl_.iloc[-1] / cl_.iloc[-189] - 1), 0.2 * (cl_.iloc[-1] / cl_.iloc[-252] - 1)])) if len(cl_) > 252 else np.nan
-            ok = F["big"].notna()
-            # strategy backtest rows (signal day → next 20 sessions)
-            for col in S.columns:
-                m = S[col] & ok
-                if m.any():
-                    f = F[m]
-                    bt_rows.append((col, sym, int(m.sum()), f["mfe"].values, f["mae"].values, f["ret"].values,
-                                    (f["bigd"] if col in BEAR else f["big"]).values))
-            # pre-big-move: day i starts a +20 % in 20 sessions move → signals on days i-10..i-1
-            st = (F["mfe"] >= MV) & ~(F["mfe"].shift().fillna(0) >= MV)
-            base_n += int(ok.sum())
-            base_big += int((F["mfe"] >= MV).sum())
-            win = S.rolling(cfg["pre"], min_periods=1).max().shift().fillna(0).astype(bool)
-            for col in S.columns:
-                if col in BEAR:
-                    continue
-                fired = win[col] & ok
-                n_f = int(fired.sum())
-                if n_f:
-                    p = pre.setdefault(col, [0, 0, 0])
-                    p[0] += n_f
-                    p[1] += int((fired & (F["mfe"] >= MV)).sum())
-                    p[2] += int((win[col] & st).sum())
-            # pattern library (every 5th day, past only)
-            for i in range(60, len(d) - FW, cfg["lib_step"]):
-                vv = vec(d, i)
-                if vv is not None and not np.isnan(F["mfe"].iloc[i]):
-                    lib.append((sym, str(d.index[i].date()), vv.astype(np.float32), float(F["mfe"].iloc[i]), float(F["ret"].iloc[i]), float(F["big"].iloc[i])))
-            today = [k for k in S.columns if bool(S[k].iloc[-1])]
-            recent = {k: str(S.index[S[k]][-1].date()) for k in S.columns if S[k].iloc[-10:].any()}
-            acc, dist, parts, win_acc = accumulation(d)
-            stg = stage(d, acc, dist, today)
-            x = d.iloc[-1]
-            side = stg[2] if stg[2] != "NONE" else ("BULL" if x["close"] > x["ema50"] else "BEAR")
-            stocks[sym] = {"symbol": sym, "sector": sector_of.get(sym), "date": str(d.index[-1].date()), "close": round(float(x["close"]), 2),
-                           "chg": round(float((x["close"] / d["close"].iloc[-2] - 1) * 100), 2), "rv": round(float(x["rv"]), 2) if pd.notna(x["rv"]) else None,
-                           "rsi": round(float(x["rsi"]), 1) if pd.notna(x["rsi"]) else None, "rs21": None if pd.isna(x["rs21"]) else round(float(x["rs21"]), 1),
-                           "rs63": None if pd.isna(x["rs63"]) else round(float(x["rs63"]), 1),
-                           "from_52h": None if pd.isna(x["hh250"]) else round(float((x["close"] / x["hh250"] - 1) * 100), 1),
-                           "acc": acc, "dist": dist, "acc_parts": parts, "acc_window": win_acc, "stage": stg[0], "stage_label": stg[1],
-                           "side": stg[2], "why": stg[3], "today": today, "recent": recent, "plan": targets(d, side), "mtf": mtf(d),
-                           "above50": bool(x["close"] > x["sma50"]) if pd.notna(x["sma50"]) else None,
-                           "above200": bool(x["close"] > x["sma200"]) if pd.notna(x["sma200"]) else None,
-                           "vec": vec(d, len(d) - 1), "base": base_info(d),
-                           "turnover_cr": round(float((d["close"] * d["volume"]).iloc[-50:].mean() / 1e7), 2),
-                           "hi_all": round(float(d["high"].max()), 2), "big_moves": big_history(d)}
-        except Exception as e:                           # one bad history never stops the universe
-            errors.append(f"{sym}: {type(e).__name__} {str(e)[:60]}")
-    # RS rating 1–99 (IBD-style weighted 3/6/9/12-month return, percentile across this universe)
-    vals_ = sorted(v for v in rs_raw.values() if not np.isnan(v))
-    for sym, v in rs_raw.items():
-        if sym in stocks:
-            stocks[sym]["rs_rating"] = None if np.isnan(v) or not vals_ else int(max(1, min(99, round(np.searchsorted(vals_, v) / len(vals_) * 99))))
-    # pooled backtest per strategy
+    if raw is None or len(raw) < cfg["min_bars"]:
+        return None
+    d = with_rs(frame(raw), nifty)
+    S = signals(d)
+    F = forward(d, FW, cfg["up"], cfg["dn"])
+    cl_ = d["close"]
+    rs_raw = float(np.nansum([0.4 * (cl_.iloc[-1] / cl_.iloc[-63] - 1), 0.2 * (cl_.iloc[-1] / cl_.iloc[-126] - 1),
+                              0.2 * (cl_.iloc[-1] / cl_.iloc[-189] - 1), 0.2 * (cl_.iloc[-1] / cl_.iloc[-252] - 1)])) if len(cl_) > 252 else np.nan
+    ok = F["big"].notna()
+    bt_rows = []
+    for col in S.columns:
+        m = S[col] & ok
+        if m.any():
+            f = F[m]
+            bt_rows.append((col, int(m.sum()), f["mfe"].values, f["mae"].values, f["ret"].values, (f["bigd"] if col in BEAR else f["big"]).values))
+    st = (F["mfe"] >= MV) & ~(F["mfe"].shift().fillna(0) >= MV)
+    base_n, base_big = int(ok.sum()), int((F["mfe"] >= MV).sum())
+    win = S.rolling(cfg["pre"], min_periods=1).max().shift().fillna(0).astype(bool)
+    pre = {}
+    for col in S.columns:
+        if col in BEAR:
+            continue
+        fired = win[col] & ok
+        n_f = int(fired.sum())
+        if n_f:
+            pre[col] = [n_f, int((fired & (F["mfe"] >= MV)).sum()), int((win[col] & st).sum())]
+    lib = []
+    for i in range(60, len(d) - FW, cfg["lib_step"]):
+        vv = vec(d, i)
+        if vv is not None and not np.isnan(F["mfe"].iloc[i]):
+            lib.append((sym, str(d.index[i].date()), vv.astype(np.float32), float(F["mfe"].iloc[i]), float(F["ret"].iloc[i]), float(F["big"].iloc[i])))
+    today = [k for k in S.columns if bool(S[k].iloc[-1])]
+    recent = {k: str(S.index[S[k]][-1].date()) for k in S.columns if S[k].iloc[-10:].any()}
+    acc, dist, parts, win_acc = accumulation(d)
+    stg = stage(d, acc, dist, today)
+    x = d.iloc[-1]
+    side = stg[2] if stg[2] != "NONE" else ("BULL" if x["close"] > x["ema50"] else "BEAR")
+    row = {"symbol": sym, "sector": (sector_of or {}).get(sym), "date": str(d.index[-1].date()), "close": round(float(x["close"]), 2),
+           "chg": round(float((x["close"] / d["close"].iloc[-2] - 1) * 100), 2), "rv": round(float(x["rv"]), 2) if pd.notna(x["rv"]) else None,
+           "rsi": round(float(x["rsi"]), 1) if pd.notna(x["rsi"]) else None, "rs21": None if pd.isna(x["rs21"]) else round(float(x["rs21"]), 1),
+           "rs63": None if pd.isna(x["rs63"]) else round(float(x["rs63"]), 1),
+           "from_52h": None if pd.isna(x["hh250"]) else round(float((x["close"] / x["hh250"] - 1) * 100), 1),
+           "acc": acc, "dist": dist, "acc_parts": parts, "acc_window": win_acc, "stage": stg[0], "stage_label": stg[1],
+           "side": stg[2], "why": stg[3], "today": today, "recent": recent, "plan": targets(d, side), "mtf": mtf(d),
+           "above50": bool(x["close"] > x["sma50"]) if pd.notna(x["sma50"]) else None,
+           "above200": bool(x["close"] > x["sma200"]) if pd.notna(x["sma200"]) else None,
+           "vec": vec(d, len(d) - 1), "base": base_info(d), "turnover_cr": round(float((d["close"] * d["volume"]).iloc[-50:].mean() / 1e7), 2),
+           "hi_all": round(float(d["high"].max()), 2), "big_moves": big_history(d)}
+    return {"sym": sym, "row": row, "bt": bt_rows, "pre": pre, "base_n": base_n, "base_big": base_big, "lib": lib, "rs_raw": rs_raw}
+
+
+def combine(parts, nifty, errors=None):
+    """pooled result from per-stock parts (cheap — can be called again and again while a universe downloads)."""
+    stocks = {p["sym"]: dict(p["row"]) for p in parts}
+    lib = [x for p in parts for x in p["lib"]]
+    base_n = sum(p["base_n"] for p in parts)
+    base_big = sum(p["base_big"] for p in parts)
+    pre = {}
+    for p in parts:
+        for k, v in p["pre"].items():
+            q = pre.setdefault(k, [0, 0, 0])
+            for z in range(3):
+                q[z] += v[z]
+    vals_ = sorted(p["rs_raw"] for p in parts if not np.isnan(p["rs_raw"]))
+    for p in parts:
+        v = p["rs_raw"]
+        stocks[p["sym"]]["rs_rating"] = None if np.isnan(v) or not vals_ else int(max(1, min(99, round(np.searchsorted(vals_, v) / len(vals_) * 99))))
     by = {}
-    for col, sym, n, mfe, mae, ret, big in bt_rows:
-        b = by.setdefault(col, {"n": 0, "mfe": [], "mae": [], "ret": [], "big": [], "stocks": 0})
-        b["n"] += n
-        b["stocks"] += 1
-        for k, arr in (("mfe", mfe), ("mae", mae), ("ret", ret), ("big", big)):
-            b[k].append(arr)
+    for p in parts:
+        for col, n, mfe, mae, ret, big in p["bt"]:
+            b = by.setdefault(col, {"n": 0, "mfe": [], "mae": [], "ret": [], "big": [], "stocks": 0})
+            b["n"] += n
+            b["stocks"] += 1
+            for k, arr in (("mfe", mfe), ("mae", mae), ("ret", ret), ("big", big)):
+                b[k].append(arr)
     base_rate = base_big / base_n * 100 if base_n else None
     bt = {}
     for col, b in by.items():
@@ -726,7 +878,6 @@ def analyse(D, nifty, sector_of=None, now=None, cfg=None):
                    "avg20": round(float(ret.mean()), 2), "mfe": round(float(mfe.mean()), 2), "mae": round(float(mae.mean()), 2),
                    "p_move20": round(p[1] / p[0] * 100, 2) if p and p[0] else None, "starts_caught": p[2] if p else 0,
                    "lift": round((p[1] / p[0] * 100) / base_rate, 2) if p and p[0] and base_rate else None, "low": b["n"] < 30}
-    # score every stock: stage + accumulation + PROVEN strategies only (lift > 1.1, n ≥ 30)
     good = {k for k, v in bt.items() if v.get("lift") and v["lift"] > 1.1 and v["n"] >= 30}
     for s in stocks.values():
         P = s["plan"]
@@ -740,7 +891,6 @@ def analyse(D, nifty, sector_of=None, now=None, cfg=None):
         sc += 5 if (s["rs63"] or 0) > 0 else 0
         sc += 5 if s["mtf"]["Weekly"].endswith("Bullish") else 0
         s["score"] = int(min(100, sc))
-        # 🎰 jackpot possible = the "before the big move" picture: base + accumulation + proven trigger + leadership, not yet run away
         jk = [("stage 2–5", s["stage"] in (2, 3, 4, 5) and s["side"] == "BULL"), ("accumulation ≥ 65", s["acc"] >= 65),
               ("proven signal (lift > 1.1)", bool(recent_good)), ("NIFTY-ஐ விட strong (RS 63d > 0)", (s["rs63"] or 0) > 0),
               ("weekly bullish", s["mtf"]["Weekly"].endswith("Bullish")), ("52W high-க்கு 15 %-க்குள்", s["from_52h"] is not None and s["from_52h"] >= -15)]
@@ -748,18 +898,17 @@ def analyse(D, nifty, sector_of=None, now=None, cfg=None):
         s["jackpot"] = all(b_ for _, b_ in jk)
         bsc = {3: 60, 4: 70, 6: 55, 7: 50}.get(s["stage"], 0) if s["side"] == "BEAR" else 0
         s["bear_score"] = int(min(100, bsc + 0.3 * s["dist"]))
-    # market regime + breadth
     vals = list(stocks.values())
     a50 = [s["above50"] for s in vals if s["above50"] is not None]
     a200 = [s["above200"] for s in vals if s["above200"] is not None]
     nh = sum(1 for s in vals if s["from_52h"] is not None and s["from_52h"] >= -1)
     regime = None
     if nifty is not None and len(nifty) > 200:
-        n = nifty["close"]
-        p50, p200 = (sum(a50) / len(a50) * 100 if a50 else 0), (sum(a200) / len(a200) * 100 if a200 else 0)
-        up = n.iloc[-1] > sma(n, 50).iloc[-1] > sma(n, 200).iloc[-1]
-        dn = n.iloc[-1] < sma(n, 50).iloc[-1] < sma(n, 200).iloc[-1]
-        regime = ("Strong Bull" if up and p50 > 60 else "Weak Bull" if up or (n.iloc[-1] > sma(n, 200).iloc[-1] and p50 > 50)
+        nn = nifty["close"]
+        p50 = (sum(a50) / len(a50) * 100 if a50 else 0)
+        up = nn.iloc[-1] > sma(nn, 50).iloc[-1] > sma(nn, 200).iloc[-1]
+        dn = nn.iloc[-1] < sma(nn, 50).iloc[-1] < sma(nn, 200).iloc[-1]
+        regime = ("Strong Bull" if up and p50 > 60 else "Weak Bull" if up or (nn.iloc[-1] > sma(nn, 200).iloc[-1] and p50 > 50)
                   else "Strong Bear" if dn and p50 < 40 else "Weak Bear" if dn else "Sideways")
     sec = {}
     for s in vals:
@@ -771,9 +920,22 @@ def analyse(D, nifty, sector_of=None, now=None, cfg=None):
                        "leaders": [x["symbol"] for x in sorted(v, key=lambda x: -(x["rs21"] or -99))[:3]],
                        "laggards": [x["symbol"] for x in sorted(v, key=lambda x: (x["rs21"] or 99))[:3]]} for k, v in sec.items() if len(v) >= 2],
                      key=lambda r: -(r["rs21"] if not math.isnan(r["rs21"]) else -99))
-    return {"stocks": stocks, "bt": bt, "base_rate": None if base_rate is None else round(base_rate, 2), "lib": lib, "errors": errors[:20],
+    return {"stocks": stocks, "bt": bt, "base_rate": None if base_rate is None else round(base_rate, 2), "lib": lib, "errors": (errors or [])[:20],
             "breadth": {"n": len(vals), "above50": round(sum(a50) / len(a50) * 100) if a50 else None, "above200": round(sum(a200) / len(a200) * 100) if a200 else None,
                         "near_52h": nh, "regime": regime}, "sectors": sectors}
+
+
+def analyse(D, nifty, sector_of=None, now=None, cfg=None):
+    """D: {sym: daily df} → full result (per-stock latest view + pooled strategy backtest + pre-big-move study)."""
+    parts, errors = [], []
+    for sym, raw in D.items():
+        try:
+            p = one(sym, raw, nifty, cfg, sector_of)
+            if p:
+                parts.append(p)
+        except Exception as e:                           # one bad history never stops the universe
+            errors.append(f"{sym}: {type(e).__name__} {str(e)[:60]}")
+    return combine(parts, nifty, errors)
 
 
 SECTIONS = [

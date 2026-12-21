@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v211"
+APP_VERSION = "v212"
 EVC = {"t": 0, "d": None}
 
 
@@ -2816,7 +2816,9 @@ def fa_stock(sym, R=None, df=None, option=True):
         strike = None
     except Exception as e:
         strike = {"err": f"{type(e).__name__}: {str(e)[:80]}"}
-    return {"ok": True, "stock": _fa_row(s), "trend": FAm.trendlines(d), "strike": strike, "story": FAm.story(d, s), "acc_parts": s["acc_parts"], "projection": FAm.projection(d),
+    st_ = FAm.story(d, s)
+    sm_ = FAm.smc(d)
+    return {"ok": True, "stock": _fa_row(s), "trend": FAm.trendlines(d), "strike": strike, "story": st_, "smc": sm_, "monitor": FAm.monitor(d, st_, sm_), "acc_parts": s["acc_parts"], "projection": FAm.projection(d),
             "match": FAm.match(s.get("vec"), [x for x in R["lib"] if x[0] != sym]),
             "bt_today": {k: R["bt"].get(k) for k in list(s["recent"])}, "bars": bars, "res": lv[0], "sup": lv[1],
             "ema": {"ema20": [round(float(x), 2) for x in tail["ema20"]], "ema50": [round(float(x), 2) for x in tail["ema50"]]},
@@ -2827,7 +2829,7 @@ STK = {"R": None, "lists": None, "busy": False, "done": 0, "total": 0, "stage": 
        "lock": threading.Lock()}
 STK_DIR = ROOT / "data" / "cache" / "stk"
 STK_FILE = ROOT / "data" / "cache" / "stk_result.pkl"
-STK_CFG = {"min_price": 50.0, "min_turnover_cr": 3.0, "pre_turnover_cr": 0.5, "years": 3, "gap": 0.4,
+STK_CFG = {"min_price": 50.0, "min_turnover_cr": 3.0, "pre_turnover_cr": 2.0, "years": 2.1, "gap": 0.0, "publish_every": 100,
            "skip": ("BEES", "ETF", "LIQUID", "NIFTY", "SENSEX", "GILT", "-RE", "IETF")}
 STK_META_URLS = [("https://www.niftyindices.com/IndexConstituent/ind_niftytotalmarket_list.csv", "NIFTY TOTAL MARKET"),
                  ("https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv", "NIFTY 500"),
@@ -2883,7 +2885,7 @@ def _stk_hist(sym, tok, q=None):
     sess = pd.Timestamp(_hd_session_day(now_ist())).normalize()
     called = False
     if df is None or len(df) < 60:
-        df = get_angel().candles("NSE", tok, "ONE_DAY", t0 - pd.Timedelta(days=365 * STK_CFG["years"] + 10), t0)
+        df = get_angel().candles("NSE", tok, "ONE_DAY", t0 - pd.Timedelta(days=int(365 * STK_CFG["years"]) + 10), t0)
         called = True
     else:
         last = pd.Timestamp(df.index[-1]).normalize()
@@ -2930,34 +2932,47 @@ def stk_build():
             ltp, vol = float(q.get("ltp") or 0), float(q.get("tradeVolume") or 0)
             if ltp >= STK_CFG["min_price"] and (ltp * vol / 1e7 >= STK_CFG["pre_turnover_cr"] or n in meta):
                 pre.append((n, q))
-        STK.update(total=len(pre), stage="history")
-        D = {}
+        # index companies first (most useful), then the rest by today's turnover → the useful part of the list appears first
+        pre.sort(key=lambda nq: (nq[0] not in meta, -float(nq[1].get("ltp") or 0) * float(nq[1].get("tradeVolume") or 0)))
+        STK.update(total=len(pre), stage="history + analyse (list updates live)")
+        nif, _ = _fa_hist("NIFTY", inst)
+        sec = {k: v.get("industry") for k, v in meta.items() if v.get("industry")}
+        from krt.money import SECTOR as _SEC
+        for k, v in _SEC.items():
+            sec.setdefault(k, v)
+        fno_ = set(inst.get("fno") or [])
+        HCFG = {"fwd": 60, "up": 30, "dn": 12, "move": 50, "pre": 20, "lib_step": 10, "min_bars": 260}
+        parts, errs = [], []
+
+        def publish(final=False):
+            R_ = FAm.combine(parts, nif, errs)
+            for k, v in R_["stocks"].items():
+                m = meta.get(k) or {}
+                v.update(company=m.get("name"), index=m.get("idx") or [], fno=k in fno_)
+            STK.update(R=R_, lists=FAm.lists_hold(R_), built=now_ist().strftime("%Y-%m-%d %H:%M") + ("" if final else f" (partial {len(parts)})"),
+                       day=str(now_ist().date()) if final else STK["day"])
+            return R_
         for n, q in pre:
             try:
                 df, called = _stk_hist(n, eq[n], q)
                 if df is not None and len(df) >= 260:
                     tv = float((df["close"] * df["volume"]).iloc[-50:].mean()) / 1e7
                     if float(df["close"].iloc[-1]) >= STK_CFG["min_price"] and tv >= STK_CFG["min_turnover_cr"]:
-                        D[n] = df
-                if called:
+                        p_ = FAm.one(n, df, nif, HCFG, sec)            # analysed right away — no big final pass
+                        if p_:
+                            parts.append(p_)
+                if called and STK_CFG["gap"]:
                     time.sleep(STK_CFG["gap"])
-            except Exception:
-                pass
+            except Exception as e:
+                errs.append(f"{n}: {type(e).__name__}")
             STK["done"] += 1
-        STK["stage"] = "analyse"
-        nif, _ = _fa_hist("NIFTY", inst)
-        sec = {k: v.get("industry") for k, v in meta.items() if v.get("industry")}
-        from krt.money import SECTOR as _SEC
-        for k, v in _SEC.items():
-            sec.setdefault(k, v)
-        R = FAm.analyse(D, nif, sec, cfg={"fwd": 60, "up": 30, "dn": 12, "move": 50, "pre": 20, "lib_step": 10})
-        for k, v in R["stocks"].items():
-            m = meta.get(k) or {}
-            v.update(company=m.get("name"), index=m.get("idx") or [], fno=k in set(inst.get("fno") or []))
-        del D
+            if parts and STK["done"] % STK_CFG["publish_every"] == 0:
+                publish()
+        STK["stage"] = "finalise"
+        R = publish(final=True)
         import gc
         gc.collect()
-        STK.update(R=R, lists=FAm.lists_hold(R), built=now_ist().strftime("%Y-%m-%d %H:%M"), day=str(now_ist().date()), stage="done")
+        STK["stage"] = "done"
         try:
             import pickle
             with open(STK_FILE, "wb") as f_:
