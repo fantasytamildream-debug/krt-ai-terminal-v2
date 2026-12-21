@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v216"
+APP_VERSION = "v218"
 EVC = {"t": 0, "d": None}
 
 
@@ -8910,7 +8910,21 @@ def mem_guard(tag=""):
 
 
 MEM = {"rss": 0, "peak": 0, "t": None, "tag": "", "skipped": 0}
-MEM_HIGH = int(os.environ.get("KRT_MEM_HIGH", "400"))       # MB: above this, optional loops pause for one cycle
+def _mem_limit_mb():
+    """v218: the machine's real RAM limit (cgroup) — 512 MB plan → 512, 2 GB plan → 2048."""
+    for f in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            v = open(f).read().strip()
+            if v and v != "max" and int(v) < (1 << 50):
+                return int(v) // (1024 * 1024)
+        except Exception:
+            continue
+    return None
+
+
+MEM_LIMIT = _mem_limit_mb()
+# MB: above this, optional loops pause for one cycle — 78 % of the real limit (was a fixed 400 → a 2 GB plan would still pause at 400)
+MEM_HIGH = int(os.environ.get("KRT_MEM_HIGH") or (int(MEM_LIMIT * 0.78) if MEM_LIMIT and MEM_LIMIT >= 600 else 400))
 
 
 LOOPS = {}          # v125: loop name → {"ok": last good run, "skip": skips, "why": last skip reason}
@@ -8983,8 +8997,93 @@ def idx_diag_state():
     return IDC["d"]
 
 
+SPEED = {"cpu_t": None, "cpu_w": None, "cpu_pct": None, "thr_t": None, "thr_n": None, "throttled_pct": None, "status_ms": None, "status_kb": None}
+
+
+def _cg_read(name):
+    for base in ("/sys/fs/cgroup/", "/sys/fs/cgroup/cpu/", "/sys/fs/cgroup/cpu,cpuacct/"):
+        try:
+            return open(base + name).read()
+        except Exception:
+            continue
+    return None
+
+
+def speed_state():
+    """⚡ v217 speed doctor — real numbers: CPU limit of this machine, how busy / throttled it is, Angel candle queue, status build time."""
+    out = {"threads": threading.active_count()}
+    lim = None
+    cm = _cg_read("cpu.max")                                   # cgroup v2: "10000 100000" = 0.1 core
+    if cm and cm.split()[0] != "max":
+        q, per = cm.split()[:2]
+        lim = float(q) / float(per)
+    else:
+        q, per = _cg_read("cpu.cfs_quota_us"), _cg_read("cpu.cfs_period_us")
+        try:
+            if q and per and int(q) > 0:
+                lim = int(q) / int(per)
+        except Exception:
+            pass
+    out["cpu_limit"] = round(lim, 2) if lim else (os.cpu_count() or None)
+    try:
+        st = open("/proc/self/stat").read().split()
+        cpu = (int(st[13]) + int(st[14])) / os.sysconf("SC_CLK_TCK")
+        w = time.time()
+        if SPEED["cpu_t"] is not None and w - SPEED["cpu_w"] >= 5:
+            SPEED["cpu_pct"] = round((cpu - SPEED["cpu_t"]) / (w - SPEED["cpu_w"]) / (lim or out["cpu_limit"] or 1) * 100)
+            SPEED.update(cpu_t=cpu, cpu_w=w)
+        elif SPEED["cpu_t"] is None:
+            SPEED.update(cpu_t=cpu, cpu_w=w)
+    except Exception:
+        pass
+    cs = _cg_read("cpu.stat")
+    if cs:
+        d = dict(ln.split()[:2] for ln in cs.splitlines() if len(ln.split()) >= 2)
+        thr = float(d.get("throttled_usec", 0)) / 1e6 if "throttled_usec" in d else float(d.get("throttled_time", 0)) / 1e9
+        w = time.time()
+        if SPEED["thr_t"] is not None and w - SPEED["thr_n"] >= 5:
+            SPEED["throttled_pct"] = round(min(100.0, (thr - SPEED["thr_t"]) / (w - SPEED["thr_n"]) * 100))
+            SPEED.update(thr_t=thr, thr_n=w)
+        elif SPEED["thr_t"] is None:
+            SPEED.update(thr_t=thr, thr_n=w)
+    try:
+        ag = ANGEL
+        if ag is not None:
+            win = getattr(ag, "_cwin", None) or []
+            now_ = time.time()
+            out["angel_min"] = sum(1 for x in list(win) if now_ - x <= 60)
+            out["angel_cap"] = getattr(ag, "CANDLE_PER_MIN", None)
+            out["angel_waits"] = getattr(ag, "rate_waits", 0)
+    except Exception:
+        pass
+    out.update({k: SPEED[k] for k in ("cpu_pct", "throttled_pct")})
+    out["status_ms"] = STB.get("last_ms")
+    out["slow"] = STB.get("slow")
+    busy = [n for n, f in (("deep scan", STATE.get("full_running")), ("F&O Advanced build", FA.get("busy")), ("holding fetch", HD.get("busy")))
+            if f]
+    out["busy"] = busy
+    tips = []
+    if out.get("cpu_pct") is not None and out["cpu_pct"] >= 85:
+        tips.append(f"CPU {out['cpu_pct']}% — server-ஓட CPU ({out['cpu_limit']} core) முழுசா busy")
+    if (out.get("throttled_pct") or 0) >= 30:
+        tips.append(f"CPU throttled {out['throttled_pct']}% நேரம் — Render plan-ஓட CPU limit தான் தடை")
+    if out.get("angel_cap") and out.get("angel_min", 0) >= out["angel_cap"] * 0.9:
+        tips.append("Angel candle limit நிரம்பியிருக்கு — scans வரிசையில நிக்குது")
+    if (out.get("status_ms") or 0) > 2500:
+        tips.append(f"page data build {out['status_ms']} ms — slow sections: {', '.join(out.get('slow') or [])[:160]}")
+    out["tips"] = tips
+    return out
+
+
 def sys_state():
-    return {"up_min": round((time.time() - BOOT_T) / 60, 1), "rss_mb": rss_mb(), "loop_err": LOOP_ERR, "heal": HEAL, "mem": MEM}
+    return {"up_min": round((time.time() - BOOT_T) / 60, 1), "rss_mb": rss_mb(), "loop_err": LOOP_ERR, "heal": HEAL, "mem": MEM, "speed": _speed_safe(), "mem_limit": MEM_LIMIT, "mem_high": MEM_HIGH}
+
+
+def _speed_safe():
+    try:
+        return speed_state()
+    except Exception as e:
+        return {"err": f"{type(e).__name__}"}
 
 
 RISEP = {"t": 0}

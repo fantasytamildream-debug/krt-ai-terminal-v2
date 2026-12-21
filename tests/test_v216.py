@@ -31,3 +31,19 @@ def test_intel_interactive_and_tab_fix():
     assert "with _interactive():" in src[j:j + 1500]
     h = open(os.path.join(os.path.dirname(__file__), "..", "web", "index.html"), encoding="utf-8").read()
     assert "if(!INT.R&&!INT.sym) intelHome()" in h and "if(sy!==INT.sym) return;" in h and "F.wait" in h
+
+
+def test_speed_doctor():
+    sp = S.speed_state()
+    for k in ("threads", "cpu_limit", "cpu_pct", "throttled_pct", "busy", "tips"):
+        assert k in sp
+    assert "speed" in S.sys_state()
+    h = open(os.path.join(os.path.dirname(__file__), "..", "web", "index.html"), encoding="utf-8").read()
+    assert "⚡ Speed: CPU" in h
+
+
+def test_mem_high_follows_real_limit():
+    assert S.MEM_HIGH >= 400
+    if S.MEM_LIMIT and S.MEM_LIMIT >= 600 and not os.environ.get("KRT_MEM_HIGH"):
+        assert S.MEM_HIGH == int(S.MEM_LIMIT * 0.78)
+    assert "mem_limit" in S.sys_state()
