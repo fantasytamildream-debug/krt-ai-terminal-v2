@@ -551,6 +551,21 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
 .seclight.strong{font-size:13.5px;box-shadow:0 0 20px #fde047,0 0 6px #fff}
 .seclight.jack{background:linear-gradient(90deg,#facc15,#f97316);box-shadow:0 0 22px #f97316}
 @keyframes secblink{0%,100%{opacity:1}50%{opacity:.35}}
+/* v213 🧠 KRT AI INTELLIGENCE */
+.intelbtn{background:linear-gradient(90deg,#7c3aed,#0ea5e9);color:#fff;border:0;border-radius:8px;padding:3px 11px;font-weight:800;font-size:12px;cursor:pointer;box-shadow:0 0 10px #7c3aed88}
+#intelM{position:fixed;inset:0;z-index:9999;background:#05070dee;overflow:auto;color:#e5e7eb;font-family:inherit}
+#intelM .ib{max-width:1280px;margin:0 auto;padding:12px}
+#intelM .isec{background:#0b1220;border:1px solid #1e293b;border-radius:12px;padding:12px;margin:10px 0}
+#intelM .isec h3{margin:0 0 8px;font-size:15px;color:#a78bfa;letter-spacing:.5px}
+#intelM .ig{display:grid;gap:8px}
+#intelM .ichip{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700;margin:2px;border:1px solid #334155;background:#111827}
+#intelM table{width:100%;border-collapse:collapse;font-size:12.5px}
+#intelM td,#intelM th{border-bottom:1px solid #1e293b;padding:4px 6px;text-align:left;vertical-align:top}
+#intelM th{color:#94a3b8;font-weight:600}
+#intelM .itool button,#intelM .itool label{background:#111827;border:1px solid #334155;color:#e5e7eb;border-radius:8px;padding:4px 10px;font-size:12.5px;cursor:pointer;margin:2px}
+#intelM .itool label{display:inline-flex;align-items:center;gap:4px;width:auto;min-height:0}#intelM .itool input[type=checkbox]{width:auto;height:auto;margin:0}#intelM .itool input[type=datetime-local]{width:auto;padding:2px 4px}
+#intelM .g{color:#4ade80}#intelM .r{color:#f87171}#intelM .y{color:#facc15}#intelM .m{color:#94a3b8}
+@media print{body>*:not(#intelM){display:none!important}#intelM{position:static;background:#fff;color:#000}#intelM .itool{display:none}#intelM .isec{break-inside:avoid;background:#fff;border-color:#999}}
 </style>
 <link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0b1220"><link rel="icon" href="/icon.svg">
 </head>
@@ -3746,7 +3761,7 @@ function advChart(id,K,o){ o=o||{}; K=K||[]; const n=K.length; const prev=ADV[id
   const rng=o.daily?[["3M",65],["6M",130],["1Y",250]]:[["1D",76],["2D",152],["All",9999]];
   return `<div class="advwrap" style="position:relative;user-select:none;margin-top:6px">
    ${o.sym&&!o.noMaster?`<div id="mb_${id}">${masterBanner(o.sym)}</div>`:""}
-   <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-bottom:4px">${b("⛶ பெரிசா",`advFS('${id}')`,"full screen")}${b("＋",`advZoom('${id}',0.7)`,"zoom in")}${b("−",`advZoom('${id}',1.4)`,"zoom out")}${b("⟲",`advReset('${id}')`,"reset")}
+   <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-bottom:4px">${o.sym?`<button class="intelbtn" onclick="intelOpen('${esc(String(o.sym).toUpperCase())}')">🧠 KRT AI INTELLIGENCE</button>`:""}${b("⛶ பெரிசா",`advFS('${id}')`,"full screen")}${b("＋",`advZoom('${id}',0.7)`,"zoom in")}${b("−",`advZoom('${id}',1.4)`,"zoom out")}${b("⟲",`advReset('${id}')`,"reset")}
     ${rng.map(([t,v])=>b(t,`advRange('${id}',${v})`)).join("")}
     ${o.tfSym?`<span style="margin-left:6px">⏱ ${["5m","15m","1h","1D"].map(t=>`<button class="pickbtn" style="padding:1px 9px;font-size:12px;${(o.tf||"5m")===t?"background:#facc15;color:#0f172a":""}" onclick="crTF('${id}','${esc(o.tfSym)}','${t}')">${t}</button>`).join("")}</span>`:""}${b("🟢🔴 signals",`ADV['${id}'].show=!ADV['${id}'].show;advRedraw('${id}')`,"auto buy / sell markers on/off")}
     <small class="hint">scroll / pinch = zoom · drag = move · hover = date · time · price</small></div>
@@ -4220,7 +4235,7 @@ function faProj(P){ if(!P) return ""; const H=P.horizons||{}, sd=P.same_day_to_m
    <div class="hint">"மேல முடிஞ்சது" = காலம் முடிவில் விலை மேல. "+10% touch" = இடையில ஒரு தடவையாவது தொட்டது — ரெண்டும் வேற. இது இந்த stock-ஓட பழைய data மட்டும், prediction இல்லை.</div>`; }
 function faDetail(){ if(!FAD) return ""; if(FAD.loading) return `<div id="faDet" class="ag-card">⏳ ${esc(FAD.loading)} loading…</div>`; if(!FAD.ok) return `<div id="faDet" class="ag-card">⚠ ${esc(FAD.msg||"")}</div>`;
   const s=FAD.stock, M=FAD.match, bt=FAD.bt_today||{};
-  return `<div id="faDet" class="ag-card" style="border:3px solid #0ea5e9;margin-top:8px"><div class="ctop"><b style="font-size:18px">${esc(s.symbol)} — ${esc(s.stage_label)}</b><button class="pickbtn" onclick="FAD=null;faRe()">✕</button></div>
+  return `<div id="faDet" class="ag-card" style="border:3px solid #0ea5e9;margin-top:8px"><div class="ctop"><b style="font-size:18px">${esc(s.symbol)} — ${esc(s.stage_label)}</b><span><button class="intelbtn" onclick="intelOpen('${esc(s.symbol)}')">🧠 KRT AI INTELLIGENCE</button> <button class="pickbtn" onclick="FAD=null;faRe()">✕</button></span></div>
    ${FAM==="st"?`<div style="margin-bottom:6px">${faHoldBits(s)}<div style="font-size:12.5px;margin-top:3px">${(s.hold_checks||[]).map(([a,b])=>`<span style="color:${b?"#86efac":"#fca5a5"}">${b?"✓":"✗"} ${esc(a)}</span>`).join(" · ")}</div></div>`:""}
    ${faChart(FAD)}
    <div style="margin-top:8px">${faSheet(FAD)}</div>
@@ -6483,7 +6498,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v212";
+const APPV="v213";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -7045,6 +7060,124 @@ async function saveClause(side){
 async function replay(){ const v=$("at").value; if(!v) return; dlg.close(); await post("/api/scan",{at:v.replace("T"," ")}); setTimeout(load,800); }
 load();
 tickPoll();
+/* ═══ v213 🧠 KRT AI INTELLIGENCE — deterministic numbers from /api/intel · read-only · no orders · no alerts ═══ */
+const INT={sym:null,R:null,auto:false,tm:null,lang:"ta",asof:"",ov:{vp:true,zone:true,q:true,sc:true}};
+function intelOpen(sym){ INT.sym=String(sym||"").toUpperCase(); INT.asof=""; let m=$("intelM"); if(!m){ m=document.createElement("div"); m.id="intelM"; document.body.appendChild(m); }
+  m.style.display="block"; m.innerHTML=`<div class="ib"><div class="hint" style="padding:30px;font-size:15px">🧠 ${esc(INT.sym)} — KRT AI INTELLIGENCE கணக்கு போடறேன் (5-min · 15m · 1H · 4H · Daily · Weekly · Monthly)…</div></div>`; intelLoad(); }
+function intelClose(){ const m=$("intelM"); if(m) m.style.display="none"; INT.auto=false; clearInterval(INT.tm); }
+async function intelLoad(){ try{ const j=await (await fetch(`/api/intel?sym=${encodeURIComponent(INT.sym)}${INT.asof?"&asof="+encodeURIComponent(INT.asof):""}`,{cache:"no-store"})).json(); INT.R=j; }catch(e){ INT.R={ok:false,msg:"network: "+e}; } intelRender(); }
+function intelAuto(on){ INT.auto=on; clearInterval(INT.tm); if(on) INT.tm=setInterval(()=>{ if($("intelM")&&$("intelM").style.display!=="none") intelLoad(); },60000); }
+const iN=v=>v==null||isNaN(v)?"—":"₹"+Number(v).toLocaleString("en-IN",{maximumFractionDigits:2});
+const iCol=c=>c==="green"?"#22c55e":c==="red"?"#ef4444":c==="yellow"?"#eab308":"#64748b";
+function iMini(t){ const W=150,H=64,P=t.points||[]; if(!P.length) return `<svg width="${W}" height="${H}"><text x="8" y="36" fill="#64748b" font-size="11">no swings</text></svg>`;
+  const xy=P.map(p=>[8+p[0]*(W-16),H-10-p[1]*(H-22)]); const col=iCol(t.color);
+  return `<svg width="${W}" height="${H}"><polyline points="${xy.map(a=>a.join(",")).join(" ")}" fill="none" stroke="${col}" stroke-width="2"/>${xy.map((a,i)=>`<circle cx="${a[0]}" cy="${a[1]}" r="2.5" fill="${col}"/><text x="${a[0]}" y="${P[i][2][1]==="H"||P[i][2]==="H"?a[1]-4:a[1]+11}" fill="#cbd5e1" font-size="8.5" text-anchor="middle">${esc(P[i][2])}</text>`).join("")}</svg>`; }
+function iSec1(R){ return `<div class="isec"><h3>1 · HIGHER TIMEFRAME → LOWER TIMEFRAME STRUCTURE</h3><div class="ig" style="grid-template-columns:repeat(auto-fill,minmax(165px,1fr))">${R.mtf.map(t=>`<div style="border:1px solid ${iCol(t.color)}55;border-radius:10px;padding:6px;background:#0f172a">
+  <div style="display:flex;justify-content:space-between"><b style="font-size:12.5px">${esc(t.tf)}</b>${t.incomplete?'<span class="m" style="font-size:10px">⏳ candle open</span>':""}</div>${iMini(t)}
+  <div style="font-size:12px;color:${iCol(t.color)};font-weight:700">${esc(t.label)}</div><div class="m" style="font-size:11px">${esc(t.state||"")}${t.event?" · "+esc(t.event):""}</div>
+  ${t.last_high?`<div class="m" style="font-size:10.5px">swing H ${iN(t.last_high)} · L ${iN(t.last_low)}</div>`:""}</div>`).join("")}</div></div>`; }
+function iVP(p,c,title){ if(!p) return `<div class="isec"><h3>${title}</h3><div class="y">DATA UNAVAILABLE — swing range / volume கிடைக்கல</div></div>`;
+  const W=330,H=300,lo=p.lo,hi=p.hi,yy=v=>8+(hi-v)/(hi-lo||1)*(H-16),mx=Math.max(...p.bins.map(b=>b[1]+b[2]))||1,bh=(H-16)/p.bins.length;
+  const bars=p.bins.map(b=>{ const y=yy(b[0])-bh/2, wu=b[1]/mx*(W-120), wd=b[2]/mx*(W-120), inVA=b[0]>=p.val&&b[0]<=p.vah;
+    return `<rect x="4" y="${y}" width="${wu}" height="${bh-1}" fill="#22c55e" opacity="${inVA?.85:.4}"/><rect x="${4+wu}" y="${y}" width="${wd}" height="${bh-1}" fill="#ef4444" opacity="${inVA?.85:.4}"/>`; }).join("");
+  const ln=(v,col,t,dash)=>v==null?"":`<line x1="0" x2="${W}" y1="${yy(v)}" y2="${yy(v)}" stroke="${col}" stroke-width="1.5" ${dash?'stroke-dasharray="4 3"':""}/><text x="${W-2}" y="${Math.max(11,yy(v)-2)}" fill="${col}" font-size="10.5" text-anchor="end">${t} ${iN(v)}</text>`;
+  const cc=Math.min(hi,Math.max(lo,c)); const cl=p.cls||{};
+  return `<div class="isec"><h3>${title}</h3><div style="display:flex;gap:12px;flex-wrap:wrap"><svg width="${W}" height="${H}" style="background:#020617;border-radius:8px">${bars}${ln(p.swing_high,"#94a3b8","Swing high",1)}${ln(p.vah,"#22c55e","VAH")}${ln(p.poc,"#facc15","POC")}${ln(p.val,"#ef4444","VAL")}${ln(p.swing_low,"#94a3b8","Swing low",1)}${ln(cc,"#38bdf8","CMP"+(c!==cc?" (outside)":""),1)}${(p.lvn||[]).slice(0,3).map(v=>`<line x1="${W-70}" x2="${W-60}" y1="${yy(v)}" y2="${yy(v)}" stroke="#a78bfa" stroke-width="3"/>`).join("")}</svg>
+  <div style="flex:1;min-width:260px"><table><tr><th>Swing high / low</th><td>${iN(p.swing_high)} / ${iN(p.swing_low)} <span class="m">(from ${esc(p.start)})</span></td></tr><tr><th>POC</th><td class="y">${iN(p.poc)}</td></tr><tr><th>VAH / VAL (70%)</th><td><span class="g">${iN(p.vah)}</span> / <span class="r">${iN(p.val)}</span></td></tr>
+  <tr><th>HVN</th><td>${(p.hvn||[]).map(iN).join(", ")||"—"}</td></tr><tr><th>LVN (inside value)</th><td>${(p.lvn||[]).map(iN).join(", ")||"—"}</td></tr>
+  <tr><th>Up / Down volume</th><td><span class="g">${Number(p.up).toLocaleString("en-IN")}</span> / <span class="r">${Number(p.dn).toLocaleString("en-IN")}</span> · imbalance <b class="${p.imbalance>=0?"g":"r"}">${p.imbalance}%</b></td></tr>
+  <tr><th>Price position</th><td><b>${esc(cl.pos||"—")}</b> · vs POC ${cl.d_poc>0?"+":""}${cl.d_poc}</td></tr><tr><th>Events</th><td>${(cl.events||[]).map(e=>`<span class="ichip">${esc(e)}</span>`).join("")||"—"}</td></tr></table>
+  <div class="m" style="font-size:11px;margin-top:4px">⚠ ESTIMATED profile — 5-min candle volume spread across each candle's range (tick volume-at-price இல்லை).</div></div></div></div>`; }
+function iSec3(R){ const p=R.vp_prev,t=R.vp_today; return `<div class="isec"><h3>3b · 15M VOLUME — SESSION · MIGRATION · WHAT HAPPENED?</h3>
+  <table><tr><th>Previous session</th><td>${p?`POC ${iN(p.poc)} · VAH ${iN(p.vah)} · VAL ${iN(p.val)}`:"—"}</td></tr><tr><th>Developing (today)</th><td>${t?`POC ${iN(t.poc)} · VAH ${iN(t.vah)} · VAL ${iN(t.val)}`:"—"}</td></tr>
+  <tr><th>Signals</th><td>${(R.vp_extra||[]).map(e=>`<span class="ichip">${esc(e)}</span>`).join("")||"—"}</td></tr><tr><th>1H vs 15M</th><td><b>${esc(R.vp_compare||"—")}</b></td></tr></table>
+  <div style="margin-top:6px"><b>WHAT HAPPENED?</b><ul style="margin:4px 0 0 18px;font-size:12.5px">${(R.happened||[]).map(h=>`<li>${esc(h)}</li>`).join("")}</ul></div></div>`; }
+function iPD(b){ if(b.pos==null) return `<div style="flex:1;min-width:240px" class="y">${esc(b.tf)}: ${esc(b.zone)}</div>`; const W=240,H=220,pos=Math.max(-10,Math.min(110,b.pos)),y=v=>10+(100-v)/100*(H-20);
+  return `<div style="flex:1;min-width:250px"><b>${esc(b.tf)} dealing range</b><svg width="${W}" height="${H}" style="display:block;background:#020617;border-radius:8px">
+  <rect x="30" y="${y(100)}" width="150" height="${y(80)-y(100)}" fill="#7f1d1d"/><rect x="30" y="${y(80)}" width="150" height="${y(52)-y(80)}" fill="#ef444455"/><rect x="30" y="${y(52)}" width="150" height="${y(48)-y(52)}" fill="#64748b88"/><rect x="30" y="${y(48)}" width="150" height="${y(20)-y(48)}" fill="#22c55e55"/><rect x="30" y="${y(20)}" width="150" height="${y(0)-y(20)}" fill="#14532d"/>
+  <text x="105" y="${y(90)+4}" fill="#fecaca" font-size="10" text-anchor="middle">DEEP PREMIUM</text><text x="105" y="${y(66)+4}" fill="#fecaca" font-size="10" text-anchor="middle">PREMIUM</text><text x="105" y="${y(50)+3}" fill="#e2e8f0" font-size="9" text-anchor="middle">EQ ${iN(b.eq)}</text><text x="105" y="${y(34)+4}" fill="#bbf7d0" font-size="10" text-anchor="middle">DISCOUNT</text><text x="105" y="${y(10)+4}" fill="#bbf7d0" font-size="10" text-anchor="middle">DEEP DISCOUNT</text>
+  <text x="184" y="${y(100)+4}" fill="#94a3b8" font-size="10">${iN(b.hi)}</text><text x="184" y="${y(0)}" fill="#94a3b8" font-size="10">${iN(b.lo)}</text>
+  <line x1="22" x2="188" y1="${y(pos)}" y2="${y(pos)}" stroke="#38bdf8" stroke-width="2.5"/><text x="2" y="${y(pos)+4}" fill="#38bdf8" font-size="10">▶</text></svg>
+  <div>Price ${iN(b.price)} = <b>${b.pos}%</b> → <b>${esc(b.zone)}</b></div></div>`; }
+function iSec4(R){ return `<div class="isec"><h3>4 · PREMIUM / DISCOUNT</h3><div style="display:flex;gap:14px;flex-wrap:wrap">${R.pd.map(iPD).join("")}</div>
+  <div style="margin-top:6px">${R.pd_note?`<b class="y">${esc(R.pd_note)}</b>`:'<span class="m">HTF + zone சேர்ந்து retracement rule பொருந்தல.</span>'}</div>
+  <div class="m" style="font-size:11.5px;margin-top:4px">CE: bullish HTF + discount + rejection + MSS · PE: bearish HTF + premium + rejection + MSS · deep zone-ல chase பண்ண வேண்டாம்.</div></div>`; }
+function iSec5(R){ const S=R.session||{}, Q=S.quarters||[]; if(!Q.length) return ""; const tm=s=>{ const [h,m]=s.split(":").map(Number); return h*60+m; }, a=tm(S.open), b=tm(S.close), W=900, x=v=>10+(tm(v)-a)/(b-a)*(W-20);
+  const now=S.now&&tm(S.now)>=a&&tm(S.now)<=b?x(S.now):null, cols=["#1d4ed8","#7c3aed","#b45309","#047857","#475569"];
+  return `<div class="isec"><h3>5 · ${S.model&&S.model.startsWith("MCX")?"MCX SESSION MODEL":"INDIAN QUARTERLY THEORY"} <span class="m" style="font-size:11px">(hypothesis — நிஜ data-வுடன் சோதிக்கணும்)</span></h3>
+  <div style="overflow-x:auto"><svg width="${W}" height="110" style="background:#020617;border-radius:8px">${Q.map((q,i)=>`<rect x="${x(q.from)}" y="14" width="${x(q.to)-x(q.from)-2}" height="34" rx="5" fill="${cols[i%5]}" opacity="${S.current===q.q?1:.5}"/><text x="${(x(q.from)+x(q.to))/2}" y="30" fill="#fff" font-size="12" font-weight="700" text-anchor="middle">${q.q}</text><text x="${(x(q.from)+x(q.to))/2}" y="43" fill="#e2e8f0" font-size="9.5" text-anchor="middle">${q.from}–${q.to}</text>`).join("")}
+  ${(S.windows||[]).map((w,i)=>`<rect x="${x(w.from)}" y="${58+(i%2)*14}" width="${Math.max(3,x(w.to)-x(w.from))}" height="10" rx="3" fill="#eab308" opacity=".7"/><text x="${x(w.from)+2}" y="${66+(i%2)*14}" fill="#0f172a" font-size="8">${esc(w.desc)}</text>`).join("")}
+  ${now?`<line x1="${now}" x2="${now}" y1="6" y2="100" stroke="#38bdf8" stroke-width="2"/><text x="${now+3}" y="104" fill="#38bdf8" font-size="10">NOW ${S.now}</text>`:`<text x="12" y="104" fill="#94a3b8" font-size="10">session closed · now ${S.now||""}</text>`}</svg></div>
+  <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:6px"><table style="flex:1;min-width:300px"><tr><th>Current</th><td><b>${esc(S.current)}</b>${S.next_in!=null?` · ${esc(S.next_q)} in ${S.next_in} min`:""}</td></tr><tr><th>Active window</th><td>${esc(S.kill||"—")}</td></tr>
+  <tr><th>Opening range</th><td>${iN(S.or_high)} / ${iN(S.or_low)}</td></tr><tr><th>Session VWAP</th><td>${iN(S.vwap)}</td></tr><tr><th>Prev quarter H/L/C</th><td>${S.prev_q?`${esc(S.prev_q.q)}: ${iN(S.prev_q.high)} / ${iN(S.prev_q.low)} / ${iN(S.prev_q.close)}`:"—"}</td></tr>
+  <tr><th>Quarter sweep</th><td>${S.q_sweep?`<b class="y">${esc(S.q_sweep)}</b>`:"இல்லை (Q2 = sweep என்று கருத மாட்டோம் — நிஜமா sweep ஆனா மட்டும்)"}</td></tr></table>
+  <table style="flex:1;min-width:300px"><tr><th>Today quarters</th><th>O</th><th>H</th><th>L</th><th>C</th></tr>${(S.qstat||[]).map(q=>`<tr><td>${q.q} <span class="${q.dir==="UP"?"g":"r"}">${q.dir}</span></td><td>${q.open}</td><td>${q.high}</td><td>${q.low}</td><td>${q.close}</td></tr>`).join("")}</table>
+  <table style="flex:1;min-width:280px"><tr><th>Observation window</th><th>sessions</th><th>up</th><th>avg move</th></tr>${(S.window_stats||[]).map(w=>`<tr><td>${esc(w.window)}</td><td>${w.n}</td><td>${w.up}</td><td>${w.avg_abs}%</td></tr>`).join("")}<tr><td colspan="4" class="m" style="font-size:11px">⚠ ${S.window_stats&&S.window_stats[0]?S.window_stats[0].n:0} sessions மட்டும் — சின்ன sample, statistics இல்லை.</td></tr></table></div></div>`; }
+function iSec6(R){ const c=R.header.price, Z=(R.zones||[]); if(!Z.length) return `<div class="isec"><h3>6 · CONFLUENCE ZONES</h3><div class="y">DATA UNAVAILABLE</div></div>`;
+  const lo=Math.min(c,...Z.map(z=>z.lo)), hi=Math.max(c,...Z.map(z=>z.hi)), H=360, W=520, y=v=>10+(hi-v)/(hi-lo||1)*(H-20);
+  const eqz=(a,b)=>a&&b&&a.lo===b.lo&&a.hi===b.hi, kind=z=>eqz(z,R.red)?"RED":eqz(z,R.green)?"GREEN":eqz(z,R.yellow)?"YELLOW":null, col={RED:"#ef4444",GREEN:"#22c55e",YELLOW:"#eab308"};
+  return `<div class="isec"><h3>6 · CONFLUENCE ZONES — OBSERVATION MAP</h3><div style="display:flex;gap:12px;flex-wrap:wrap"><svg width="${W}" height="${H}" style="background:#020617;border-radius:8px">
+  ${Z.map(z=>{ const k=kind(z), cc=k?col[k]:"#475569"; return `<rect x="90" y="${y(z.hi)}" width="${k?300:220}" height="${Math.max(3,y(z.lo)-y(z.hi))}" fill="${cc}" opacity="${k?.6:.35}" stroke="${k?cc:"#64748b"}" stroke-width=".6"/><text x="86" y="${(y(z.hi)+y(z.lo))/2+3}" fill="#94a3b8" font-size="9.5" text-anchor="end">${iN(z.mid)}</text>${k?`<text x="${396}" y="${(y(z.hi)+y(z.lo))/2+4}" fill="${cc}" font-size="11" font-weight="700">${k} · ${z.score} factors</text>`:`<text x="314" y="${(y(z.hi)+y(z.lo))/2+3}" fill="#64748b" font-size="9">${z.score}</text>`}`; }).join("")}
+  <line x1="80" x2="${W}" y1="${y(c)}" y2="${y(c)}" stroke="#38bdf8" stroke-width="2" stroke-dasharray="5 3"/><text x="${W-4}" y="${y(c)-3}" fill="#38bdf8" font-size="11" text-anchor="end">CMP ${iN(c)}</text></svg>
+  <div style="flex:1;min-width:280px">${[["RED",R.red,"Bearish reaction / resistance"],["YELLOW",R.yellow,"Neutral / decision"],["GREEN",R.green,"Bullish reaction / support"]].map(([k,z,d])=>`<div style="border-left:4px solid ${col[k]};padding:4px 8px;margin-bottom:8px;background:#0f172a"><b style="color:${col[k]}">${k} ZONE</b> <span class="m">${d}</span><br>${z?`${iN(z.lo)} – ${iN(z.hi)} · <b>${z.score}</b> distinct factor families (${z.families.join(", ")}) · ${z.dist_pct>0?"+":""}${z.dist_pct}% · ${z.fresh?"fresh":"tested "+z.touches+"×"}<br><span class="m" style="font-size:11.5px">${z.reasons.map(esc).join(" · ")}</span>`:'<span class="m">இல்லை (இந்த பக்கம் confluence இல்லை)</span>'}</div>`).join("")}
+  <div class="m" style="font-size:11px">Score = தனி factor family எண்ணிக்கை (VP / levels / swing / liquidity / fib / SMC / VWAP / trendline / OI) — ஒரே family-யின் பல items ஒன்றாகவே எண்ணப்படும்.</div></div></div></div>`; }
+function iScen(s,up){ const col=up?"#22c55e":"#ef4444"; if(!s||!s.zone) return `<div style="flex:1;min-width:300px;border:1px solid ${col}55;border-radius:10px;padding:8px"><b style="color:${col}">${up?"BULLISH":"BEARISH"} SCENARIO</b><div class="y" style="margin-top:6px">NO TRADE — ${esc(s&&s.why||"")}</div></div>`;
+  const W=360,H=210, L=[s.sl,s.entry[0],s.entry[1],...s.targets], lo=Math.min(...L), hi=Math.max(...L), y=v=>14+(hi-v)/(hi-lo||1)*(H-28);
+  const zt=up?s.entry[1]:s.entry[0], p0=up?hi:lo; const path=`M20,${y(up?s.entry[1]+(hi-s.entry[1])*0.45:s.entry[0]-(s.entry[0]-lo)*0.45)} L90,${y(zt)} L130,${y(up?s.entry[0]:s.entry[1])} L170,${y(zt)} L240,${y(s.targets[0])} L290,${y(s.targets[1])} L340,${y(s.targets[2])}`;
+  const st={CONFIRMED:"#22c55e",INVALIDATED:"#ef4444",EXPIRED:"#64748b","NO TRADE":"#64748b"}[s.status]||"#eab308";
+  return `<div style="flex:1;min-width:330px;border:1px solid ${col}66;border-radius:10px;padding:8px;background:#0f172a"><div style="display:flex;justify-content:space-between"><b style="color:${col}">${up?"🟢 BULLISH":"🔴 BEARISH"} SCENARIO</b><span class="ichip" style="color:${st};border-color:${st}">${esc(s.status)}</span></div>
+  <svg width="${W}" height="${H}" style="background:#020617;border-radius:8px;margin-top:4px"><rect x="80" y="${y(s.entry[1])}" width="110" height="${Math.max(3,y(s.entry[0])-y(s.entry[1]))}" fill="${col}" opacity=".35"/><text x="82" y="${y(s.entry[1])-3}" fill="${col}" font-size="9.5">ENTRY ZONE</text>
+  <line x1="0" x2="${W}" y1="${y(s.sl)}" y2="${y(s.sl)}" stroke="#f87171" stroke-dasharray="4 3"/><text x="${W-2}" y="${y(s.sl)-2}" fill="#f87171" font-size="10" text-anchor="end">SL ${iN(s.sl)}</text>
+  ${s.targets.map((t,i)=>`<line x1="200" x2="${W}" y1="${y(t)}" y2="${y(t)}" stroke="#4ade80" stroke-dasharray="2 3"/><text x="${W-2}" y="${y(t)-2}" fill="#4ade80" font-size="10" text-anchor="end">T${i+1} ${iN(t)}</text>`).join("")}
+  <path d="${path}" fill="none" stroke="#e2e8f0" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ar${up?1:0})"/><defs><marker id="ar${up?1:0}" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#e2e8f0"/></marker></defs>
+  <text x="138" y="${up?y(s.entry[0])+14:y(s.entry[1])-6}" fill="#facc15" font-size="9.5">${up?"sweep → MSS ↑":"sweep → MSS ↓"}</text></svg>
+  <table><tr><th>Activation</th><td>${iN(s.activation)}</td></tr><tr><th>Confirmation</th><td>${esc(s.confirm)}</td></tr><tr><th>Entry zone</th><td>${iN(s.entry[0])} – ${iN(s.entry[1])}</td></tr><tr><th>Stop loss</th><td class="r">${iN(s.sl)}</td></tr>
+  <tr><th>T1 / T2 / T3</th><td class="g">${s.targets.map(iN).join(" / ")}</td></tr><tr><th>Risk : reward (T1)</th><td><b class="${s.ok?"g":"r"}">${s.rr}</b>${s.ok?"":" (< 1.5 → skip)"}</td></tr><tr><th>Invalidation</th><td>${esc(s.invalid)}</td></tr><tr><th>Status why</th><td>${esc(s.why)}</td></tr></table></div>`; }
+function iSec7(R){ return `<div class="isec"><h3>7 · SCENARIOS (conditional — confirmation இல்லாம entry இல்லை)</h3><div style="display:flex;gap:12px;flex-wrap:wrap">${iScen(R.bear,false)}${iScen(R.bull,true)}</div></div>`; }
+function iSec8(R){ const ic={ok:"✅",fail:"❌",pend:"⏳",na:"⚪",obs:"👁"}; const F=R.final||"", fc=F.includes("BULL")?"#22c55e":F.includes("BEAR")?"#ef4444":F.includes("INVALID")||F.includes("INSUFF")?"#94a3b8":"#eab308";
+  const miss=R.checklist.filter(c=>c.mandatory&&c.status!=="ok");
+  return `<div class="isec"><h3>8 · FINAL EXECUTION CHECKLIST</h3><table><tr><th>#</th><th>Item</th><th></th><th>Value</th><th>Type</th></tr>${R.checklist.map(c=>`<tr><td>${c.n}</td><td>${esc(c.item)}</td><td>${ic[c.status]||c.status}</td><td>${esc(c.value)}</td><td class="${c.mandatory?"y":"m"}">${c.mandatory?"mandatory":"optional"}</td></tr>`).join("")}</table>
+  <div style="margin-top:10px;padding:10px;border:2px solid ${fc};border-radius:10px;background:#020617"><div style="font-size:20px;font-weight:900;color:${fc}">${esc(F)}</div><div>${esc(R.reason||"")}</div><div class="y">➡ Next: ${esc(R.next||"")}</div>
+  ${miss.length?`<div class="m" style="font-size:12px;margin-top:4px">இன்னும் வேண்டியது: ${miss.map(c=>esc(c.item)).join(" · ")}</div>`:""}</div></div>`; }
+function iOpt(R){ const o=R.options; if(!o) return `<div class="isec"><h3>OPTIONS INTELLIGENCE</h3><div class="m">${R.header.kind==="MCX"?"MCX options இந்த module-ல இல்லை":"இது F&O stock இல்லை — options இல்லை"}</div></div>`;
+  return `<div class="isec"><h3>OPTIONS INTELLIGENCE</h3>${o.strike?`<table><tr><th>Side</th><td>${o.side}</td><th>Strike</th><td>${o.strike}</td><th>Expiry</th><td>${esc(o.expiry||"—")} (${o.dte!=null?o.dte+" days":"—"})</td></tr>
+  <tr><th>Premium LTP</th><td>${iN(o.ltp)}</td><th>Lot</th><td>${o.lot||"—"}</td><th>Delta</th><td>${o.delta??"—"}</td></tr><tr><th>Spread</th><td>${o.spread!=null?o.spread+"%":"—"}</td><th>Liquidity risk</th><td>${esc(o.liquidity_risk)}</td><th>Expiry risk</th><td>${esc(o.expiry_risk)}</td></tr></table><div class="m" style="font-size:11px">${esc(o.greeks_note||"")}</div>`:`<div class="m">contract கிடைக்கல ${esc(o.err||"")}</div>`}
+  ${o.call?`<pre style="background:#020617;border:2px solid #22c55e;border-radius:8px;padding:10px;font-size:14px;color:#e5e7eb;margin-top:8px">${esc(o.call.text)}\nBuying Range: ${o.call.buy.map(v=>"₹"+v).join(" – ")}\nTarget: ${(o.call.targets||[]).map(v=>"₹"+v).join(" / ")}\nStoploss: ₹${o.call.sl}</pre><div class="m" style="font-size:11px">${esc(o.call.note)} · paper first</div>`:`<div class="y" style="margin-top:6px">KRT option call இப்போ இல்லை — setup CONFIRMED ஆனா மட்டும் காட்டுவோம் (இப்போ: ${esc(R.final)}).</div>`}</div>`; }
+function iChart(R){ const K=R.k15||[]; if(K.length<5) return ""; const W=Math.min(1240,window.innerWidth-60),H=300, lo=Math.min(...K.map(k=>k[3])), hi=Math.max(...K.map(k=>k[2])), pad=(hi-lo)*.06, L=lo-pad, Hh=hi+pad, y=v=>8+(Hh-v)/(Hh-L)*(H-16), bw=(W-90)/K.length, x=i=>4+i*bw;
+  const O=INT.ov, ln=(v,c,t,d)=>v==null||v<L||v>Hh?"":`<line x1="0" x2="${W-86}" y1="${y(v)}" y2="${y(v)}" stroke="${c}" ${d?'stroke-dasharray="4 3"':""}/><text x="${W-84}" y="${y(v)+3}" fill="${c}" font-size="9.5">${t} ${v}</text>`;
+  let s=K.map((k,i)=>`<line x1="${x(i)+bw/2}" x2="${x(i)+bw/2}" y1="${y(k[2])}" y2="${y(k[3])}" stroke="${k[4]>=k[1]?"#22c55e":"#ef4444"}"/><rect x="${x(i)+1}" y="${y(Math.max(k[1],k[4]))}" width="${Math.max(1,bw-2)}" height="${Math.max(1,Math.abs(y(k[1])-y(k[4])))}" fill="${k[4]>=k[1]?"#22c55e":"#ef4444"}"/>`).join("");
+  if(O.zone) [[R.red,"#ef4444"],[R.yellow,"#eab308"],[R.green,"#22c55e"]].forEach(([z,c])=>{ if(z&&z.hi>=L&&z.lo<=Hh) s=`<rect x="0" y="${y(z.hi)}" width="${W-86}" height="${Math.max(2,y(z.lo)-y(z.hi))}" fill="${c}" opacity=".18"/>`+s; });
+  if(O.vp&&R.vp15) s+=ln(R.vp15.vah,"#22c55e","VAH")+ln(R.vp15.poc,"#facc15","POC")+ln(R.vp15.val,"#ef4444","VAL");
+  if(O.q){ const S=R.session||{}; K.forEach((k,i)=>{ const hm=k[0].slice(11); if((S.quarters||[]).some(q=>q.from===hm&&q.q!=="CLOSE")) s+=`<line x1="${x(i)}" x2="${x(i)}" y1="0" y2="${H}" stroke="#7c3aed" stroke-dasharray="2 4"/><text x="${x(i)+2}" y="${H-3}" fill="#a78bfa" font-size="8.5">${(S.quarters.find(q=>q.from===hm)||{}).q}</text>`; }); if(S.vwap) s+=ln(S.vwap,"#38bdf8","VWAP",1); }
+  if(O.sc){ [R.bull,R.bear].forEach(sc=>{ if(sc&&sc.sl){ s+=ln(sc.sl,"#f87171","SL",1); (sc.targets||[]).slice(0,1).forEach(t=>s+=ln(t,"#4ade80","T1",1)); } }); }
+  const tg=(k,t)=>`<label><input type="checkbox" ${O[k]?"checked":""} onchange="INT.ov.${k}=this.checked;intelRender()"> ${t}</label>`;
+  return `<div class="isec"><h3>15M CHART + OVERLAYS</h3><div class="itool">${tg("vp","Volume profile (VAH/POC/VAL)")}${tg("zone","Confluence zones")}${tg("q","Quarters + VWAP")}${tg("sc","Scenario SL / T1")}</div><svg width="${W}" height="${H}" style="background:#020617;border-radius:8px">${s}</svg><div class="m" style="font-size:11px">கடைசி ${K.length} × 15-min candles · ${esc(K[0][0])} → ${esc(K[K.length-1][0])}</div></div>`; }
+function iConcl(R){ const C=R.conclusion||{}, L=INT.lang, rows=[["big_picture","Big picture"],["what_happened","What happened"],["condition","Current condition"],["zones","Key zones"],["wait_for","What to wait for"],["bull","Bullish scenario"],["bear","Bearish scenario"],["invalid","Invalidation"],["status","Execution status"],["final","Final decision"]];
+  return `<div class="isec"><h3>CONCLUSION (10 points) <span class="itool"><button onclick="INT.lang='ta';intelRender()" ${L==="ta"?'style="background:#7c3aed"':""}>தமிழ்</button><button onclick="INT.lang='en';intelRender()" ${L==="en"?'style="background:#7c3aed"':""}>English</button></span></h3><ol style="margin:0 0 0 18px;font-size:13.5px;line-height:1.6">${rows.map(([k,t])=>`<li><b>${t}:</b> ${esc((C[k]||{})[L]||"—")}</li>`).join("")}</ol></div>`; }
+function intelRender(){ const m=$("intelM"); if(!m) return; const R=INT.R||{};
+  const tool=`<div class="itool" style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;position:sticky;top:0;background:#05070df2;padding:6px 0;z-index:2">
+   <b style="font-size:16px;background:linear-gradient(90deg,#a78bfa,#38bdf8);-webkit-background-clip:text;color:transparent">🧠 KRT AI INTELLIGENCE</b>
+   <input id="intSym" value="${esc(INT.sym||"")}" style="width:120px;background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px;padding:3px 6px" onkeydown="if(event.key==='Enter'){INT.sym=this.value.toUpperCase();intelLoad()}">
+   <button onclick="INT.sym=$('intSym').value.toUpperCase();intelLoad()">🔄 Refresh</button><label><input type="checkbox" ${INT.auto?"checked":""} onchange="intelAuto(this.checked)"> Auto (60s)</label>
+   <label title="historical replay — அந்த நேரம் வரை உள்ள candles மட்டும்">⏪ Replay <input id="intAsof" type="datetime-local" value="${esc(INT.asof)}" style="background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px" onchange="INT.asof=this.value.replace('T',' ');intelLoad()"></label>${INT.asof?`<button onclick="INT.asof='';intelLoad()">● Live</button>`:""}
+   <button onclick="intelCopy()">📋 Copy Telegram</button><button onclick="window.print()">🖨 PDF</button><button onclick="document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen()">⛶</button>
+   <label>🖼 TradingView screenshot <input type="file" accept="image/*" style="display:none" onchange="intelShot(this.files[0])"></label><button onclick="intelClose()" style="margin-left:auto;background:#7f1d1d">✕ Close</button></div>`;
+  if(!R.ok){ m.innerHTML=`<div class="ib">${tool}<div class="isec y">⚠ ${esc(R.msg||R.status||"error")}</div><div id="intShotOut"></div></div>`; return; }
+  const h=R.header, chip=(t,c)=>`<span class="ichip" style="color:${c||"#e5e7eb"}">${t}</span>`, bc=v=>v==="BULL"?"#4ade80":v==="BEAR"?"#f87171":"#facc15";
+  m.innerHTML=`<div class="ib">${tool}
+  <div class="isec" style="border-color:#7c3aed"><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:baseline"><b style="font-size:22px">${esc(h.symbol)}</b><span class="m">${esc(h.exchange)} · ${esc(h.kind)}</span><b style="font-size:22px;color:#38bdf8">${iN(h.price)}</b><span class="m">${esc(h.time)} IST · ${esc(h.fresh)}</span>${R.asof?chip("⏪ REPLAY "+esc(R.asof),"#facc15"):""}</div>
+   <div style="margin-top:6px">${chip("HTF "+h.htf,bc(h.htf))}${chip("LTF "+h.ltf,bc(h.ltf))}${chip("1H VP: "+esc(h.vp1))}${chip("15M VP: "+esc(h.vp15))}${chip(esc(h.pd))}${chip("Quarter "+esc(h.quarter||"—"),"#a78bfa")}${h.kill?chip("⏱ "+esc(h.kill),"#facc15"):""}${chip("➡ "+esc(h.exec),h.exec.includes("BULL")?"#4ade80":h.exec.includes("BEAR")?"#f87171":"#facc15")}</div>
+   <div class="m" style="font-size:11px;margin-top:4px">Volume source: ${esc(h.volume_source)}${R.basis?` · basis ${R.basis}`:""} · ${R.notes.map(esc).join(" · ")} · AI-ஆல் எந்த எண்ணும் உருவாக்கப்படல; auto order இல்லை.</div></div>
+  ${iSec1(R)}${iVP(R.vp1,h.price,"2 · 1H FIXED RANGE VOLUME PROFILE (estimated)")}${iVP(R.vp15,h.price,"3 · 15M FIXED RANGE VOLUME PROFILE (estimated)")}${iSec3(R)}${iSec4(R)}${iSec5(R)}${iSec6(R)}${iSec7(R)}${iSec8(R)}${iOpt(R)}${iChart(R)}${iConcl(R)}
+  <div class="isec"><h3>BACKTEST</h3><b class="y">${esc(R.backtest.status)}</b> — ${esc(R.backtest.why)}</div><div id="intShotOut"></div>
+  <div class="m" style="font-size:11px;text-align:center;padding:10px">Deterministic analysis · score ≠ win % · paper trade first · not investment advice</div></div>`; }
+function intelCopy(){ const t=(INT.R||{}).telegram||""; try{ navigator.clipboard.writeText(t); toast("📋 Telegram text copy ஆச்சு (நீங்களே paste பண்ணுங்க — auto send இல்லை)"); }catch(e){ prompt("Copy:",t); } }
+function intelShot(f){ if(!f) return; const o=$("intShotOut"); if(o) o.innerHTML=`<div class="isec">⏳ screenshot படிக்கிறேன்…</div>`; const rd=new FileReader();
+  rd.onload=async()=>{ const b64=String(rd.result).split(",")[1]; try{ const j=await (await fetch("/api/intel/shot",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({b64,mime:f.type,note:INT.sym||""})})).json();
+    const e=$("intShotOut"); if(e) e.innerHTML=`<div class="isec"><h3>🖼 SCREENSHOT ANALYSIS</h3>${j.ok?`<div class="y" style="font-size:12px">${esc(j.label)}</div><div style="white-space:pre-wrap;font-size:13px;margin-top:6px">${esc(j.text)}</div>`:`<div class="y">${esc(j.msg)}</div>`}</div>`; }catch(err){ const e=$("intShotOut"); if(e) e.innerHTML=`<div class="isec y">⚠ ${esc(String(err))}</div>`; } };
+  rd.readAsDataURL(f); }
+document.addEventListener("keydown",e=>{ if(e.key==="Escape"&&$("intelM")&&$("intelM").style.display!=="none") intelClose(); });
+
 </script>
 </body>
 </html>

@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v212"
+APP_VERSION = "v213"
 EVC = {"t": 0, "d": None}
 
 
@@ -3064,6 +3064,133 @@ def stk_stock(sym):
     out["stock"] = _fa_row(s)
     out["news"] = stk_news(sym, s.get("company"))
     return out
+
+
+INTEL = {"cache": {}, "shot_day": None, "shot_n": 0}
+
+
+def intel_get(sym, asof=None, side_hint=None):
+    """v213 🧠 KRT AI INTELLIGENCE for any NSE stock / index / MCX — all deterministic (krt.intel). Read-only, no orders, no alerts."""
+    from krt import intel as IN, fnoadv as FAm
+    sym = str(sym or "").upper().strip()
+    if not sym:
+        return {"ok": False, "msg": "symbol வேணும்"}
+    key = (sym, asof or "")
+    hit = INTEL["cache"].get(key)
+    if hit and time.time() - hit[0] < (600 if asof else 45):
+        return hit[1]
+    inst = load_inst(ROOT / "data" / "cache")
+    t0 = now_ist().tz_localize(None)
+    kind = "INDEX" if sym in IN.IDX else "MCX" if sym in IN.MCX or sym in WT_MCX else "STOCK"
+    if kind == "STOCK" and sym not in (inst.get("eq") or {}):
+        return {"ok": False, "msg": f"{sym}: NSE equity list-ல இல்லை (spelling?)"}
+    d5 = _wt_frame(sym, t0, inst) if kind != "MCX" or sym in WT_MCX else None
+    if d5 is None and kind == "MCX":
+        f = (inst.get("mcx_fut") or {}).get(sym)
+        if f:
+            d5 = get_angel().candles("MCX", f[0], "FIVE_MINUTE", t0 - pd.Timedelta(days=6), t0)
+            if d5 is not None and len(d5):
+                d5 = d5[d5.index <= t0.floor("5min") - pd.Timedelta(minutes=5)]
+    dd = None
+    try:
+        if kind == "MCX":
+            f = (inst.get("mcx_fut") or {}).get(sym)
+            dd = get_angel().candles("MCX", f[0], "ONE_DAY", t0 - pd.Timedelta(days=400), t0) if f else None
+        else:
+            dd, _ = hist_daily(sym)
+    except Exception:
+        dd = None
+    vol5, basis = None, 0.0
+    if kind == "INDEX":
+        fu = (inst.get("fut") or {}).get(sym)
+        if fu:
+            try:
+                vol5 = get_angel().candles(fu[3], fu[0], "FIVE_MINUTE", t0 - pd.Timedelta(days=9), t0)
+                if vol5 is not None and len(vol5) and d5 is not None and len(d5):
+                    vol5 = vol5[vol5.index <= d5.index[-1]]
+                    common = vol5.index.intersection(d5.index)
+                    if len(common):
+                        basis = float(vol5.loc[common[-1], "close"] - d5.loc[common[-1], "close"])
+            except Exception:
+                vol5 = None
+    if asof:
+        cut = pd.Timestamp(asof)
+        d5 = d5[d5.index <= cut] if d5 is not None else None
+        vol5 = vol5[vol5.index <= cut] if vol5 is not None else None
+        dd = dd[dd.index <= cut.normalize()] if dd is not None else None
+        t0 = cut + pd.Timedelta(minutes=5)
+    oi = None
+    if kind == "INDEX":
+        full = STATE.get("full") or {}
+        ix = next((x for x in full.get("index") or [] if x.get("index") == sym), None)
+        if ix and str(full.get("session") or "")[:10] == str(now_ist().date()):
+            oi = {"support": ix.get("support"), "resistance": ix.get("resistance"), "pcr": ix.get("pcr")}
+    smc_fn = lambda m15: FAm.smc(FAm.with_rs(FAm.frame(m15), None), look=min(160, len(m15)))
+    trend_fn = lambda h1: FAm.trendlines(FAm.frame(h1), look=min(180, len(h1)))
+    R = IN.analyse(sym, d5, dd, t0, vol5=vol5, basis=basis, oi=oi, smc_fn=smc_fn, trend_fn=trend_fn, kind=kind)
+    R["asof"] = asof
+    # options — underlying first, then the contract on its own quote; a KRT call ONLY when the setup is confirmed
+    if R.get("ok") and kind in ("INDEX", "STOCK") and (kind == "INDEX" or sym in set(inst.get("fno") or [])):
+        side = "BULL" if R["header"]["htf"] == "BULL" else "BEAR" if R["header"]["htf"] == "BEAR" else (side_hint.upper() if side_hint else None)
+        sc = R["bull"] if side == "BULL" else R["bear"] if side == "BEAR" else {}
+        opt = {"side": "CE" if side == "BULL" else "PE" if side == "BEAR" else None}
+        if not side:
+            opt["err"] = "HTF mixed — CE / PE பக்கம் முடிவாகல, strike காட்டல"
+        try:
+            if side and sc.get("sl") and sc.get("targets"):
+                pl = pat_option_plan(sym, opt["side"], R["header"]["price"], sc["sl"], sc["targets"][0], near=True)
+                o = (pl or {}).get("sel") or {}
+                if o.get("strike"):
+                    dte = (pd.Timestamp(str(pl.get("expiry"))) - t0.normalize()).days if pl.get("expiry") else None
+                    spr = o.get("spread")
+                    opt.update(strike=o.get("strike"), expiry=pl.get("expiry"), ltp=o.get("ltp"), lot=o.get("lot"), delta=o.get("delta"),
+                               spread=spr, sl=o.get("sl"), targets=o.get("targets"), risk=o.get("risk"), contract=o.get("contract"),
+                               dte=dte, expiry_risk="HIGH (≤ 2 days)" if dte is not None and dte <= 2 else "normal",
+                               liquidity_risk="HIGH (spread > 3 %)" if spr and spr > 3 else "ok" if spr is not None else "—",
+                               greeks_note="delta from the terminal's option model · gamma / theta / vega not loaded")
+                    if "SETUP" in R["final"] and "INVALID" not in R["final"] and o.get("ltp"):
+                        lt = float(o["ltp"])
+                        opt["call"] = {"text": f"{sym} {o.get('strike')} {opt['side']} {pl.get('expiry')}", "buy": [round(lt * 0.985, 2), round(lt * 1.015, 2)],
+                                       "targets": o.get("targets"), "sl": o.get("sl"), "note": "premium targets = delta estimate from the stock plan; risk ≤ ₹2,500/lot planned"}
+        except Exception as e:
+            opt["err"] = f"{type(e).__name__}: {str(e)[:80]}"
+        R["options"] = opt
+    R["telegram"] = IN.telegram_text(R)
+    INTEL["cache"][key] = (time.time(), R)
+    if len(INTEL["cache"]) > 40:
+        for k in sorted(INTEL["cache"], key=lambda k: INTEL["cache"][k][0])[:15]:
+            INTEL["cache"].pop(k, None)
+    return R
+
+
+def intel_shot(b64, mime, note=""):
+    """manual TradingView screenshot → Claude reads what is visible (levels, structure, timeframe). Labelled as an AI read, not data."""
+    import urllib.request
+    key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if not key:
+        return {"ok": False, "msg": "Render → Environment-ல ANTHROPIC_API_KEY வேணும் (screenshot analysis-க்கு மட்டும்)"}
+    day = str(now_ist().date())
+    if INTEL["shot_day"] != day:
+        INTEL.update(shot_day=day, shot_n=0)
+    if INTEL["shot_n"] >= 25:
+        return {"ok": False, "msg": "இன்னைக்கு 25 screenshot limit முடிஞ்சது"}
+    INTEL["shot_n"] += 1
+    sysmsg = ("You read a trading chart screenshot for an Indian trader. Report ONLY what is visible: instrument, timeframe, approximate price, "
+              "swing highs/lows, market structure (HH/HL/LH/LL, BOS/CHoCH), visible zones/levels with prices, volume profile if drawn, and two conditional "
+              "scenarios (bullish and bearish) with activation, invalidation and targets taken from visible levels. Say clearly when something is not visible. "
+              "Never promise outcomes. Answer in Tamil (simple) followed by a short English summary.")
+    body = {"model": os.environ.get("AGENT_MODEL", "claude-sonnet-5-5"), "max_tokens": 1800, "system": sysmsg,
+            "messages": [{"role": "user", "content": [{"type": "image", "source": {"type": "base64", "media_type": mime or "image/png", "data": b64}},
+                                                      {"type": "text", "text": "Analyse this chart." + (f" Note: {note[:300]}" if note else "")}]}]}
+    req = urllib.request.Request(os.environ.get("FABLE_API_URL", "https://api.anthropic.com/v1/messages"), data=json.dumps(body).encode(), method="POST",
+                                 headers={"content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            res = json.loads(r.read().decode())
+    except Exception as e:
+        return {"ok": False, "msg": f"AI call failed: {type(e).__name__}"}
+    txt = "".join(b_.get("text", "") for b_ in res.get("content") or [] if b_.get("type") == "text").strip()
+    return {"ok": True, "text": txt or "பதில் இல்லை", "label": "🤖 AI read of your screenshot — numbers come from the image, verify on the live chart"}
 
 
 def hist_daily(sym):
@@ -9640,6 +9767,14 @@ class H(BaseHTTPRequestHandler):
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": str(e)[:150]}))
             return self._send(404, _json({"ok": False}))
+        if self.path.startswith("/api/intel"):            # 🧠 v213 KRT AI INTELLIGENCE (read-only)
+            from urllib.parse import urlparse, parse_qs
+            qq = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            try:
+                return self._send(200, _json(intel_get(qq.get("sym"), qq.get("asof") or None, qq.get("side"))))
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(200, _json({"ok": False, "msg": f"intel: {type(e).__name__} {str(e)[:140]}"}))
         if self.path.startswith("/api/stocks"):          # 📈 v211 Stocks (holding) — read-only, no alerts
             from urllib.parse import urlparse, parse_qs
             qq = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -10028,6 +10163,11 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             return self._send(400, _json({"ok": False, "msg": "தவறான request"}))
 
+        if self.path == "/api/intel/shot":              # 🧠 v213 manual TradingView screenshot → AI read (labelled)
+            try:
+                return self._send(200, _json(intel_shot(str(d.get("b64") or ""), str(d.get("mime") or "image/png"), str(d.get("note") or ""))))
+            except Exception as e:
+                return self._send(200, _json({"ok": False, "msg": f"shot: {type(e).__name__}"}))
         if self.path == "/api/spider/ask":              # 🕸 "ஸ்பைடர், …" — deterministic Tamil answer from the live state
             try:
                 from krt import spider as _SP
