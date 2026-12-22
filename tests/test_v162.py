@@ -39,11 +39,9 @@ def test_ai_pick_shows_time():
 def test_interactive_skips_priority_wait():
     from krt.angel_api import Angel as AngelClient
     ag = AngelClient.__new__(AngelClient)
-    ag._prio, ag._prio_t = -1, time.time()                # some background thread holds priority
-    t0 = time.time()
-    with ag.interactive():
-        ag._yield()
-    assert time.time() - t0 < 0.5
+    with ag.interactive():                                # v225: interactive = the "user" turn in every endpoint queue
+        assert ag._priority() == "user"
+    assert ag._priority() == "normal"
     src = (ROOT / "server.py").read_text()
     assert src.count("with _interactive():") >= 3
 

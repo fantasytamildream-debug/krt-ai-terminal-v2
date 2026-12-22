@@ -1766,7 +1766,7 @@ function bellOpen(id){
 document.addEventListener("click",e=>{ const b=$("bellBox"); if(b&&!b.hidden&&!e.target.closest("#bellBox")&&!e.target.closest("#bellBtn")) { b.hidden=true; } });
 function oldScan(s){
   const f=s?.full, today=String(s?.now||"").slice(0,10);
-  return !!(s?.market_open && f && (f.restored || s.full_error || (today && f.session!==today)));
+  return !!(s?.market_open && f && (f.restored || (today && f.session!==today)));   // v226: one failed rescan no longer blanks today's valid scan
 }
 function scanProgress(s){
   if(s.full_running) return "Deep scan · "+(s.progress||"…");
@@ -6511,7 +6511,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v225";
+const APPV="v226";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

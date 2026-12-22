@@ -15,6 +15,9 @@ SRC = (ROOT / "server.py").read_text()
 
 def test_holding_fetch_survives_high_memory(monkeypatch):
     class AG:
+        def paused(self, kind='candle'):
+            return 0
+
         n = 0
 
         def candles(self, ex, tok, iv, a, b):
@@ -105,4 +108,4 @@ def test_ui_moves_and_patterns():
 
 
 def test_version():
-    assert 'APP_VERSION = "v1' in SRC and 'const APPV="v1' in HTML
+    assert 'APP_VERSION = "v' in SRC and 'const APPV="v' in HTML

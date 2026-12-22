@@ -19,7 +19,7 @@ def test_newer_bars_win_over_older_snapshot(monkeypatch):
 def test_angel_block_backoff_grows():
     from krt import angel_api as AA
     src = open(AA.__file__, encoding="utf-8").read()
-    assert "min(60, 4 * (2 ** min(n_ - 1, 4)))" in src and "while cd > 0:" in src
+    assert "delay = min(120, base * (2 ** (lane.streak - 1)))" in src          # v225 lanes: 15/30/60/120 s candle pause
 
 
 def test_py_converter():
@@ -47,7 +47,7 @@ def test_fa_restore_from_github_copy(monkeypatch, tmp_path):
 
 def test_status_build_marks_interactive():
     src = open(os.path.join(os.path.dirname(__file__), "..", "server.py"), encoding="utf-8").read()
-    assert "_iag._TL.on = True" in src and "_iag._TL.on = False" in src
+    assert "_iag._TL.fast = True" in src and "_iag._TL.fast = False" in src      # v225: status = fast turn, not the user reserve
 
 
 def test_v221_removed_features():

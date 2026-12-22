@@ -7,41 +7,34 @@ from krt import fullscan as FS
 
 
 def test_candle_limiter_waits_when_window_full(monkeypatch):
+    """v225: a full window never parks a worker — the call is refused at once (caller retries next cycle)."""
+    import pytest
     ag = AA.Angel.__new__(AA.Angel)
     ag._lk = threading.Lock()
     ag.CANDLE_PER_MIN = 3
-    slept = []
-    monkeypatch.setattr(AA.time, "sleep", lambda s: slept.append(s))
     for _ in range(3):
+        ag._lane("candle").next_start = 0
         ag._candle_slot()
-    assert not slept                       # 3 வரை உடனே
-    ag._candle_slot()                      # 4-வது → காத்திருக்கணும்
-    assert slept == [30]                   # window 60s → max 30s ஒரே தடவை காத்திருப்பு
-    assert getattr(ag, "rate_waits", 0) == 1
+    ag._lane("candle").next_start = 0
+    with pytest.raises(RuntimeError):
+        ag._candle_slot()
+    assert ag._lane("candle").deferred == 1
 
 
 def test_rate_error_backoff_escalates(monkeypatch):
+    """v225: a rate-limit answer pauses that endpoint (15 s candle, doubling) and is never retried at once."""
+    import pytest
     ag = AA.Angel.__new__(AA.Angel)
-    ag._lk, ag._last = threading.Lock(), 0
+    ag._lk = threading.Lock()
     ag.ensure = lambda: None
-    ag._yield = lambda: None
-    monkeypatch.setattr(AA.time, "sleep", lambda s: None)
-    cools = []
-    n = {"i": 0}
-
+    ag.api = object()
     def fn():
-        n["i"] += 1
-        cools.append(round(getattr(ag, "_cool", 0) - time.time()))
-        if n["i"] < 3:
-            raise Exception("Couldn't parse the JSON response received from the server: b'Access denied because of exceeding access rate'")
-        return {"status": True, "data": []}
-    ag._TL.on = True                                 # v220: interactive = short waits (background waits the full cool-down)
-    try:
-        assert ag._call(fn)["status"]
-    finally:
-        ag._TL.on = False
-    assert n["i"] == 3 and ag.rate_hits == 2
-    assert ag._hit_n == 2 and ag._cool - time.time() >= 6      # 4 s → 8 s (v220 escalation)
+        raise Exception("Couldn't parse the JSON response received from the server: b'Access denied because of exceeding access rate'")
+    with pytest.raises(RuntimeError):
+        ag._call(fn, kind="candle")
+    assert ag.rate_hits == 1 and ag.blocks_by == {"candle": 1} and ag.paused("candle") >= 14
+    ag._block("candle")
+    assert ag.paused("candle") >= 29                   # repeated block → longer pause
 
 
 def test_swing_off():
@@ -131,4 +124,4 @@ def test_daily_levels_saved_every_40(monkeypatch):
             return df.copy()
     names = [f"S{i}" for i in range(100)]
     FS.ensure_daily(Ag(), {"eq": {n: n for n in names}}, names, pd.Timestamp("2026-11-06"), lambda m: None)
-    assert saves == [20, 40, 60, 80] and len(FS.C["bars"]) == 100                   # இடையிலேயே save ஆகுது
+    assert saves == [20, 40, 60, 80, 100] and len(FS.C["bars"]) == 100            # v225: + the tail save                   # இடையிலேயே save ஆகுது
