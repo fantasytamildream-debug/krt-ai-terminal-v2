@@ -75,7 +75,7 @@ STATE = {"scanning": False, "result": None, "error": None, "last_run": None, "sl
          "full": None, "full_error": None, "full_running": False, "full_last": None, "progress": "", "fslot": None}
 ANGEL = None
 LOCK = threading.Lock()
-API_LOCK = threading.Lock()  # Chartink scan + full scan ஒரே நேரத்தில் Angel API-ஐ அடிக்கக்கூடாது (rate limit)
+# v225: Angel.shared() schedules every SDK attempt. No scan-wide API lock.
 
 
 def _nan_safe(o):
@@ -104,8 +104,9 @@ def do_scan(at=None):
     try:
         if not angel_configured():
             raise RuntimeError("Angel One connect ஆகவில்லை — demo data காட்டப்படாது")
-        with API_LOCK:
-            res = run_scan("angel", at or None)
+        if get_angel().paused("candle"):
+            raise RuntimeError("Angel candles paused · Chartink deferred")
+        res = run_scan("angel", at or None)
         STATE.update(result=res, error=None)
     except Exception as e:
         traceback.print_exc()
@@ -117,25 +118,22 @@ def do_scan(at=None):
 
 
 def do_full():
-    global ANGEL
     with LOCK:
         if STATE["full_running"]:
             return False
-        STATE["full_running"] = True
+        STATE.update(full_running=True, progress="Live quotes", full_error=None)
     try:
         if not angel_configured():
             raise RuntimeError("Angel One connect ஆகவில்லை — Render Environment-ல் ANGEL_API_KEY, ANGEL_CLIENT_ID, ANGEL_MPIN, ANGEL_TOTP_SECRET வேண்டும்")
-        for _ in range(60):                     # 👑 Goki 15-min scan ஓடிக்கிட்டிருந்தா அது முடியட்டும் (max 2 நிமிடம்)
-            if not GOKI_RUN.get("running"):
-                break
-            STATE["progress"] = "👑 Goki scan முடியட்டும் — deep scan காத்திருக்கு…"
-            time.sleep(2)
-        from krt.angel_api import Angel
         from krt.fullscan import run_full
-        ANGEL = ANGEL or Angel()
-        with API_LOCK:
-            res = run_full(ANGEL, lambda m: STATE.update(progress=m))
+        ag = get_angel()
+        # Preserve Goki priority without freezing all other scans for 120s.
+        with ag.deep_scan():
+            sources = tuple(d for d in (HD.get("daily"), PTD.get("d")) if d)
+            res = run_full(ag, lambda m: STATE.update(progress=m), daily_sources=sources)
         old = STATE.get("full") or {}
+        if old.get("session") != res.get("session"):
+            old = {}
         if old.get("goki") and not res.get("goki"):
             res["goki"] = old["goki"]            # 👑 Goki radar — 15-min loop, deep scan அழிக்கக்கூடாது
         if old.get("power") and not res.get("power"):
@@ -145,7 +143,7 @@ def do_full():
                 compute_all_rounder(res)
             except Exception:
                 pass
-        STATE.update(full=res, full_error=None)
+        STATE.update(full=res, full_error=None, full_last=str(now_ist()))
         mem_guard("deep scan")                                 # v112: return the scan's pandas memory to the OS
         try:
             from krt.store import SNAP
@@ -162,7 +160,7 @@ def do_full():
         traceback.print_exc()
         STATE["full_error"] = str(e)
     finally:
-        STATE.update(full_last=str(now_ist()), full_running=False, progress="")
+        STATE.update(full_running=False, progress="")
     return True
 
 
@@ -222,7 +220,7 @@ def chart_once(t):
     from krt.angel_api import Angel
     from krt.instruments import load as load_inst
     from krt.store import STORE as _ST
-    ANGEL = ANGEL or Angel()
+    ANGEL = ANGEL or Angel.shared()
     full = STATE.get("full") or {}
     extra = []
     for src, rows in (("👑 Money Machine", (full.get("money") or {}).get("picks") or []), ("🟠 Strong Break", [r for r in (full.get("strong") or {}).get("rows") or [] if r.get("strong")]),
@@ -407,7 +405,7 @@ def mcx_loop():
             done = t
             from krt.angel_api import Angel
             from krt.instruments import load as load_inst
-            ANGEL = ANGEL or Angel()
+            ANGEL = ANGEL or Angel.shared()
             CM.run_once(ANGEL, load_inst(ROOT / "data" / "cache"), t)
             try:
                 from krt import mannan as MN
@@ -439,7 +437,7 @@ def v4_run_once(t=None, mo=None):
         v4.STATE["prog"] = "Angel login…"
         from krt.angel_api import Angel
         from krt.instruments import load as load_inst
-        ANGEL = ANGEL or Angel()
+        ANGEL = ANGEL or Angel.shared()
         v4.STATE["prog"] = "Instrument master…"
         inst = load_inst(ROOT / "data" / "cache")
         sig = v4.scan(ANGEL, inst, STATE.get("full"), t, live=mo)
@@ -464,7 +462,7 @@ def v4_backtest(days):
         v4.STATE.update(bt_running=True, bt_prog="")
         from krt.angel_api import Angel
         from krt.instruments import load as load_inst
-        ANGEL = ANGEL or Angel()
+        ANGEL = ANGEL or Angel.shared()
         inst = load_inst(ROOT / "data" / "cache")
         v4.STATE["bt"] = v4.backtest(ANGEL, inst, days=days, progress=lambda m: v4.STATE.update(bt_prog=m))
     except Exception as e:
@@ -500,7 +498,7 @@ def bigvol_loop():
             pri += [c["symbol"] for c in (_S.load().get("calls") or {}).values() if c.get("date") == day and c.get("status") in _OP
                     and c.get("exch") != "MCX" and c["symbol"] not in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY")][:8]
             global ANGEL
-            ANGEL = ANGEL or Angel()
+            ANGEL = ANGEL or Angel.shared()
             inst_ = load_inst(ROOT / "data" / "cache")
             t0 = t.tz_localize(None) if getattr(t, "tzinfo", None) else t
             BV.sweep(ANGEL, inst_, t0, list(dict.fromkeys(pri)), _b, mcx_only=not nse)
@@ -583,7 +581,7 @@ def smc_run(t):
     from krt.angel_api import Angel
     from krt.instruments import load as load_inst
     from krt.calls import STORE as _S, CALLS_LOCK as _CL
-    ANGEL = ANGEL or Angel()
+    ANGEL = ANGEL or Angel.shared()
     inst = load_inst(ROOT / "data" / "cache")
     t0 = t.tz_localize(None) if getattr(t, "tzinfo", None) else t
     syms = ["NIFTY", "BANKNIFTY"]
@@ -672,7 +670,7 @@ def early_loop():
             from krt.angel_api import Angel
             from krt.instruments import load as load_inst
             from krt.notify import both as _b
-            ANGEL = ANGEL or Angel()
+            ANGEL = ANGEL or Angel.shared()
             t0 = t.tz_localize(None) if getattr(t, "tzinfo", None) else t
             try:
                 from krt import crash as _CRm
@@ -696,11 +694,11 @@ def paper_fast_loop():
         try:
             t = now_ist()
             from krt import commodity as CM
-            if not angel_configured() or not (market_open(t) or CM.mcx_open(t)) or GOKI_RUN.get("running"):
+            if not angel_configured() or not (market_open(t) or CM.mcx_open(t)):
                 continue
             from krt.angel_api import Angel
             from krt.calls import fast_track
-            ANGEL = ANGEL or Angel()
+            ANGEL = ANGEL or Angel.shared()
             fast_track(ANGEL, pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None).floor("s"))
         except Exception:
             traceback.print_exc()
@@ -717,8 +715,10 @@ def ticker():
                 continue
             from krt.angel_api import Angel
             from krt.fullscan import fast_tick
-            ANGEL = ANGEL or Angel()
-            STATE["full"] = fast_tick(ANGEL, STATE["full"])
+            ANGEL = ANGEL or Angel.shared()
+            # fast_tick mutates its argument. Never reassign an old reference
+            # over a newer scan that finished while this tick waited on Angel.
+            fast_tick(ANGEL, STATE["full"])
         except Exception:
             traceback.print_exc()
 
@@ -787,7 +787,7 @@ def gu_loop():
             if not C.get("bars"):
                 GU["err"] = "Daily data இன்னும் load ஆகவில்லை (deep scan முடிய காத்திருக்கிறது)"
                 continue
-            ANGEL = ANGEL or Angel()
+            ANGEL = ANGEL or Angel.shared()
             inst = load_inst(ROOT / "data" / "cache")
             ltp_of = {}
             mins = t.hour * 60 + t.minute
@@ -840,7 +840,7 @@ def news_loop():
                 if angel_configured() and market_open(now_ist()):
                     from krt.angel_api import Angel
                     from krt.instruments import load as load_inst
-                    ANGEL = ANGEL or Angel()
+                    ANGEL = ANGEL or Angel.shared()
                     ag_ = ANGEL
                 from krt.notify import both as _both
                 NR.run(ag_, load_inst(ROOT / "data" / "cache") if ag_ else {}, c["items"], now_ist(), _both, STATE.get("full"))
@@ -872,13 +872,13 @@ def power_loop():
             done = slot
             from krt.angel_api import Angel
             from krt.fullscan import run_power
-            ANGEL = ANGEL or Angel()
+            ANGEL = ANGEL or Angel.shared()
             STATE["full"] = run_power(ANGEL, STATE["full"])
         except Exception:
             traceback.print_exc()
 
 
-APP_VERSION = "v224"
+APP_VERSION = "v225"
 EVC = {"t": 0, "d": None}
 
 
@@ -1483,7 +1483,7 @@ def behav_loop():
                 continue
             t = now_ist()
             from krt.angel_api import Angel
-            ANGEL = ANGEL or Angel()
+            ANGEL = ANGEL or Angel.shared()
             hm = t.hour * 60 + t.minute
             stale = BH.M["built"] is not None and not BH.M.get("fresh") and time.time() - BHC.get("tried", 0) > 1200
             need = BH.M["built"] is None or stale or (t.weekday() < 5 and hm >= 15 * 60 + 40 and built_day != str(t.date()))
@@ -2061,13 +2061,18 @@ def holding_fetch(t):
     HD["total"] = len(names)
     ag = get_angel()
     t0 = t
+    if ag.paused("candle"):
+        return False
     n_ = ag.candles("NSE", INDEX_SPOT["NIFTY"][1], "ONE_DAY", t0 - pd.Timedelta(days=560), t0)
     if n_ is not None and len(n_):
         n_.index = n_.index.normalize()
         HD["nifty"] = n_
     got = 0
     for i, s_ in enumerate(names):
-        if s_ in HD["daily"] and HD.get("fetch_part") == want:
+        if ag.paused("candle"):
+            break
+        if (s_ in HD["daily"] and HD.get("fetch_part") == want
+                and not HD["daily"][s_].empty and str(HD["daily"][s_].index[-1].date()) >= want):
             got += 1
             continue                                   # v177: already fetched this session (resume after a pause)
         if mem_high():                                 # v177: was `break` → only 1 stock fetched, day marked done, holding + patterns empty
@@ -2299,6 +2304,8 @@ def pt_daily_loader():
                 PTD["t"] = time.time()
             except Exception:
                 PTD["d"] = {}
+        if ANGEL and ANGEL.paused("candle"):
+            return
         if len(HD["daily"]) >= 50 or (PTD["d"] and time.time() - PTD["t"] < 14 * 3600 and len(PTD["d"]) >= 100) or not angel_configured():
             return
         inst = load_inst(ROOT / "data" / "cache")
@@ -2307,6 +2314,8 @@ def pt_daily_loader():
         t0 = now_ist().tz_localize(None)
         got = dict(PTD["d"])
         for i, s_ in enumerate(syms):
+            if get_angel().paused("candle"):
+                break
             if s_ in got and len(got[s_]) >= 120:
                 continue
             try:
@@ -3411,7 +3420,9 @@ def hist_daily(sym):
         df = None
     if (df is None or len(df) < 120) and angel_configured():
         inst = None
-        for attempt in range(3):                       # Angel rate limit → retry with a short back-off
+        for attempt in range(3):
+            if get_angel().paused("candle"):
+                break
             try:
                 inst = inst or load_inst(ROOT / "data" / "cache")
                 ex, tok = INDEX_SPOT[sym] if sym in INDEX_SPOT else ("NSE", (inst.get("eq") or {}).get(sym))
@@ -5340,7 +5351,7 @@ def trident_loop():
             global ANGEL
             if ANGEL is None:
                 from krt.angel_api import Angel
-                ANGEL = Angel()
+                ANGEL = Angel.shared()
             t = now_ist()
             nse = market_open(t)
             full = STATE.get("full") or {}
@@ -8981,7 +8992,7 @@ def dsk_state():
 def get_angel():
     global ANGEL
     from krt.angel_api import Angel
-    ANGEL = ANGEL or Angel()
+    ANGEL = ANGEL or Angel.shared()
     return ANGEL
 
 
@@ -9214,21 +9225,18 @@ def speed_state():
     try:
         ag = ANGEL
         if ag is not None:
-            win = getattr(ag, "_cwin", None) or []
-            now_ = time.time()
-            out["angel_min"] = sum(1 for x in list(win) if now_ - x <= 60)
-            out["angel_cap"] = getattr(ag, "CANDLE_PER_MIN", None)
-            out["angel_waits"] = getattr(ag, "rate_waits", 0)
-            out["angel_hour"] = ag.hour_used() if hasattr(ag, "hour_used") else None
-            out["angel_hour_cap"] = getattr(ag, "CANDLE_PER_HOUR", None)
-            out["angel_blocks"] = getattr(ag, "rate_hits", 0)
-            out["blocks_by"] = dict(getattr(ag, "blocks_by", {}) or {})
-            out["last_block_kind"] = getattr(ag, "last_block_kind", None)
-            if hasattr(ag, "quote_used"):
-                out["quote_min"], out["quote_hour"] = ag.quote_used(60), ag.quote_used(3600)
-            out["angel_last_block"] = getattr(ag, "last_block", None)
-            cd_ = getattr(ag, "_cool", 0) - time.time()
-            out["angel_cooling"] = round(cd_) if cd_ > 0 else 0
+            diag = ag.diagnostics()
+            c, q = diag["candle"], diag["quote"]
+            out.update(angel_min=c["minute"], angel_hour=c["hour"], angel_cap=ag.CANDLE_PER_MIN,
+                       angel_hour_cap=ag.CANDLE_PER_HOUR, angel_reserve=ag.HOUR_RESERVE,
+                       angel_waits=c["deferred"], angel_cooling=c["pause"],
+                       quote_min=q["minute"], quote_hour=q["hour"],
+                       quote_cap=ag.QUOTE_PER_MIN, quote_hour_cap=ag.QUOTE_PER_HOUR,
+                       quote_cooling=q["pause"], endpoints=diag,
+                       angel_blocks=getattr(ag, "rate_hits", 0),
+                       blocks_by=dict(getattr(ag, "blocks_by", {})),
+                       last_block_kind=getattr(ag, "last_block_kind", None),
+                       angel_last_block=getattr(ag, "last_block", None))
     except Exception:
         pass
     out.update({k: SPEED[k] for k in ("cpu_pct", "throttled_pct")})
@@ -9242,12 +9250,11 @@ def speed_state():
         tips.append(f"CPU {out['cpu_pct']}% — server-ஓட CPU ({out['cpu_limit']} core) முழுசா busy")
     if (out.get("throttled_pct") or 0) >= 30:
         tips.append(f"CPU throttled {out['throttled_pct']}% நேரம் — Render plan-ஓட CPU limit தான் தடை")
-    if out.get("angel_cap") and out.get("angel_min", 0) >= out["angel_cap"] * 0.9:
-        tips.append("Angel candle limit நிரம்பியிருக்கு — scans வரிசையில நிக்குது")
-    if out.get("angel_cooling"):
-        tips.append(f"Angel இப்போ block பண்ணியிருக்கு ({out.get('last_block_kind') or '?'}) — {out['angel_cooling']} s காத்திருக்கு · கடைசி block {out.get('angel_last_block')}")
-    if out.get("angel_hour") and out["angel_hour"] >= 3500:
-        tips.append(f"Angel மணிநேர candle limit {out['angel_hour']}/5000 — பெரிய builds நிறுத்தி வைக்கப்பட்டது")
+    for kind, label in (("candle", "Candles"), ("quote", "Quotes"), ("other", "OI")):
+        ep = (out.get("endpoints") or {}).get(kind) or {}
+        if ep.get("pause"):
+            why = {"budget": "local limit", "rate": "Angel rate limit", "403": "Angel HTTP 403"}.get(ep["reason"], "wait")
+            tips.append(f"{label} · {why} · {ep['pause']} s pause")
     if (out.get("status_ms") or 0) > 2500:
         tips.append(f"page data build {out['status_ms']} ms — slow sections: {', '.join(out.get('slow') or [])[:160]}")
     out["tips"] = tips
@@ -9649,7 +9656,7 @@ def prebreak_loop():
             from krt import ailab as AL
             from krt.angel_api import Angel
             from krt.instruments import load as load_inst
-            ANGEL = ANGEL or Angel()
+            ANGEL = ANGEL or Angel.shared()
             _step("prebreak", lambda: AL.prebreak_run(ANGEL, load_inst(ROOT / "data" / "cache"), t, STATE.get("full") or {}))
             from krt.calls import STORE as _S0                # v105: every step isolated — one failure no longer skips the rest
             inst_ = load_inst(ROOT / "data" / "cache")
@@ -9721,11 +9728,11 @@ def tick_loop():
             t = now_ist()
             from krt import commodity as CM
             nse, mcx = market_open(t), CM.mcx_open(t)
-            if not angel_configured() or not (nse or mcx) or GOKI_RUN.get("running"):
+            if not angel_configured() or not (nse or mcx):
                 continue
             from krt.angel_api import Angel
             from krt.instruments import INDEX_SPOT, load as load_inst
-            ANGEL = ANGEL or Angel()
+            ANGEL = ANGEL or Angel.shared()
             req, names = {}, {}
             if nse:
                 for n, (ex, tok) in INDEX_SPOT.items():
@@ -9747,7 +9754,11 @@ def tick_loop():
                         req.setdefault(ex, []).extend(tks)
                 except Exception:
                     pass
-            qs = ANGEL.quotes(req) if req else {}
+            with ANGEL.priority():
+                qs = ANGEL.quotes(req) if req else {}
+            if not qs or (nse and not (qs.get(INDEX_SPOT["NIFTY"][1]) or {}).get("ltp")):
+                TICK["err"] = "Quote pending · last tick retained"
+                continue
             if nse:
                 try:
                     FPM.feed(qs, t)
@@ -9805,7 +9816,7 @@ def mannan_loop():
                 try:
                     from krt import mannan as MN
                     from krt.angel_api import Angel
-                    ANGEL = ANGEL or Angel()
+                    ANGEL = ANGEL or Angel.shared()
                     MN.track_setups(ANGEL, t)
                 except Exception:
                     traceback.print_exc()
@@ -9821,7 +9832,7 @@ def mannan_loop():
             from krt.angel_api import Angel
             from krt.instruments import load as load_inst
             from krt import fullscan as FS
-            ANGEL = ANGEL or Angel()
+            ANGEL = ANGEL or Angel.shared()
             inst = load_inst(ROOT / "data" / "cache")
             full = STATE.get("full") or {}
             for seg, fn in (("IDX", lambda: MN.run_index(ANGEL, inst, full, t)),
@@ -9912,11 +9923,11 @@ def elite_loop():
             done = slot
             from krt.angel_api import Angel
             from krt.fullscan import run_elite_fast
-            ANGEL = ANGEL or Angel()
+            ANGEL = ANGEL or Angel.shared()
             t0_ = time.time()
             GOKI_RUN.update(running=True, start=real_hms())
             try:
-                with ANGEL.priority():          # 👑 Goki முதலில் — deep scan / V4 / chart loops காத்திருக்கும்
+                with ANGEL.priority():          # Goki gets a priority turn, other queues keep moving
                     new_ = run_elite_fast(ANGEL, STATE["full"])
             finally:
                 GOKI_RUN.update(running=False, done=real_hms(), secs=round(time.time() - t0_))
@@ -10424,7 +10435,7 @@ class H(BaseHTTPRequestHandler):
               STB.update(start=time.time(), tid=threading.get_ident(), where=None)
               _iag = ANGEL if (ANGEL is not None and hasattr(ANGEL, "_TL")) else None
               if _iag is not None:
-                  _iag._TL.on = True                    # v220: page build = the user is waiting → never queue behind background scans
+                  _iag._TL.fast = True                  # status polling must not consume the interactive chart reserve
               if time.time() - STC["t"] >= 3 or not STC["b"]:
                 cfg = load_settings().get("chartink", {})
                 full_ = STATE.get("full")
@@ -10481,7 +10492,7 @@ class H(BaseHTTPRequestHandler):
             finally:
                 try:
                     if _iag is not None:
-                        _iag._TL.on = False
+                        _iag._TL.fast = False
                 except Exception:
                     pass
                 STB.update(start=None, where=None)
@@ -10641,7 +10652,7 @@ class H(BaseHTTPRequestHandler):
             ltp = d.get("ltp")
             try:
                 from krt.angel_api import Angel
-                ANGEL = ANGEL or Angel()
+                ANGEL = ANGEL or Angel.shared()
                 q = ANGEL.quotes({d.get("exch") or "NFO": [str(d.get("token"))]}).get(str(d.get("token"))) or {}
                 ltp = float(q.get("ltp") or 0) or ltp
             except Exception:
@@ -10690,7 +10701,7 @@ class H(BaseHTTPRequestHandler):
                     from krt import commodity as CM
                     from krt.angel_api import Angel
                     from krt.instruments import load as load_inst
-                    ANGEL = ANGEL or Angel()
+                    ANGEL = ANGEL or Angel.shared()
                     CM.run_once(ANGEL, load_inst(ROOT / "data" / "cache"), pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None).floor("1min"))
                 except Exception as e:
                     MCXE["err"] = str(e)[:200]
@@ -10702,7 +10713,7 @@ class H(BaseHTTPRequestHandler):
             ltp = c_.get("ltp")
             try:
                 from krt.angel_api import Angel
-                ANGEL = ANGEL or Angel()
+                ANGEL = ANGEL or Angel.shared()
                 q = ANGEL.quotes({c_.get("exch") or "NFO": [str(c_.get("token"))]}).get(str(c_.get("token"))) or {}
                 ltp = float(q.get("ltp") or 0) or ltp
             except Exception:
@@ -10842,6 +10853,9 @@ if __name__ == "__main__":
     def _ptd_loop():
         time.sleep(60)
         while True:
+            if STATE.get("full_running") or (ANGEL and ANGEL.paused("candle")):
+                time.sleep(30)
+                continue
             pt_daily_loader()
             time.sleep(1800)
     threading.Thread(target=_ptd_loop, daemon=True, name="pt-daily").start()

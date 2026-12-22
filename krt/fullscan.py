@@ -69,28 +69,68 @@ def _save_bars():
         pass
 
 
-def ensure_daily(ag, inst, names, session, prog):
+def _paused(ag):
+    check = getattr(ag, "paused", None)
+    return check("candle") if check else 0
+
+
+def _ready(name):
+    return bool(C["levels"].get(name) and (C.get("bars") or {}).get(name))
+
+
+def _from_history(sources, name, start, session):
+    """Reuse a longer Angel daily series only when the completed slice is current.
+    A holiday or uncertain range falls back to the usual broker request."""
+    for source in sources:
+        df = source.get(name)
+        if df is None or df.empty or not isinstance(df.index, pd.DatetimeIndex):
+            continue
+        if df.index.tz is not None or not df.index.is_monotonic_increasing:
+            continue
+        if not all(k in df for k in ("open", "high", "low", "close", "volume")):
+            continue
+        past = df[(df.index >= start) & (df.index < session)]
+        if (len(past) < 250 or past.index[0] > start + pd.Timedelta(days=7)
+                or past.index[-1].normalize() != session - pd.offsets.BDay(1)
+                or past.index.normalize().has_duplicates or past.isna().any().any()):
+            continue
+        return past.astype(float).copy()
+    return None
+
+
+def ensure_daily(ag, inst, names, session, prog, sources=()):
     if C["session"] != session:
-        C.update(session=session, levels={}, avgvol={}, swings={}, nifty_daily=None, feat={}, bars={}, first_seen={})
-    if C["nifty_daily"] is None:
-        df = ag.candles("NSE", INDEX_SPOT["NIFTY"][1], "ONE_DAY", session - pd.Timedelta(days=200), session)
-        if not df.empty:
-            df.index = df.index.normalize()
-        C["nifty_daily"] = df
-    todo = [n for n in names if n not in C["levels"] or n not in C.setdefault("bars", {})]
+        C.update(session=session, levels={}, avgvol={}, swings={}, nifty_daily=None, feat={}, bars={}, first_seen={}, hl52={})
+    if C["nifty_daily"] is None or C["nifty_daily"].empty:
+        if not _paused(ag):
+            df = ag.candles("NSE", INDEX_SPOT["NIFTY"][1], "ONE_DAY", session - pd.Timedelta(days=200), session)
+            if not df.empty:
+                df.index = df.index.normalize()
+                C["nifty_daily"] = df
+    todo = [n for n in names if not _ready(n)]
     start, end = session - pd.Timedelta(days=420), session + pd.Timedelta(hours=9)
-    for i, n in enumerate(todo):
-        if i % 10 == 0:
-            prog(f"Daily levels {i}/{len(todo)}")
-        if i and i % 20 == 0:               # v90: 40 → v220: 20-க்கு ஒருமுறை GitHub-ல் save — Render restart ஆனாலும் 0-ல் இருந்து இல்லை
-            _save_bars()
+    ready, added, reused = len(names) - len(todo), 0, 0
+    for n in todo:
+        prog(f"Daily levels {ready+added}/{len(names)} · {n}")
         tok = inst["eq"].get(n)
-        df = ag.candles("NSE", tok, "ONE_DAY", start, end) if tok else pd.DataFrame()
+        if not tok:
+            continue
+        df = _from_history(sources, n, start, session)
+        if df is None:
+            if _paused(ag):
+                if not sources:
+                    break
+                continue
+            df = ag.candles("NSE", tok, "ONE_DAY", start, end)
+        else:
+            reused += 1
         if df.empty:
-            C["levels"][n] = None
             continue
         df.index = df.index.normalize()
-        C["levels"][n] = completed_levels(df, session)
+        levels = completed_levels(df, session)
+        if not levels:
+            continue
+        C["levels"][n] = levels
         past = df[df.index < session]
         if len(past):
             C.setdefault("hl52", {})[n] = (float(past["high"].tail(250).max()), float(past["low"].tail(250).min()))
@@ -111,6 +151,14 @@ def ensure_daily(ag, inst, names, session, prog):
                                            "ema20_5": float(e20.iloc[-6]), "atr": float(tr.tail(14).mean()),
                                            "c20": float(c.iloc[-21]), "hi52": float(past["high"].tail(250).max()),
                                            "lo52": float(past["low"].tail(250).min())}
+        added += 1
+        if added % 20 == 0:
+            _save_bars()
+    # Save the tail, even when yesterday had more symbols.
+    if added % 20:
+        _save_bars()
+    prog(f"Daily levels {ready+added}/{len(names)}")
+    return {"daily": ready + added, "total": len(names), "reused": reused, "cached": ready}
 
 
 def ensure_orb(ag, inst, names, session, live, now, prog):
@@ -119,16 +167,22 @@ def ensure_orb(ag, inst, names, session, live, now, prog):
     if C["orb_session"] != session:
         C.update(orb_session=session, orb={}, orb_try={})
     t0 = session + pd.Timedelta(hours=9, minutes=15)
-    todo = [n for n in names if C["orb"].get(n) is None and C.setdefault("orb_try", {}).get(n, 0) < 2][:40]
+    tries = C.setdefault("orb_try", {})
+    todo = [n for n in names if _ready(n) and C["orb"].get(n) is None and tries.get(n, 0) < 2][:40]
     for i, n in enumerate(todo):
-        C["orb_try"][n] = C["orb_try"].get(n, 0) + 1
-        if i % 10 == 0:
-            prog(f"First 5-min candle {i}/{len(todo)}")
+        if _paused(ag):
+            break
+        prog(f"First 5-min candle {i}/{len(todo)} · {n}")
         tok = inst["eq"].get(n)
         df = ag.candles("NSE", tok, "FIVE_MINUTE", t0, t0 + pd.Timedelta(minutes=5)) if tok else pd.DataFrame()
+        if df.empty and _paused(ag):
+            break
         df = df[df.index == t0] if not df.empty else df
-        C["orb"][n] = None if df.empty else (float(df["high"].iloc[0]), float(df["low"].iloc[0]), float(df["volume"].iloc[0]))
-    return True
+        if df.empty:
+            tries[n] = tries.get(n, 0) + 1
+            continue
+        C["orb"][n] = (float(df["high"].iloc[0]), float(df["low"].iloc[0]), float(df["volume"].iloc[0]))
+    return any(C["orb"].get(n) for n in names)
 
 
 def _targets(n, side, price):
@@ -481,7 +535,19 @@ def oi_buildups(ag):
 JPSEEN = {}
 
 
-def run_full(ag, prog=lambda m: None) -> dict:
+def _snapshot(ag, spot_toks):
+    qs = ag.quotes(spot_toks)
+    now = _now()
+    nifty = qs.get(INDEX_SPOT["NIFTY"][1])
+    if not nifty or not _f(nifty.get("ltp")):
+        raise RuntimeError("NIFTY quotes இல்லை · previous scan retained")
+    session, live, mins = _session(nifty, now)
+    if now.weekday() < 5 and "09:15" <= now.strftime("%H:%M") <= "15:30" and session != now.normalize():
+        raise RuntimeError("NIFTY quote is from a different session · WAIT")
+    return qs, now, session, live, mins
+
+
+def run_full(ag, prog=lambda m: None, daily_sources=()) -> dict:
     t_start = time.time()
     cfg = load_settings()
     now = _now()
@@ -496,21 +562,20 @@ def run_full(ag, prog=lambda m: None) -> dict:
         spot_toks.setdefault(ex, []).append(tok)
     tok2name = {inst["eq"][n]: n for n in names}
     spot_toks.setdefault("NSE", []).extend(tok2name)
-    qs = ag.quotes(spot_toks)
-    session, live, mins = _session(qs.get(INDEX_SPOT["NIFTY"][1]), now)
-
-    _before = len(C.get("bars") or {})
-    ensure_daily(ag, inst, names, session, prog)
-    if len(C.get("bars") or {}) > _before:   # புதிதாக எடுத்தது → GitHub-ல் save (restart-க்கு பின் மீண்டும் எடுக்க வேண்டாம்)
-        try:
-            from .store import BARS
-            BARS.load()
-            BARS.data = export_bars()
-            BARS.dirty = True
-            BARS.save(force=True)
-        except Exception as e:
-            errors.append(f"Bars save: {e}")
+    qs, now, session, live, mins = _snapshot(ag, spot_toks)
+    coverage = ensure_daily(ag, inst, names, session, prog, daily_sources)
     has_orb = ensure_orb(ag, inst, names, session, live, now, prog)
+    # Never rank with the prices sampled before a long cold start.
+    if live and (time.time() - t_start >= 20 or _now() != now):
+        prog("Refresh live quotes")
+        qs, now, check_session, live, mins = _snapshot(ag, spot_toks)
+        if session != check_session:
+            raise RuntimeError("Session changed · retry scan")
+    coverage["orb"] = sum(bool(C["orb"].get(n)) for n in names) if has_orb else 0
+    if coverage["daily"] < len(names):
+        errors.append(f"Partial daily levels {coverage['daily']}/{len(names)} · missing symbols retry next scan")
+    if _paused(ag):
+        prog(f"Daily {coverage['daily']}/{len(names)} · candles paused · continuing quotes")
     nd = C["nifty_daily"]
     trend = classify(nd, session) if nd is not None and not nd.empty else "UNCLEAR — WAIT"
 
@@ -563,7 +628,8 @@ def run_full(ag, prog=lambda m: None) -> dict:
             r.update(cc[key])
             continue
         _confirm(ag, inst, r, session, live, now)
-        cc[key] = {k: r.get(k) for k in ("confirmed", "break_time", "sl") if k in r}
+        if r.get("confirmed") is not None:
+            cc[key] = {k: r.get(k) for k in ("confirmed", "break_time", "sl") if k in r}
     for r in cands:
         r["targets"] = _targets(r["symbol"], r["side"], r["price"])
         r["status"] = _status(r)
@@ -823,6 +889,9 @@ def run_full(ag, prog=lambda m: None) -> dict:
             "orb_up": orb_up, "orb_dn": orb_dn, "orb_ready": has_orb, "high_volume": hv,
             "oi_buildup": bu, "index": idx, "gex": gex, "universe_count": len(universe),
             "errors": errors, "seconds": round(time.time() - t_start)}
+    coverage.update(scanned=len(universe), candle_pause=_paused(ag),
+                    nifty_daily=nd is not None and not nd.empty)
+    _res["coverage"] = coverage
     _res["gu_snap"] = (C.get("_gu_snap") or {})
     try:
         _res["orb2"] = run_v2_rows(orb_up[:5] + orb_dn[:5], "ORB", "5-min ORB", now, live, _res, need=lambda r: r.get("status") == "CONFIRMED")
@@ -947,9 +1016,21 @@ def fast_tick(ag, res):
             toks.setdefault(o_["exch"], []).append(o_["token"])
     toks = {k: list(dict.fromkeys(v)) for k, v in toks.items()}
     qs = ag.quotes(toks)
+    if not qs:
+        return res
     now = _now()
     session = pd.Timestamp(res["session"])
-    _, live, mins = _session(qs.get(INDEX_SPOT["NIFTY"][1]), now)
+    quote_session, live, mins = _session(qs.get(INDEX_SPOT["NIFTY"][1]), now)
+    if quote_session != session:
+        # Don't rank a restored yesterday snapshot against today's prices.
+        # Tracking existing paper calls still runs with the quote session.
+        try:
+            from .calls import update_calls
+            res["tracking"] = update_calls(ag, quote_session, now, live, [], [], [], [],
+                                           {"10": [], "5": []}, add=False)
+        except Exception as exc:
+            res["tracking_error"] = type(exc).__name__
+        return res
     share = _vol_share(mins)
     live_q = {}
     for n in names:
@@ -1393,7 +1474,8 @@ def run_strong(ag, inst, live_q, res, now, live):
                  "reasons": [f"🟠 {'1st 5m high' if ce else '1st 5m low'} + {'PDH' if ce else 'PDL'} break" + (" + PW break" if chk[f"{'PWH' if ce else 'PWL'} break"] else "")
                              + (" · retest entry" if retest else ""),
                              f"5m volume {vols[-1] / base:.1f}× · day {vr}×" if base else f"day volume {vr}×", f"OI: {k or 'தெரியல'}"]}
-        cache[ck] = r
+        if df is not None and not df.empty:
+            cache[ck] = r
         if r:
             out.append(r)
     for k_ in [k_ for k_ in cache if not k_.startswith(str(slot))]:
@@ -1922,7 +2004,7 @@ def import_bars(d):
     if C["session"] is not None and C["session"] > s:
         return False                                   # bars.json is OLDER than what we have
     if C["session"] is not None and C["session"] < s:  # v220: bars.json is NEWER (today's partial build) — it wins; the older
-        C.update(levels={}, avgvol={}, swings={}, feat={}, bars={})   # snapshot used to block it → all 218 again after every restart
+        C.update(levels={}, avgvol={}, swings={}, feat={}, bars={}, nifty_daily=None, first_seen={}, hl52={})   # snapshot used to block it → all 218 again after every restart
     C.update(session=s, bars=d["bars"], levels=d.get("levels") or C.get("levels") or {},
              avgvol=d.get("avgvol") or C.get("avgvol") or {}, swings=d.get("swings") or C.get("swings") or {},
              feat=d.get("feat") or C.get("feat") or {})

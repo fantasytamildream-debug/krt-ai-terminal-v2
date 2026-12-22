@@ -37,7 +37,9 @@ def angel_login():
 
 class AngelProvider(DataProvider):
     def __init__(self, cache_dir: str | Path, daily_days: int = 400, intraday_days: int = 25):
-        self.api, _ = angel_login()
+        # Use the same login, endpoint cooldown, cache and budgets as the deep scan.
+        from ..angel_api import Angel
+        self._angel = Angel.shared()
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.daily_days, self.intraday_days = daily_days, intraday_days
@@ -58,27 +60,8 @@ class AngelProvider(DataProvider):
             print(f"  ⚠ {symbol}: Angel One-ல் symbol கிடைக்கவில்லை")
             return pd.DataFrame()
         end = pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None)
-        start = end - pd.Timedelta(days=days)
-        params = {"exchange": "NSE", "symboltoken": tok, "interval": interval,
-                  "fromdate": start.strftime("%Y-%m-%d 09:15"), "todate": end.strftime("%Y-%m-%d %H:%M")}
-        msg = ""
-        for _ in range(3):
-            time.sleep(0.4)  # rate limit
-            try:
-                res = self.api.getCandleData(params)
-            except Exception as e:
-                res = {"status": False, "message": str(e)}
-            if isinstance(res, dict) and res.get("status") and res.get("data"):
-                df = pd.DataFrame(res["data"], columns=["time", "open", "high", "low", "close", "volume"])
-                t = pd.to_datetime(df["time"])
-                if t.dt.tz is not None:
-                    t = t.dt.tz_convert("Asia/Kolkata").dt.tz_localize(None)
-                df["time"] = t
-                return df.set_index("time").sort_index().astype(float)
-            msg = res.get("message") if isinstance(res, dict) else res
-            time.sleep(1.5)
-        print(f"  ⚠ {symbol} {interval}: data வரவில்லை ({msg})")
-        return pd.DataFrame()
+        start = end.normalize() - pd.Timedelta(days=days) + pd.Timedelta(hours=9, minutes=15)
+        return self._angel.candles("NSE", tok, interval, start, end)
 
     def daily(self, symbol):
         if symbol not in self._daily:

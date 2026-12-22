@@ -1155,6 +1155,10 @@ function newsHTML(items, setupSyms, limit){
 
 function renderFull(s){
   const f=s.full;
+  if(oldScan(s)){
+    ["ov","bo","bd","orb","vol","ix"].forEach(k=>$("p-"+k).innerHTML='<div class="empty">பழைய scan · '+esc(f.session||"")+' · புதிய scan வரும்வரை WAIT</div>');
+    return;
+  }
   if(!f){ const m = s.full_running ? "Full scan நடக்கிறது…" : (s.full_error? "Error: "+esc(s.full_error) : "“Full market scan” click பண்ணுங்க.");
     ["ov","bo","bd","orb","vol","ix"].forEach(k=>$("p-"+k).innerHTML=`<div class="empty">${m}</div>`); return; }
   TRK = {}; (f.tracking?.today||[]).forEach(t=>TRK[t.symbol+"|"+t.contract]=t);
@@ -1760,8 +1764,23 @@ function bellOpen(id){
   else { goTab("tr"); }
 }
 document.addEventListener("click",e=>{ const b=$("bellBox"); if(b&&!b.hidden&&!e.target.closest("#bellBox")&&!e.target.closest("#bellBtn")) { b.hidden=true; } });
+function oldScan(s){
+  const f=s?.full, today=String(s?.now||"").slice(0,10);
+  return !!(s?.market_open && f && (f.restored || s.full_error || (today && f.session!==today)));
+}
+function scanProgress(s){
+  if(s.full_running) return "Deep scan · "+(s.progress||"…");
+  if(oldScan(s)) return "பழைய scan · "+(s.full.session||"")+" · புதிய data வரும் வரை WAIT";
+  const c=s.full?.coverage;
+  if(!c) return "";
+  const mode=c.scanned<c.total || !c.nifty_daily ? "Partial scan" : "Deep scan";
+  return mode+" · Stocks "+c.scanned+"/"+c.total+" · Daily "+c.daily+"/"+c.total+" · ORB "+c.orb+"/"+c.total+
+    " · Cache "+(c.cached+c.reused)+" · "+s.full.seconds+" s";
+}
 function marketMood(s){
-  const f=s.full||{}, idx=(f.index||[]).find(x=>x.index==="NIFTY")||{}, pct=+idx.pct||0, tr=f.trend;
+  if(oldScan(s)) return {k:"unclear",t:"பழைய scan · WAIT",s:"புதிய deep scan முடியும் வரை பழைய setup-ஐ பயன்படுத்த வேண்டாம்."};
+  const f=s.full||{}, idx=(f.index||[]).find(x=>x.index==="NIFTY")||{}, pct=Number(TICKS.NIFTY?.pct??idx.pct), tr=f.trend;
+  if(!Number.isFinite(pct)) return {k:"unclear",t:"NIFTY data pending",s:"WAIT"};
   const v4n=((V4||{}).indices||{}).NIFTY||{};
   const strong=((f.tracking||{}).today||[]).filter(c=>OPEN_ST.includes(c.status)&&c.grade==="A").length;
   const v4ok=((V4||{}).setups||[]).some(x=>x.status==="ENTRY CONFIRMED");
@@ -1777,7 +1796,7 @@ function marketMood(s){
 /* ஒரே market திசை: server-ல் market_dir() (prediction + breadth + NIFTY % + 5-min வேகம்) → எல்லா box-லும் இதுவே */
 function mktDir(s){
   const f=(s||{}).full||{}, R=((f.ai||{}).risk)||{}, P=f.predict||{};
-  const idx=(f.index||[]).find(x=>x.index==="NIFTY")||{}, pct=+idx.pct||0;
+  const idx=(f.index||[]).find(x=>x.index==="NIFTY")||{}, pct=Number(TICKS.NIFTY?.pct??idx.pct)||0;
   const pd=P.dir==="UP"||P.dir==="DOWN"?P.dir:null;
   let dir=R.dir||null;
   if(!dir && pd && ((pd==="UP"&&pct>=0.3)||(pd==="DOWN"&&pct<=-0.3))) dir=pd;
@@ -6492,16 +6511,16 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v224";
+const APPV="v225";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
-  const I=((s.full||{}).index||[]), order=["NIFTY","BANKNIFTY","FINNIFTY","SENSEX","MIDCPNIFTY"];
+  const I=oldScan(s)?[]:((s.full||{}).index||[]), order=["NIFTY","BANKNIFTY","FINNIFTY","SENSEX","MIDCPNIFTY"];
   const rows=order.map(n=>{ const x=I.find(y=>y.index===n), t=TICKS[n]; return t?{index:n,spot:t.ltp,pct:t.pct}:x; }).filter(Boolean);
   const mc=((s.mcx||{}).rows||[]).filter(r=>r.status==="OK"&&r.px).slice(0,4).map(r=>{ const t=TICKS[r.name]; return t?{name:r.name,px:t.ltp,pct:t.pct}:r; });
   el.innerHTML=rows.map(x=>`<span id="${tkId(x.index)}" class="tk ${x.pct>=0?'up':'dn'}"><b>${symIcon(x.index,17)}${esc(x.index)}</b> <span class="tkv">${n2(x.spot)}</span> <small class="tkp">${x.pct>=0?"▲ +":"▼ "}${n2(x.pct)}%</small></span>`).join("")
     + (mc.length?mc.map(r=>`<span id="${tkId(r.name)}" class="tk mcx"><b>${symIcon(r.name,17)}${esc(r.name)}</b> <span class="tkv">${n2(r.px)}</span>${r.pct!=null?` <small class="tkp">${r.pct>=0?"▲ +":"▼ "}${n2(r.pct)}%</small>`:""}</span>`).join(""):"")
-    + `<span class="hint" id="tkTime">${TICKT?"⚡ live "+esc(TICKT):"live "+esc(String(((s.full||{}).tick_time)||"").slice(11,19))}</span>`;
+    + `<span class="hint" id="tkTime">${TICKT?"⚡ Last tick "+esc(TICKT):oldScan(s)?"WAIT":"Last tick "+esc(String(((s.full||{}).tick_time)||"").slice(11,19))}</span>`;
 }
 /* v136: the headline follows TODAY's live NIFTY move (it used to show the 20/50-day trend — "trending up" even on a crash day) */
 let DAILY_TR=null;
@@ -6520,7 +6539,7 @@ function applyTicks(j){
     if(p) p.textContent=(x.pct>=0?"▲ +":"▼ ")+n2(x.pct)+"%";
     if(!x.mcx){ el.classList.toggle("up",x.pct>=0); el.classList.toggle("dn",x.pct<0); }
     if(old&&old.ltp!==x.ltp){ el.classList.remove("flup","fldn"); void el.offsetWidth; el.classList.add(x.ltp>old.ltp?"flup":"fldn"); } });
-  if(j.t){ TICKT=j.t; const tt=$("tkTime"); if(tt) tt.textContent="⚡ live "+ampm(j.t); }
+  if(j.t){ TICKT=j.t; const tt=$("tkTime"); if(tt) tt.textContent="⚡ Last tick "+ampm(j.t); }
 }
 /* ⏱ v135 worker timer — polls keep their speed when the tab is in the background (voice + alerts on time) */
 const WT=(()=>{ try{ const w=new Worker(URL.createObjectURL(new Blob(["onmessage=e=>{const d=e.data;setTimeout(()=>postMessage(d[0]),d[1]);}"],{type:"text/javascript"})));
@@ -6970,24 +6989,26 @@ function render(s){
     if(ST.load_failed){ vb.innerHTML=`⚠ <b>பழைய calls history load ஆகல</b> — ${esc(ST.error||"GitHub load பிழை")}. உங்க பழைய data GitHub-ல் பத்திரமா இருக்கு (overwrite ஆகாது). சரி பண்ண: GitHub → Settings → Developer settings → Personal access tokens → புது token (data repo · Contents: Read and write) → Render → Environment → <b>GITHUB_TOKEN</b> மாத்தி Save. Token சரியானதும் 1 நிமிடத்தில் தானா history வரும் + இப்போ வந்த calls merge ஆகும்.`; }
     else
     vb.innerHTML=s.version===APPV?`<span class="hint">✅ ${APPV} · server ${esc(s.version)}${ST.remote?` · 💾 ${ST.calls} calls saved`:""}${(s.sys||{}).up_min!=null?` · ⏱ up ${s.sys.up_min<120?Math.round(s.sys.up_min)+"m":Math.round(s.sys.up_min/60)+"h"}`:""}${(s.sys||{}).rss_mb?` · RAM ${s.sys.rss_mb} MB${(s.sys.mem||{}).peak?` (peak ${s.sys.mem.peak})`:""}${s.sys.mem_limit?` / ${s.sys.mem_limit} MB`:""}${s.sys.rss_mb>(s.sys.mem_high||430)?` ⚠ near the ${s.sys.mem_limit||512} MB limit`:""}${(s.status_build||{}).last_ms>3000?` · ⏳ page data took ${(s.status_build.last_ms/1000).toFixed(1)} s${(s.status_build.slow||[]).length?" ("+esc(s.status_build.slow.join(", "))+")":""}`:""}${(s.sys.mem||{}).skipped?` · ${s.sys.mem.skipped}× AI layers paused for memory`:""}`:""}</span>${(()=>{ const H=(s.sys||{}).heal||{}; const a=[]; Object.entries(H.moved||{}).forEach(([m,p])=>a.push(`${m}.py was in the wrong place (${p}) — loaded it anyway; please move it into krt/`)); (H.embedded||[]).forEach(m=>a.push(`krt/${m}.py was missing — restored from the built-in copy`)); (H.missing||[]).forEach(m=>a.push(`krt/${m}.py is missing — upload it into the krt folder`)); return a.length?`<div class="hint" style="color:#f59e0b">🩹 ${a.map(esc).join(" · ")}</div>`:""; })()}${Object.keys((s.sys||{}).loop_err||{}).length?`<div class="hint dn">⚠ failing steps: ${Object.entries(s.sys.loop_err).map(([k,v])=>`${esc(k)} (${esc(v.time)}: ${esc(v.err)})`).join(" · ")}</div>`:""}`:`⚠ Version mismatch — page ${APPV}, server ${esc(s.version||"பழையது (v82-க்கு முன்)")}. GitHub-ல் server.py / krt / web எல்லாம் upload ஆச்சா பாருங்க, Render redeploy முடிஞ்சதும் Ctrl+F5.`; }catch(e){}
-    try{ const vb=$("verWarn"), sp=(s.sys||{}).speed||{}; if(vb&&(sp.cpu_limit!=null||sp.angel_min!=null)){ const bad=(sp.tips||[]).length; vb.innerHTML+=`<div style="font-size:12px;margin-top:2px;color:${bad?"#fbbf24":"#94a3b8"}">⚡ Speed: CPU ${sp.cpu_pct??"…"}% of ${sp.cpu_limit??"?"} core${sp.throttled_pct!=null?` · throttled ${sp.throttled_pct}%`:""} · Angel ${sp.angel_min??0}/${sp.angel_cap??100} per min${sp.angel_hour!=null?` · ${sp.angel_hour}/5000 per hour`:""}${sp.quote_min!=null?` · quotes ${sp.quote_min}/500 per min · ${sp.quote_hour}/5000 per hour`:""}${sp.angel_blocks?` · Angel blocks ${sp.angel_blocks}${Object.keys(sp.blocks_by||{}).length?" ("+Object.entries(sp.blocks_by).map(([k,v])=>esc(k)+" "+v).join(", ")+")":""}${sp.angel_last_block?" · last "+esc(sp.angel_last_block)+" "+esc(sp.last_block_kind||""):""}`:""} · ${sp.threads} threads${(sp.busy||[]).length?" · busy: "+esc(sp.busy.join(", ")):""}${bad?" — ⚠ "+esc(sp.tips.join(" · ")):""}</div>`; } }catch(e){}
+    try{ const vb=$("verWarn"), sp=(s.sys||{}).speed||{}; if(vb&&(sp.cpu_limit!=null||sp.angel_min!=null)){ const bad=(sp.tips||[]).length; vb.innerHTML+=`<div style="font-size:12px;margin-top:2px;color:${bad?"#fbbf24":"#94a3b8"}">⚡ Speed: CPU ${sp.cpu_pct??"…"}% of ${sp.cpu_limit??"?"} core${sp.throttled_pct!=null?` · throttled ${sp.throttled_pct}%`:""} · Candles ${sp.angel_min??0}/${sp.angel_cap??100} per min${sp.angel_hour!=null?` · ${sp.angel_hour}/${sp.angel_hour_cap??4500} per hour (${sp.angel_reserve??300} reserved)`:""}${sp.quote_min!=null?` · Quotes ${sp.quote_min}/${sp.quote_cap??420} per min · ${sp.quote_hour}/${sp.quote_hour_cap??4500} per hour`:""}${sp.endpoints?` · Candle cache ${sp.endpoints.cache_hits} · merged ${sp.endpoints.merged} · queued ${sp.endpoints.candle.queued}`:""}${sp.angel_blocks?` · Angel blocks ${sp.angel_blocks}${Object.keys(sp.blocks_by||{}).length?" ("+Object.entries(sp.blocks_by).map(([k,v])=>esc(k)+" "+v).join(", ")+")":""}${sp.angel_last_block?" · last "+esc(sp.angel_last_block)+" "+esc(sp.last_block_kind||""):""}`:""} · ${sp.threads} threads${(sp.busy||[]).length?" · busy: "+esc(sp.busy.join(", ")):""}${bad?" — ⚠ "+esc(sp.tips.join(" · ")):""}</div>`; } }catch(e){}
   try{ if(s.error) s.error=rateTxt(s.error); if(s.full&&s.full.errors) s.full.errors=s.full.errors.map(rateTxt); }catch(e){}
   try{ PINKMODS=(((s.full||{}).ai||{}).opt||{}).mods||{}; }catch(e){ PINKMODS={}; }
   const f=s.full, r=s.result;
   $("scanBtn").disabled = s.full_running;
   $("scanBtn").textContent = s.full_running ? "Scanning…" : "Full market scan";
-  $("prog").textContent = s.full_running ? "Deep scan background-ல் ஓடுகிறது (" + (s.progress || "…") + ") — prices live-ஆ update ஆகுது" : "";
+  $("prog").textContent = scanProgress(s);
   let head="Scan இன்னும் நடக்கவில்லை", sub="“Full market scan” click பண்ணுங்க.", color="var(--late)";
   if (!s.configured){ head="Angel One connect ஆகவில்லை"; sub = s.hosted ? "Render → Environment-ல் ANGEL_API_KEY, ANGEL_CLIENT_ID, ANGEL_MPIN, ANGEL_TOTP_SECRET சேருங்க." : "Settings-ல் Angel One details கொடுங்க."; }
   if (f){
-    DAILY_TR=f.trend; const nx=(f.index||[]).find(x=>x.index==="NIFTY")||{}, np=(TICKS.NIFTY||{}).pct??nx.pct;
+    DAILY_TR=oldScan(s)?"":f.trend; const nx=(f.index||[]).find(x=>x.index==="NIFTY")||{}, np=(TICKS.NIFTY||{}).pct??(oldScan(s)?null:nx.pct);
     [head,color]=heroHead(np);
     sub = (f.best||[]).length ? `${(f.best||[]).length} confirmed setup. Chart-ல் check பண்ணிட்டு முடிவு பண்ணுங்க.` : "Confirmed setup இல்லை — WAIT.";
   }
+  if(oldScan(s)) sub="பழைய scan · புதிய setup இன்னும் உறுதியாகவில்லை.";
+  else if(f?.coverage && !f.coverage.scanned) sub="Stock data pending · WAIT";
   if (s.full_error) sub = "Error: " + s.full_error;
   $("headline").innerHTML = `<span class="dot${s.market_open?' live':''}" style="background:${color}"></span>${esc(head)}`;
   $("subline").textContent = sub;
-  $("meta").innerHTML = `Market <b>${s.market_open?"open":"closed"}</b><br>${f&&f.tick_time?`<span class="up">● LIVE</span> <b>${esc(String(f.tick_time).slice(11,19))}</b><br>`:""}Deep scan <b>${hm(s.full_last)}</b><br>Next auto <b>${s.next_auto?hm(s.next_auto):"–"}</b><br>Data <b>${f?"ANGEL · "+esc(f.session):"–"}</b>`;
+  $("meta").innerHTML = `Market <b>${s.market_open?"open":"closed"}</b><br>${f&&!oldScan(s)&&f.tick_time?`<span class="up">● Last tick</span> <b>${esc(String(f.tick_time).slice(11,19))}</b><br>`:""}Deep scan <b>${hm(s.full_last)}</b><br>Next auto <b>${s.next_auto?hm(s.next_auto):"–"}</b><br>Data <b>${f?"ANGEL · "+esc(f.session):"–"}</b>`;
   $("notes").innerHTML = "";
   try{ renderFull(s); }catch(e){ console.error("renderFull",e); $("notes").innerHTML=`<li class="cwarn">⚠ Page பகுதி பிழை: ${esc(e.message)} — Calls tab தொடர்ந்து வேலை செய்யும்</li>`; }
   try{ idxTicker(s); }catch(e){}
