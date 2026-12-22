@@ -48,3 +48,8 @@ def test_fa_restore_from_github_copy(monkeypatch, tmp_path):
 def test_status_build_marks_interactive():
     src = open(os.path.join(os.path.dirname(__file__), "..", "server.py"), encoding="utf-8").read()
     assert "_iag._TL.on = True" in src and "_iag._TL.on = False" in src
+
+
+def test_v221_removed_features():
+    src = open(os.path.join(os.path.dirname(__file__), "..", "server.py"), encoding="utf-8").read()
+    assert "threading.Thread(target=fa_loop" not in src and "F&O Advanced நீக்கப்பட்டது (v221)" in src and "KRT AI Intelligence நீக்கப்பட்டது (v221)" in src

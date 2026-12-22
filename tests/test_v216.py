@@ -30,7 +30,7 @@ def test_intel_interactive_and_tab_fix():
     j = src.index('if self.path.startswith("/api/intel"):')
     assert "with _interactive():" in src[j:j + 1500]
     h = open(os.path.join(os.path.dirname(__file__), "..", "web", "index.html"), encoding="utf-8").read()
-    assert "if(!INT.R&&!INT.sym) intelHome()" in h and "if(sy!==INT.sym) return;" in h and "F.wait" in h
+    assert "if(sy!==INT.sym) return;" in h and "F.wait" in h
 
 
 def test_speed_doctor():
