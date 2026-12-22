@@ -80,7 +80,7 @@ def batch(items, turn, limit=50):
     if len(items) <= limit:
         return list(items)
     leaders = [k for k, v in items.items() if v.get("mover") or "Index ATM" in str(v.get("source"))][:limit//2]
-    mcx = [k for k,v in items.items() if v.get("mcx_watch")][:12]
+    mcx = [k for k,v in items.items() if v.get("mcx_watch")][:24]   # v233: ATM + OTM, 6 commodities × CE/PE
     leaders = list(dict.fromkeys(mcx + leaders))[:limit-1]
     rest = [k for k in items if k not in leaders]
     count = limit - len(leaders)

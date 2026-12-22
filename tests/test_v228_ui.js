@@ -16,7 +16,11 @@ const run=s=>vm.runInContext(s,ctx);
 run(js.slice(js.indexOf("let RNF="),js.indexOf("/* v189 🚀🎰 RISING JACKPOT")));
 run("RN_DATA=data; RN_TIME=Date.now(); RNF='ALL'");
 const html=run("rnContent({})");
-for(const text of ["MCX · WATCH · 1","CRASH · TEST&lt;x>","2/3 checked","RV","§10.4 · CE Volume","Daily queued 90","GOLD 100 CE","passed 1/1","₹70"]) assert.ok(html.includes(text),text);
+for(const text of ["CRASH · TEST&lt;x>","Daily queued 90"]) assert.ok(html.includes(text),text);
+// v233: the MCX · WATCH · premiums box is removed from Rising NOW on request; rnCommodity itself still renders
+for(const text of ["MCX · WATCH","§10.4 · CE Volume"]) assert.ok(!html.includes(text),text);
+const mcx=run("rnCommodity(data.mcx)");
+for(const text of ["MCX · WATCH · 1","2/3 checked","RV","§10.4 · CE Volume","GOLD 100 CE","passed 1/1","₹70"]) assert.ok(mcx.includes(text),text);
 assert.equal(run("rnGroup(data).W.length"),1);
 assert.equal(run("rnGroup(data).A.length"),0);
 assert.ok(!html.includes("TEST<x>"));

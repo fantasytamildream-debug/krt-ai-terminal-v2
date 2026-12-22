@@ -41,7 +41,7 @@ def test_drop_on_red_day_is_real_crash(monkeypatch):
 
 
 def test_frontend_short_flash_and_no_contradiction():
-    assert "PG_FLASH_MS=20000" in H and "PG_BAN_MS=180000" in H
-    assert "ease-in-out infinite" not in H[H.index("body.pg-danger::before"):H.index("#pgBanner{")]
+    # v233: the light now stays on while the crash / jackpot is still running (see test_v233)
+    assert "function pgRunning(T,b)" in H
     assert "function pgBlock(sym,up)" in H and "const pb=typeof pgBlock" in H
     assert 'if(typeof pgBlock==="function"&&pgBlock(a.symbol,a.side!=="PE")) continue;' in H

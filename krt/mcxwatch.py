@@ -60,9 +60,15 @@ def contracts(inst, CM, now):
                 lot = CM.COMM.get(base,(r[5],))[0]
                 if not price(lot):
                     continue
-                tk = str(r[0])
-                out[tk] = dict(symbol=name,contract=r[1],strike=strike,side=side,token=tk,expiry=exp,lot=lot,
-                               source="MCX ATM · "+base,exch="MCX",mcx_watch=True,observe=True,sl=None,targets=[])
+                # v233: ATM + the next OTM strike, and they can raise a Rising alert (observe=False). Before, these rows were
+                # watch-only, so after the stock market closed almost nothing could reach "Today's rising alerts" in the evening.
+                same = sorted((c for c in choices if c[0]==exp), key=lambda c: c[2])
+                otm = [c for c in same if (c[2]>strike if side=="CE" else c[2]<strike)]
+                otm = (otm[0] if side=="CE" else otm[-1]) if otm else None
+                for lab,(_,_,k_,r_) in (("ATM",(exp,0,strike,r)),)+((("OTM",otm),) if otm else ()):
+                    tk = str(r_[0])
+                    out[tk] = dict(symbol=name,contract=r_[1],strike=k_,side=side,token=tk,expiry=exp,lot=lot,
+                                   source=f"MCX {lab} · "+base,exch="MCX",mcx_watch=True,observe=False,sl=None,targets=[])
                 break
     return out
 

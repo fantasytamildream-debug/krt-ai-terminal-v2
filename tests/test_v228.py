@@ -181,7 +181,7 @@ class Commodity(unittest.TestCase):
             inst={"mcx_opt":{s:[[s+side,s,"2027-01-01",10000,side,1,"MCX"] for side in ("CE","PE")] for s in names.values()}}
             rows=MW.contracts(inst,CM,M)
             self.assertEqual(len(rows),12)
-            self.assertTrue(all(c["strike"]==100 and c["observe"] for c in rows.values()))
+            self.assertTrue(all(c["strike"]==100 and c["observe"] is False for c in rows.values()))   # v233: MCX ATM rows can alert in Rising
             batch=FF.batch({**{str(i):{"mover":True} for i in range(90)},**rows},2)
             self.assertEqual(len(set(batch)),50)
             self.assertTrue(set(rows)<=set(batch))
