@@ -676,10 +676,14 @@ def analyse(sym, d5, dd, now, vol5=None, basis=0.0, oi=None, smc_fn=None, trend_
            "live": ses["live"], "htf": htf, "ltf": ltf, "vp1": v1c.get("pos", "—"), "vp15": v15c.get("pos", "—"), "pd": pd1.get("zone", "—"),
            "quarter": ses.get("current"), "kill": ses.get("kill"), "exec": final, "fresh": fresh,
            "volume_source": vsrc or ("index futures (proxy, basis-corrected)" if kind == "INDEX" and basis else "instrument 5-min volume")}
-    k15 = [[str(t)[:16], round(float(r.open), 2), round(float(r.high), 2), round(float(r.low), 2), round(float(r.close), 2)] for t, r in m15.tail(90).iterrows()]
+    k15 = [[str(t)[:16], round(float(r.open), 2), round(float(r.high), 2), round(float(r.low), 2), round(float(r.close), 2), round(float(r.volume))]
+           for t, r in m15.tail(200).iterrows()]
+    vsrc5 = vol5 if (vol5 is not None and len(vol5) and not vsrc) else None
+    k5 = [[str(t)[:16], round(float(r.open), 2), round(float(r.high), 2), round(float(r.low), 2), round(float(r.close), 2),
+           round(float(vsrc5["volume"].get(t, 0))) if vsrc5 is not None else round(float(r.volume))] for t, r in d5.tail(450).iterrows()]
     ns = len(set(d5.index.normalize()))
     bt = {"status": "DATA UNAVAILABLE", "why": f"இங்க {ns} session 5-min data மட்டும் இருக்கு — நம்பகமான backtest-க்கு குறைந்தது 60 session வேணும். win % கணக்கு போடல (கற்பனை எண் தர மாட்டோம்).", "sessions": ns}
-    return {"ok": True, "header": hdr, "k15": k15, "backtest": bt, "mtf": mtf, "vp1": v1, "vp15": v15, "vp_prev": prev, "vp_today": cur, "vp_extra": extra, "vp_compare": comp,
+    return {"ok": True, "header": hdr, "k15": k15, "k5": k5, "backtest": bt, "mtf": mtf, "vp1": v1, "vp15": v15, "vp_prev": prev, "vp_today": cur, "vp_extra": extra, "vp_compare": comp,
             "happened": happened, "pd": [pd1, pd15], "pd_note": pd_note, "session": ses, "zones": Zs[-30:], "red": red, "yellow": yellow, "green": green,
             "bull": bull, "bear": bear, "checklist": checklist, "final": final, "reason": reason, "next": nxt, "conclusion": concl,
             "basis": round(basis, 2), "atr15": round(a15, 2), "notes": ["Volume profiles = ESTIMATED from 5-min candles (no tick volume-at-price)",

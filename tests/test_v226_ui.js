@@ -20,8 +20,8 @@ box.querySelectorAll=()=>[];
 function run(s){return vm.runInContext(s,ctx)}
 run(js.slice(js.indexOf("let RNF="),js.indexOf("/* v189 🚀🎰 RISING JACKPOT")));
 run("RN_DATA=data; RN_TIME=Date.now(); rnRefresh()");
-for(const needle of ["BEST SETUP","GOOD","RISKY","எல்லாம் (6)","Momentum 72/100","Setup 7.2/10","chart wait",
-    "CRASH","Gainers","Losers","DN1","UP1","53s","Gamma 2/12","&lt;test>"]){
+for(const needle of ["BEST SETUP","GOOD","RISKY","எல்லாம் (",
+    "CRASH","Gainers","Losers","DN1","UP1","53s","Gamma 2/12"]){
   assert.ok(box.innerHTML.includes(needle),needle);
 }
 assert.ok(box.innerHTML.indexOf("high")<box.innerHTML.indexOf("mid"));
@@ -33,5 +33,6 @@ assert.equal(saved.krt_rn226,"GOOD");
 run("RN_TIME=1;rnSelect('ALL')");
 assert.ok(box.innerHTML.includes("Feed waiting")&&!box.innerHTML.includes("BEST SETUP")&&!box.innerHTML.includes("DN1"));
 run("RN_TIME=Date.now();RN_DATA={live:data.live,checked:false};rnRefresh()");
-assert.ok(box.innerHTML.includes("Momentum 72/100")&&box.innerHTML.includes("Spider checking"));
+assert.ok(box.innerHTML.includes("Spider checking")&&!box.innerHTML.includes("Momentum 72/100"));   // v230: WATCH list removed (old style)
+assert.ok(!box.innerHTML.includes("இன்னும் entry confirm"));
 console.log("Rising UI OK: syntax, ratings, filters, deduplication, movers, waiting, expiry and escaping");

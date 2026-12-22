@@ -897,7 +897,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v229"
+APP_VERSION = "v230"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -2900,6 +2900,66 @@ def _fa_row(s):
     return {k: v for k, v in s.items() if k not in ("vec", "acc_parts")}
 
 
+def _fa_live(sym):
+    """v230 live price for F&O Advanced (same feeds as Rising / movers — no extra Angel call).
+    market hours → the live tick (≤ 35 s) · after the close → today's last quote · nothing today → None (card shows the daily close)."""
+    now = FF.clock()
+    try:
+        from krt.pulse import LIVE
+        rows, _ = LIVE.view(now)
+        r = rows.get(sym)
+        if r and r.get("ltp"):
+            return {"ltp": float(r["ltp"]), "pct": r.get("pct"), "high": r.get("high") or None, "low": r.get("low") or None,
+                    "t": r.get("stamp"), "live": True}
+    except Exception:
+        pass
+    try:
+        from krt import fullscan as FSm
+        ts, book = FSm.C.get("rising_spot") or (FSm.C.get("live_q_t"), FSm.C.get("live_q"))
+        v = (book or {}).get(sym)
+        if isinstance(v, dict) and v.get("ltp") and ts and str(ts)[:10] == str(now.date()):
+            return {"ltp": float(v["ltp"]), "pct": v.get("pct"), "high": v.get("high"), "low": v.get("low"), "open": v.get("open"),
+                    "t": str(ts)[11:19], "live": bool(market_open(now) and FF.recent(ts, now, 120))}
+    except Exception:
+        pass
+    return None
+
+
+def _fa_live_state(s, lp):
+    """where the LIVE price sits against the daily plan (the plan itself is from the last closed candle)."""
+    if not lp or not lp.get("ltp"):
+        return None
+    P, px, bear = s.get("plan") or {}, float(lp["ltp"]), s.get("side") == "BEAR"
+    trig, stop = P.get("trigger"), P.get("stop")
+    out = {"dist": round((trig / px - 1) * 100, 2) if trig else None}
+    if trig and stop:
+        if not bear and px >= trig:
+            out.update(state="CROSSED", text=f"🚀 LIVE — trigger ₹{trig:,.2f} தாண்டிடுச்சு (daily close confirm வேணும்)")
+        elif bear and px <= trig:
+            out.update(state="CROSSED", text=f"🔻 LIVE — trigger ₹{trig:,.2f}-க்கு கீழ (daily close confirm வேணும்)")
+        elif (not bear and px <= stop) or (bear and px >= stop):
+            out.update(state="STOP", text=f"🛑 LIVE — stop ₹{stop:,.2f} உடைஞ்சது · setup weak")
+        else:
+            out.update(state="WAIT", text=f"⏳ trigger-க்கு இன்னும் {abs(out['dist']):.1f}%")
+    if s.get("jackpot") and out.get("state") == "CROSSED":
+        out["jackpot"] = "🎰 JACKPOT MOVE — LIVE-ஆ trigger தாண்டுது"
+    elif s.get("jackpot") and out.get("state") == "WAIT" and abs(out.get("dist") or 99) <= 1.5:
+        out["jackpot"] = f"🎰 JACKPOT MOVE POSSIBLE — trigger ₹{trig:,.2f} பக்கம் ({abs(out['dist']):.1f}%)"
+    return out
+
+
+def fa_live_all(syms):
+    out = {}
+    for k in syms:
+        lp = _fa_live(k)
+        if lp:
+            s_ = (FA.get("R") or {}).get("stocks", {}).get(k)
+            if s_:
+                lp["st"] = _fa_live_state(s_, lp)
+            out[k] = lp
+    return out
+
+
 def fa_view():
     from krt import fnoadv as FAm
     if FA["R"] is None:
@@ -2918,6 +2978,7 @@ def fa_view():
     used = {x for v in L.values() for x in v}
     bt = sorted(({"name": k, **v} for k, v in R["bt"].items()), key=lambda r: -(r["lift"] or 0))
     return {**base, "lists": L, "stocks": {k: _fa_row(R["stocks"][k]) for k in used if k in R["stocks"]}, "bt": bt, "base_rate": R["base_rate"],
+            "live": fa_live_all([k for k in used if k in R["stocks"]]), "market_open": market_open(now_ist()),
             "breadth": R["breadth"], "sectors": R["sectors"], "n": len(R["stocks"]), "errors": R["errors"][:5],
             "all": sorted(R["stocks"])}
 
@@ -2942,7 +3003,8 @@ def fa_stock(sym, R=None, df=None, option=True):
             raise StopIteration
         P = s["plan"]
         sd = "PE" if s["side"] == "BEAR" else "CE"
-        pl = pat_option_plan(sym, sd, float(s["close"]), float(P["stop"]), float(P["targets"][0]), near=False)
+        px_ = float((_fa_live(sym) or {}).get("ltp") or s["close"])          # v230: strike from the LIVE price, not yesterday's close
+        pl = pat_option_plan(sym, sd, px_, float(P["stop"]), float(P["targets"][0]), near=False)
         o = (pl or {}).get("sel") or {}
         if o.get("strike"):
             strike = {"side": sd, "strike": o.get("strike"), "expiry": pl.get("expiry"), "ltp": o.get("ltp"), "lot": o.get("lot"),
@@ -2954,7 +3016,10 @@ def fa_stock(sym, R=None, df=None, option=True):
         strike = {"err": f"{type(e).__name__}: {str(e)[:80]}"}
     st_ = FAm.story(d, s)
     sm_ = FAm.smc(d)
-    return {"ok": True, "stock": _fa_row(s), "trend": FAm.trendlines(d), "strike": strike, "story": st_, "smc": sm_, "monitor": FAm.monitor(d, st_, sm_), "acc_parts": s["acc_parts"], "projection": FAm.projection(d),
+    lp_ = _fa_live(sym)
+    if lp_:
+        lp_["st"] = _fa_live_state(s, lp_)
+    return {"ok": True, "live": lp_, "stock": _fa_row(s), "trend": FAm.trendlines(d), "strike": strike, "story": st_, "smc": sm_, "monitor": FAm.monitor(d, st_, sm_), "acc_parts": s["acc_parts"], "projection": FAm.projection(d),
             "match": FAm.match(s.get("vec"), [x for x in R["lib"] if x[0] != sym]),
             "bt_today": {k: R["bt"].get(k) for k in list(s["recent"])}, "bars": bars, "res": lv[0], "sup": lv[1],
             "ema": {"ema20": [round(float(x), 2) for x in tail["ema20"]], "ema50": [round(float(x), 2) for x in tail["ema50"]]},
@@ -3388,6 +3453,13 @@ def intel_live(R, sym, inst):
         if has_opt:
             try:
                 pl = pat_option_plan(sym, c["opt"], live, sl, T[0], near=True)
+                # v230: never suggest a contract that expires today after 13:00 / after the close (₹0.05 strikes are useless)
+                hm_ = now_ist().strftime("%H:%M")
+                if pl and pl.get("expiry") and str(pl["expiry"])[:10] == str(now_ist().date()) and (hm_ >= "13:00" or not h["live"]):
+                    nxt = [e for e in (pl.get("expiries") or []) if str(e)[:10] > str(now_ist().date())]
+                    if nxt:
+                        pl = pat_option_plan(sym, c["opt"], live, sl, T[0], expiry=nxt[0], near=True)
+                        c["expiry_note"] = "இன்னைக்கு expiry முடிஞ்சது → அடுத்த expiry"
                 o = (pl or {}).get("sel") or {}
                 if o.get("ltp"):
                     d = float(o.get("delta") or 0.5)
@@ -3399,7 +3471,7 @@ def intel_live(R, sym, inst):
                     c["option"] = {"text": f"{sym} {int(o['strike']) if float(o['strike']).is_integer() else o['strike']} {c['opt']}", "expiry": pl.get("expiry"),
                                    "ltp": o["ltp"], "entry": [round(est - band, 2), round(est + band, 2)], "sl": psl, "targets": pt, "lot": lot,
                                    "risk": round((est + band - psl) * lot), "delta": round(d, 2), "spread": o.get("spread"), "contract": o.get("contract"),
-                                   "at_zone": not near}
+                                   "at_zone": not near, "money": "ATM" if o.get("atm") else "ITM" if o.get("itm") else "OTM"}
                 else:
                     c["option_err"] = (pl or {}).get("msg") or "option quote இல்லை"
             except Exception as e:
@@ -3408,6 +3480,22 @@ def intel_live(R, sym, inst):
     order = {"✅": 0, "🟡": 1, "⏳": 2, "❌": 3, "NO": 4}
     cards.sort(key=lambda c: (order.get(c["verdict"].split()[0], 5), 0 if (c["side"] == htf) else 1))
     R["calls"] = cards
+    # v230 🎯 one plain line: WHAT to buy, WHERE, and WHEN (or why nothing)
+    g = next((c for c in cards if c.get("zone") and not c["verdict"].startswith("❌")), None)
+    if not g:
+        R["guide"] = {"level": "no", "text": f"இப்போ எந்த strike-ம் எடுக்க வேண்டாம் — {R.get('reason') or 'setup இல்லை'}. {R.get('next') or ''}".strip()}
+    else:
+        o = g.get("option")
+        what = (f"BUY {o['text']} ({o['money']}, {o.get('expiry')}) ₹{o['entry'][0]}–₹{o['entry'][1]} · SL ₹{o['sl']} · T1 ₹{o['targets'][0]}"
+                if o else f"{'BUY' if g['side'] == 'BULL' else 'SELL'} {sym} ₹{g['zone'][0]:,.2f}–₹{g['zone'][1]:,.2f} · SL ₹{g['spot_sl']:,.2f}")
+        if g["verdict"].startswith("✅"):
+            R["guide"] = {"level": "take", "text": f"✅ இப்போ எடுக்கலாம்: {what}. 1 lot மட்டும், SL கட்டாயம்."}
+        elif g["verdict"].startswith("🟡"):
+            R["guide"] = {"level": "ready", "text": f"🟡 Price zone-ல இருக்கு. 5-min confirmation வந்ததும் மட்டும்: {what}."}
+        else:
+            R["guide"] = {"level": "wait", "text": f"⏳ இப்போ வேண்டாம். Spot ₹{(g['zone'][1] if g['side'] == 'BULL' else g['zone'][0]):,.2f}-க்கு வந்து confirm ஆனா: {what}."}
+        if R.get("final") == "NO TRADE" and R["guide"]["level"] != "no":
+            R["guide"]["text"] += f" (மொத்த முடிவு: NO TRADE — {R.get('reason') or ''})"
     R["has_opt"] = has_opt
     return R
 
@@ -10657,6 +10745,13 @@ class H(BaseHTTPRequestHandler):
             try:
                 if qq.get("build") and not FA["busy"] and not _mkt_hours():
                     threading.Thread(target=fa_build, daemon=True, name="fa").start()
+                if qq.get("live"):                         # v230: light — live prices only (no Angel call)
+                    syms = [x for x in str(qq.get("syms") or "").upper().split(",") if x][:80]
+                    if not syms:
+                        L_ = FA.get("lists") or {}
+                        syms = sorted({x for v in L_.values() for x in v})
+                    return self._send(200, _json({"ok": True, "live": fa_live_all(syms), "market_open": market_open(now_ist()),
+                                                  "t": now_ist().strftime("%H:%M:%S")}))
                 if qq.get("sym"):
                     return self._send(200, _json(fa_stock(qq["sym"])))
                 return self._send(200, _json({"ok": True, **fa_view()}))
