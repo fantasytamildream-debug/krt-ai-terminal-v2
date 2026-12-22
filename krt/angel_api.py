@@ -98,6 +98,34 @@ class Angel:
     CANDLE_PER_HOUR = 4500        # v219: Angel getCandleData cap = 3/s · 180/min · 5000/HOUR — the hour cap was never guarded
     HOUR_RESERVE = 300            # last 300 of the hour are kept for requests the user is waiting on
 
+    QUOTE_PER_MIN = 420           # v224: Angel market/v1/quote cap = 10/s · 500/min · 5000/hour (background keeps a margin)
+    QUOTE_PER_HOUR = 4500
+
+    def quote_used(self, sec):
+        w = getattr(self, "_qwin", None) or []
+        now = time.time()
+        return sum(1 for x in list(w) if now - x <= sec)
+
+    def _quote_slot(self):
+        import collections
+        with self._lk:
+            q = self.__dict__.setdefault("_qwin", collections.deque())
+            now = time.time()
+            while q and now - q[0] > 3600:
+                q.popleft()
+            inter = self._is_interactive()
+            m = sum(1 for x in q if now - x <= 60)
+            wait = 0
+            if not inter and m >= self.QUOTE_PER_MIN:
+                wait = 5
+            if not inter and len(q) >= self.QUOTE_PER_HOUR:
+                wait = 30
+        if wait:
+            self.quote_waits = getattr(self, "quote_waits", 0) + 1
+            time.sleep(wait)
+        with self._lk:
+            self._qwin.append(time.time())
+
     def hour_used(self):
         w = getattr(self, "_hwin", None) or []
         now = time.time()
@@ -130,7 +158,22 @@ class Angel:
             self._cwin.append(t_)
             self._hwin.append(t_)
 
-    def _call(self, fn, *a, gap=0.4, tries=4):
+    def _block(self, kind):
+        n_ = getattr(self, "_hit_n", 0) + 1 if time.time() - getattr(self, "_hit_t", 0) < 120 else 1
+        self._hit_n, self._hit_t = n_, time.time()
+        self._cool = time.time() + min(60, 4 * (2 ** min(n_ - 1, 4)))   # v220: 4/8/16/32/60 s — repeated blocks back off longer
+        self.rate_hits = getattr(self, "rate_hits", 0) + 1
+        self.last_block = time.strftime("%H:%M:%S", time.gmtime(time.time() + 19800))     # v224: IST (was server UTC)
+        self.last_block_kind = kind
+        bb = self.__dict__.setdefault("blocks_by", {})
+        bb[kind] = bb.get(kind, 0) + 1
+
+    @staticmethod
+    def _is_rate(txt):
+        t = str(txt or "").lower()
+        return "access rate" in t or "rate limit" in t or "too many" in t or "ab1021" in t
+
+    def _call(self, fn, *a, gap=0.4, tries=4, kind="other"):
         self.ensure()
         self._yield()
         err = None
@@ -148,17 +191,16 @@ class Angel:
                 res = fn(*a)
             except Exception as e:
                 res, err = None, str(e)
-                if "access rate" in err.lower() or "rate limit" in err.lower() or "too many" in err.lower():
-                    n_ = getattr(self, "_hit_n", 0) + 1 if time.time() - getattr(self, "_hit_t", 0) < 120 else 1
-                    self._hit_n, self._hit_t = n_, time.time()
-                    self._cool = time.time() + min(60, 4 * (2 ** min(n_ - 1, 4)))   # v220: 4/8/16/32/60 s — repeated blocks back off longer
-                    self.rate_hits = getattr(self, "rate_hits", 0) + 1
-                    self.last_block = time.strftime("%H:%M:%S")
+                if self._is_rate(err):
+                    self._block(kind)
                     continue
             if isinstance(res, dict) and res.get("status"):
                 return res
             if isinstance(res, dict):
                 err = res.get("message") or res.get("errorcode")
+                if self._is_rate(err) or res.get("errorcode") == "AB1021":
+                    self._block(kind)                  # v224: a rate-limit answer in the JSON is a block too (was retried after 0.8 s)
+                    continue
                 if res.get("errorcode") in ("AG8001", "AG8002", "AG8003"):  # token expired
                     self.api = None
                     self.ensure()
@@ -170,7 +212,7 @@ class Angel:
              "fromdate": start.strftime("%Y-%m-%d %H:%M"), "todate": end.strftime("%Y-%m-%d %H:%M")}
         self._candle_slot()
         try:
-            res = self._call(lambda: self.api.getCandleData(p))
+            res = self._call(lambda: self.api.getCandleData(p), kind="candle")
         except RuntimeError:
             return pd.DataFrame()
         rows = res.get("data") or []
@@ -191,8 +233,9 @@ class Angel:
             batch = {}
             for e, t in flat[i:i + 50]:
                 batch.setdefault(e, []).append(t)
+            self._quote_slot()
             try:
-                res = self._call(lambda: self.api.getMarketData("FULL", batch), gap=0.25)
+                res = self._call(lambda: self.api.getMarketData("FULL", batch), gap=0.25, kind="quote")
             except RuntimeError:
                 continue
             for q in (res.get("data") or {}).get("fetched") or []:

@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v223"
+APP_VERSION = "v224"
 EVC = {"t": 0, "d": None}
 
 
@@ -9222,6 +9222,10 @@ def speed_state():
             out["angel_hour"] = ag.hour_used() if hasattr(ag, "hour_used") else None
             out["angel_hour_cap"] = getattr(ag, "CANDLE_PER_HOUR", None)
             out["angel_blocks"] = getattr(ag, "rate_hits", 0)
+            out["blocks_by"] = dict(getattr(ag, "blocks_by", {}) or {})
+            out["last_block_kind"] = getattr(ag, "last_block_kind", None)
+            if hasattr(ag, "quote_used"):
+                out["quote_min"], out["quote_hour"] = ag.quote_used(60), ag.quote_used(3600)
             out["angel_last_block"] = getattr(ag, "last_block", None)
             cd_ = getattr(ag, "_cool", 0) - time.time()
             out["angel_cooling"] = round(cd_) if cd_ > 0 else 0
@@ -9241,7 +9245,7 @@ def speed_state():
     if out.get("angel_cap") and out.get("angel_min", 0) >= out["angel_cap"] * 0.9:
         tips.append("Angel candle limit நிரம்பியிருக்கு — scans வரிசையில நிக்குது")
     if out.get("angel_cooling"):
-        tips.append(f"Angel இப்போ block பண்ணியிருக்கு (exceeding access rate) — {out['angel_cooling']} s காத்திருக்கு · கடைசி block {out.get('angel_last_block')}")
+        tips.append(f"Angel இப்போ block பண்ணியிருக்கு ({out.get('last_block_kind') or '?'}) — {out['angel_cooling']} s காத்திருக்கு · கடைசி block {out.get('angel_last_block')}")
     if out.get("angel_hour") and out["angel_hour"] >= 3500:
         tips.append(f"Angel மணிநேர candle limit {out['angel_hour']}/5000 — பெரிய builds நிறுத்தி வைக்கப்பட்டது")
     if (out.get("status_ms") or 0) > 2500:
