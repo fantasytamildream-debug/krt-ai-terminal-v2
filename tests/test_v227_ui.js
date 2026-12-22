@@ -11,7 +11,7 @@ const ctx=vm.createContext({data,summary,SPS:{}, Date, n2:String,SX:(label,fn)=>
   localStorage:{getItem:()=>null},setTimeout(){},setInterval(){},document:{addEventListener(){}}, $:()=>null});
 const run=s=>vm.runInContext(s,ctx);
 run(js.slice(js.indexOf("let RNF="),js.indexOf("/* v189 🚀🎰 RISING JACKPOT")));
-run("RNF='ALL';RN_DATA=data;RN_TIME=Date.now()");
+run("RN_DATA=data;RN_TIME=Date.now()");
 const html=run("rnContent({})");
 for(const text of ["2 SL","PAPER · 2","Paper tracking ON","Gamma &lt;x>","Ref ₹12","SL ₹10","Filter match","1 rolled back"]) assert.ok(html.includes(text),text);
 assert.ok(!html.includes("ACTION: BUY")&&!html.includes("<x>"));

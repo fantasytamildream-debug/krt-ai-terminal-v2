@@ -87,4 +87,4 @@ def test_angel_hour_guard():
     from krt.angel_api import Angel
     assert Angel.CANDLE_PER_HOUR <= 4800 and Angel.HOUR_RESERVE > 0
     src = open(os.path.join(os.path.dirname(__file__), "..", "server.py"), encoding="utf-8").read()
-    assert 'qq.get("build") and not FA["busy"] and not _mkt_hours()' in src and "while not _bg_heavy_ok():" in src
+    assert 'qq.get("build") and not FA["busy"] and not _mkt_hours()' in src and "elif not _bg_heavy_ok():" in src

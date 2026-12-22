@@ -57,4 +57,4 @@ def test_server_build_and_views(monkeypatch):
 
 def test_frontend():
     h = open("web/index.html").read()
-    assert 'data-p="fa"' not in h            # v221: F&O Advanced tab removed on request (speed)
+    assert 'data-p="fa"' in h and 'id="p-fa"' in h            # v229: back

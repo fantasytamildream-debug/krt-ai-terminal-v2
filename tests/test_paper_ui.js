@@ -2,8 +2,8 @@
 const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
 const page=fs.readFileSync("web/index.html","utf8"), js=page.split("<script>")[1].split("</script>")[0];
 new vm.Script(js);
-assert.ok(page.includes('<div id="spiderBox"><div class="rn226">') && js.includes('${riseNowBar(S)}<div class="rn-jack">'));
-assert.ok(!page.includes('href="#risingTop"') && page.includes('if(b.dataset.p==="pt") paperShow()'));
+assert.ok(page.indexOf('id="risingTop"')>0 && page.indexOf('id="risingTop"')<page.indexOf('id="spiderBox"'));
+assert.ok(page.includes('href="#risingTop"') && page.includes('if(b.dataset.p==="pt") paperShow()'));
 assert.ok(!js.includes('$("p-pt").innerHTML'));
 assert.ok(js.includes('setInterval(()=>paperFetch(),5000)'));
 const date="2026-12-22";

@@ -151,9 +151,9 @@ def test_scenario_status_flow():
 
 def test_v214_button_everywhere():
     h = open(os.path.join(os.path.dirname(__file__), "..", "web", "index.html"), encoding="utf-8").read()
-    # v221: KRT AI Intelligence + F&O Advanced removed on request (speed)
-    assert 'data-p="ki"' not in h and 'id="p-ki"' not in h and 'data-p="fa"' not in h and 'id="p-fa"' not in h
-    assert 'function intelB(sym){ return "";' in h
+    # v229: both tabs are back
+    assert 'data-p="ki"' in h and 'id="p-ki"' in h and 'data-p="fa"' in h and 'id="p-fa"' in h
+    assert 'function intelB(sym){ return "";' not in h and "function intelHome" in h
     assert "${intelB(o.symbol||o.underlying||o.name)}" in h          # option chart popup
     assert "${intelB(SMSEL)}" in h and "${intelB(c.symbol)}" in h and "${intelB((D.stock||{}).symbol)}" in h and "${intelB(o.sym)}" in h
 

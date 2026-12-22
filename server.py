@@ -2731,76 +2731,65 @@ def _fa_hist(sym, inst):
     return df, True
 
 
-def _fa_window(t=None):
-    t = t if t is not None else now_ist()
-    return t.weekday() >= 5 or not ("09:00" <= t.strftime("%H:%M") < "15:45")
-
-
-def _fa_available():
-    if not _fa_window():
-        return False
-    if not angel_configured() or not _bg_heavy_ok():
-        return False
-    return not (ANGEL and ANGEL.paused("candle"))
-
-
-def fa_request():
-    """Queue once. The worker owns both cache restoration and the expensive daily build."""
-    if not _fa_window() or FA["busy"] or not angel_configured():
-        return False
-    FA_WAKE.set()
-    return True
-
-
-FA_WAKE = threading.Event()
-
-
 def fa_build(force=False):
     """v209 🚀 F&O Advanced Level — every F&O stock's ~5-year daily (hist_daily, cached a session) → krt.fnoadv.analyse.
     Runs once a day after the close (and on start if nothing is built). Angel fetches are throttled (≥ 0.5 s apart) so live scans
     are not starved. Read-only; no calls / orders are created."""
     from krt import fnoadv as FAm
     from krt.money import SECTOR as _SEC
-    if not _fa_window() or FA["busy"] or not FA["lock"].acquire(blocking=False):
+    if FA["busy"] or not FA["lock"].acquire(blocking=False):
         return
     try:
-        FA.update(busy=True, err=None, done=0, stage="")
+        FA.update(busy=True, err=None, done=0)
         inst = load_inst(ROOT / "data" / "cache")
         syms = sorted(n for n in (inst.get("fno") or []) if n in (inst.get("eq") or {}) and n not in INDEX4 and n not in WT_IDX)
         FA["total"] = len(syms)
         D = {}
-        for s_ in syms:
-            called = False
-            while not _fa_available():
-                if not _fa_window():
-                    FA["stage"] = "Live scans first · 15:45 IST"
+
+        def _fa_wait():
+            """v229: never fight the live scans — wait out market hours, the hourly budget and any Angel candle pause."""
+            while True:
+                ag_ = get_angel()
+                if _mkt_hours():
+                    FA["stage"] = "⏸ Market நேரம் — 15:45-க்கு அப்புறம் தொடரும்"
+                    time.sleep(60)
+                elif not _bg_heavy_ok():
+                    FA["stage"] = "⏸ Angel மணிநேர limit பக்கம் — காத்திருக்கு"
+                    time.sleep(30)
+                elif ag_.paused("candle"):
+                    FA["stage"] = f"⏸ Angel candle pause {ag_.paused('candle')} s — காத்திருக்கு"
+                    time.sleep(min(30, max(2, ag_.paused("candle"))))
+                else:
+                    FA["stage"] = ""
                     return
-                FA["stage"] = "Angel candles paused · மீண்டும் முயற்சிக்கிறது"
-                time.sleep(30)
-            FA["stage"] = ""
+
+        def _fa_one(s_):
+            called = False
+            _fa_wait()
             try:
                 df, called = _fa_hist(s_, inst)
                 if df is not None and len(df) >= 260:
                     D[s_] = df
             except Exception:
                 pass
-            FA["done"] += 1
             if called:
-                time.sleep(2.0 if _mkt_hours() else 0.35)      # v219: gentle in market hours
-        if not _fa_available() or not D:
-            FA["err"] = "Daily candles pending · முந்தைய result இருந்தால் அதைத் தொடர்ந்து காட்டுகிறோம்"
-            return
+                time.sleep(0.35)
+        for s_ in syms:
+            _fa_one(s_)
+            FA["done"] += 1
+        miss = [s_ for s_ in syms if s_ not in D]
+        if miss:                                             # v229: one retry pass for the ones Angel refused / timed out
+            FA["stage"] = f"🔁 retry {len(miss)}"
+            time.sleep(20)
+            for s_ in miss:
+                _fa_one(s_)
+        FA["stage"] = ""
+        FA["missing"] = [s_ for s_ in syms if s_ not in D]
         nif, _ = _fa_hist("NIFTY", inst)
         sec = dict(SEC_EXTRA)
         sec.update(_SEC)
-        if not _fa_window():
-            return
-        FA["stage"] = "Strategy backtest"
         R = FAm.analyse(D, nif, sec)
-        if not R.get("stocks"):
-            FA["err"] = "Daily analysis pending · " + str((R.get("errors") or ["no valid history"])[0])[:120]
-            return
-        FA.update(R=R, lists=FAm.lists(R), built=now_ist().strftime("%Y-%m-%d %H:%M"), day=_hd_session_day(now_ist()), t=time.time())
+        FA.update(R=R, lists=FAm.lists(R), built=now_ist().strftime("%Y-%m-%d %H:%M"), day=str(now_ist().date()), t=time.time())
         try:                                              # v220: + GitHub copy (without the big pattern library)
             from krt.store import Store
             st_ = Store("fnoadv.json", default={}, min_gap=0)
@@ -2813,17 +2802,15 @@ def fa_build(force=False):
         try:                                              # v210: saved → after a restart the tab opens instantly
             import pickle
             FA_FILE.parent.mkdir(parents=True, exist_ok=True)
-            tmp = FA_FILE.with_suffix(".tmp")
-            with open(tmp, "wb") as f_:
+            with open(FA_FILE, "wb") as f_:
                 pickle.dump({"R": R, "built": FA["built"], "day": FA["day"]}, f_)
-            tmp.replace(FA_FILE)
         except Exception:
             traceback.print_exc()
     except Exception as e:
         FA["err"] = f"{type(e).__name__}: {str(e)[:120]}"
         traceback.print_exc()
     finally:
-        FA.update(busy=False,stage="")
+        FA["busy"] = False
         FA["lock"].release()
 
 
@@ -2893,26 +2880,20 @@ def _core_ready():
 
 
 def fa_loop():
-    FA["restoring"] = True
-    try:
-        fa_restore()
-    finally:
-        FA["restoring"] = False
+    fa_restore()                                       # v210: last build shown at once
+    time.sleep(240)                                    # let the morning / start-up scans go first
     while True:
         try:
             t = now_ist()
-            manual = FA_WAKE.is_set()
-            FA_WAKE.clear()
-            if _fa_window(t) and (manual or FA["R"] is None or FA.get("day") != _hd_session_day(t)):
-                if _fa_available():
-                    fa_build()
-                elif angel_configured():
-                    FA["stage"] = "Angel candles paused · retry pending"
-            # Never start a full build while live NSE scans have priority.
-        except Exception as exc:
-            FA["err"] = type(exc).__name__
+            hm = t.strftime("%H:%M")
+            stale = FA["R"] is None or (FA["day"] != str(t.date()) and (hm >= "15:45" or t.weekday() >= 5 or hm < "09:00"))
+            if _mkt_hours(t):
+                stale = False                          # v215: market hours = live scans first; build after 15:45 (or 🔄 Rebuild)
+            if angel_configured() and stale:
+                fa_build()
+        except Exception:
             traceback.print_exc()
-        FA_WAKE.wait(60 if FA.get("stage") and not FA.get("busy") else 120)
+        time.sleep(600)
 
 
 def _fa_row(s):
@@ -2921,13 +2902,13 @@ def _fa_row(s):
 
 def fa_view():
     from krt import fnoadv as FAm
+    if FA["R"] is None:
+        fa_restore()
     R = FA["R"]
-    busy = FA["busy"] or FA_WAKE.is_set() or FA.get("restoring",False)
-    base = {"busy": busy, "done": FA["done"], "total": FA["total"], "built": FA["built"], "err": FA["err"],
+    base = {"busy": FA["busy"], "done": FA["done"], "total": FA["total"], "built": FA["built"], "err": FA["err"],
             "stage": FA.get("stage") or "",
-            "wait": (None if busy else
-                     "Market நேரம் · முழு build 15:45 IST-க்கு பிறகு. ஒரு symbol-ஐ இப்போ தேடலாம்." if not _fa_window() else
-                     "Angel connection தேவை" if not angel_configured() else (FA.get("stage") if not R else None)) ,
+            "wait": (None if FA["R"] is not None or FA["busy"] or not _mkt_hours() else
+                     "Market நேரம் — live scans வேகமா இருக்க இந்த build 15:45-க்கு அப்புறம் தானா ஓடும் (🔄 Rebuild-ம் market நேரத்துல ஓடாது)"),
             "sections": FAm.SECTIONS, "missing": ["Fundamentals (sales / profit / ROE …)", "Delivery %", "FII / DII / MF / promoter holdings",
                                                    "Bulk / block deals, insider trades", "Futures rollover / basis history", "IV rank history",
                                                    "ML model zoo (XGBoost / LSTM …)", "4h / 1h multi-timeframe (daily-based only here)", "F&O ban list"]}
@@ -2941,32 +2922,6 @@ def fa_view():
             "all": sorted(R["stocks"])}
 
 
-def fa_lookup(sym):
-    """A requested stock can open before a full market build. No fabricated universe statistics."""
-    from krt import fnoadv as FAm
-    sym = str(sym or "").strip().upper()
-    if not sym:
-        return {"ok":False,"msg":"F&O symbol தேவை"}
-    R = FA.get("R")
-    if sym in ((R or {}).get("stocks") or {}):
-        return fa_stock(sym,R=R)
-    inst = load_inst(ROOT / "data" / "cache")
-    if sym not in (inst.get("fno") or []) or sym not in (inst.get("eq") or {}):
-        return {"ok":False,"msg":"NSE F&O பட்டியலில் symbol இல்லை"}
-    df = (HD.get("daily") or {}).get(sym)
-    if df is None or len(df)<260:
-        df,_ = hist_daily(sym)
-    if df is None or len(df)<260:
-        return {"ok":False,"msg":"260 முடிந்த daily candles தேவை · data pending"}
-    df = df.loc[df.index.normalize() <= pd.Timestamp(_hd_session_day(now_ist()))]
-    if len(df)<260:
-        return {"ok":False,"msg":"260 முடிந்த daily candles தேவை · data pending"}
-    R = FAm.analyse({sym:df},HD.get("nifty"),{})
-    out = fa_stock(sym,R=R,df=df,option=False)
-    out["single"] = True
-    return out
-
-
 def fa_stock(sym, R=None, df=None, option=True):
     from krt import fnoadv as FAm
     R = R if R is not None else FA["R"]
@@ -2976,8 +2931,6 @@ def fa_stock(sym, R=None, df=None, option=True):
     s = R["stocks"][sym]
     if df is None:
         df, _ = hist_daily(sym)
-    if df is None or len(df)<120:
-        return {"ok":False,"msg":"Chart history pending · மீண்டும் முயற்சிக்கவும்"}
     d = FAm.frame(df)
     tail = d.iloc[-500:]
     bars = [[str(i.date()), round(float(r.open), 2), round(float(r.high), 2), round(float(r.low), 2), round(float(r.close), 2), float(r.volume)]
@@ -3258,12 +3211,8 @@ def intel_get(sym, asof=None, side_hint=None):
     sym = str(sym or "").upper().strip()
     if not sym:
         return {"ok": False, "msg": "symbol வேணும்"}
-    t0 = now_ist().tz_localize(None)
     key = (sym, asof or "")
-    slot = t0.floor("5min")
     hit = INTEL["cache"].get(key)
-    if hit and not asof and (len(hit)<3 or hit[2]!=slot):
-        hit = None
     if hit and time.time() - hit[0] < (600 if asof else 90):
         R = dict(hit[1])
         if R.get("ok") and not asof:
@@ -3271,7 +3220,6 @@ def intel_get(sym, asof=None, side_hint=None):
                 intel_live(R, sym, load_inst(ROOT / "data" / "cache"))
             except Exception as e:
                 R["live_err"] = f"{type(e).__name__}"
-        R["telegram"] = intel_telegram(R)
         return R
     inst = load_inst(ROOT / "data" / "cache")
     t0 = now_ist().tz_localize(None)
@@ -3280,12 +3228,7 @@ def intel_get(sym, asof=None, side_hint=None):
         return {"ok": False, "msg": f"{sym}: இந்த index-க்கு 5-min data source இல்லை (NIFTY / BANKNIFTY / FINNIFTY / SENSEX மட்டும்)"}
     if kind == "STOCK" and sym not in (inst.get("eq") or {}):
         return {"ok": False, "msg": f"{sym}: NSE equity list-ல இல்லை (spelling?)"}
-    d5 = FF.frame(sym,t0)
-    if kind == "MCX":
-        from krt import commodity as CM
-        d5 = FF.closed((CM.FR.get(sym) or (None,{}))[1].get("5M"),t0)
-    if d5 is None or len(d5)<200:
-        d5 = _wt_frame(sym,t0,inst,ttl=0) if kind!="MCX" or sym in WT_MCX else None
+    d5 = _wt_frame(sym, t0, inst) if kind != "MCX" or sym in WT_MCX else None
     if kind == "INDEX" and (d5 is None or len(d5) < 200):    # v215: market memory still loading → 9 days of spot 5-min straight from Angel
         try:
             from krt.instruments import INDEX_SPOT
@@ -3301,9 +3244,6 @@ def intel_get(sym, asof=None, side_hint=None):
             d5 = get_angel().candles("MCX", f[0], "FIVE_MINUTE", t0 - pd.Timedelta(days=6), t0)
             if d5 is not None and len(d5):
                 d5 = d5[d5.index <= t0.floor("5min") - pd.Timedelta(minutes=5)]
-    if d5 is not None and len(d5):
-        d5 = d5.loc[d5.index+pd.Timedelta(minutes=5)<=t0].copy()
-        FF.remember(sym,d5,t0)
     if d5 is not None and len(d5) and "volume" not in d5.columns:
         d5 = d5.copy()
         d5["volume"] = 0.0                                   # spot index = no volume (futures give the proxy below)
@@ -3337,13 +3277,10 @@ def intel_get(sym, asof=None, side_hint=None):
         cut = pd.Timestamp(asof)
         d5 = d5[d5.index <= cut] if d5 is not None else None
         vol5 = vol5[vol5.index <= cut] if vol5 is not None else None
-        dd = dd[dd.index.normalize() < cut.normalize()] if dd is not None else None
-        if vol5 is not None and d5 is not None:
-            common = vol5.index.intersection(d5.index)
-            basis = float(vol5.loc[common[-1],"close"]-d5.loc[common[-1],"close"]) if len(common) else 0.0
+        dd = dd[dd.index <= cut.normalize()] if dd is not None else None
         t0 = cut + pd.Timedelta(minutes=5)
     oi = None
-    if kind == "INDEX" and not asof:
+    if kind == "INDEX":
         full = STATE.get("full") or {}
         ix = next((x for x in full.get("index") or [] if x.get("index") == sym), None)
         if ix and str(full.get("session") or "")[:10] == str(now_ist().date()):
@@ -3357,7 +3294,7 @@ def intel_get(sym, asof=None, side_hint=None):
         R["msg"] = (f"{sym}: Angel இப்போ candle data தரல (exceeding access rate — {round(cd_)} s block). 1–2 நிமிஷம் கழிச்சு 🔄 Refresh."
                     if cd_ > 0 else f"{sym}: 5-min candles கிடைக்கல ({0 if d5 is None else len(d5)} bars) — Angel பதில் தரல / symbol சரியா? 1 நிமிஷம் கழிச்சு 🔄 Refresh.")
         return R                                        # not cached → the next Refresh tries again
-    INTEL["cache"][key] = (time.time(), R, slot)
+    INTEL["cache"][key] = (time.time(), R)
     if len(INTEL["cache"]) > 40:
         for k in sorted(INTEL["cache"], key=lambda k: INTEL["cache"][k][0])[:15]:
             INTEL["cache"].pop(k, None)
@@ -3375,8 +3312,7 @@ def intel_get(sym, asof=None, side_hint=None):
 def _intel_ltp(sym, kind, inst):
     """live price: ticker first (indices / MCX, every few seconds), else one quote call."""
     x = (TICK.get("items") or {}).get(sym)
-    tick_now = FF.clock()
-    if x and x.get("ltp") and FF.recent(f"{tick_now.date()} {TICK.get('t')}",tick_now,30):
+    if x and x.get("ltp"):
         return float(x["ltp"]), "live"
     try:
         if kind == "STOCK":
@@ -3387,11 +3323,8 @@ def _intel_ltp(sym, kind, inst):
         else:
             from krt.instruments import INDEX_SPOT
             ex, tok = INDEX_SPOT[sym]
-        if not tok or not angel_configured():
-            return None,None
-        q = get_angel().quotes({ex:[str(tok)]}).get(str(tok)) or {}
-        if (FF.price(q.get("ltp")) and q.get("exchange") in (None,ex) and
-                str(q.get("symbolToken",tok))==str(tok) and PULSE.feed_time(q,FF.clock(),30) is not None):
+        q = opt_quotes([(ex, str(tok))], ttl=8, force=True).get(str(tok)) or {}
+        if q.get("ltp"):
             return float(q["ltp"]), "live quote"
     except Exception:
         pass
@@ -3438,7 +3371,7 @@ def intel_live(R, sym, inst):
             v, why = "❌ DON'T TAKE", f"HTF {htf.lower()} — இந்த பக்கம் trend-க்கு எதிர்"
         elif rr < 1.5:
             v, why = "❌ DON'T TAKE", f"R:R {rr} (< 1.5) — reward குறைவு"
-        elif ltp and near and sc.get("status") == "CONFIRMED" and h["live"]:
+        elif near and sc.get("status") == "CONFIRMED" and h["live"]:
             v, why = "✅ TAKE NOW", sc["why"]
         elif near:
             v, why = "🟡 READY — confirmation வேணும்", f"price zone-ல இருக்கு · {sc['confirm']}"
@@ -10656,6 +10589,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _json({"ok": False, "msg": "Angel One not configured — no live data (nothing is made up)."}))
             try:
                 from krt import command as CMD
+                from krt.instruments import load as load_inst
                 if self.path.startswith("/api/cc/chain"):
                     sym = str(qq.get("symbol") or "").upper()
                     r_ = CMD._c(f"ch|{sym}|{qq.get('expiry')}", 15, lambda: CMD.chain(get_angel(), load_inst(ROOT / "data" / "cache"), sym, qq.get("expiry")))
@@ -10688,7 +10622,7 @@ class H(BaseHTTPRequestHandler):
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": str(e)[:150]}))
             return self._send(404, _json({"ok": False}))
-        if self.path.partition("?")[0] == "/api/intel":
+        if self.path.startswith("/api/intel"):            # 🧠 v229: back — read-only, user-priority Angel lane
             from urllib.parse import urlparse, parse_qs
             qq = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             if qq.get("list"):
@@ -10699,7 +10633,7 @@ class H(BaseHTTPRequestHandler):
                     return self._send(200, _json({"idx": list(WT_IDX), "mcx": list(WT_MCX), "fno": []}))
             try:
                 with _interactive():                       # v215: the user is waiting — never queue behind background scans
-                    return self._send(200, _json(_py(intel_get(qq.get("sym"), qq.get("asof") or None, qq.get("side")))))
+                    return self._send(200, _json(intel_get(qq.get("sym"), qq.get("asof") or None, qq.get("side"))))
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": f"intel: {type(e).__name__} {str(e)[:140]}"}))
@@ -10717,16 +10651,15 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": f"stocks: {type(e).__name__} {str(e)[:120]}"}))
-        if self.path.partition("?")[0] == "/api/fnoadv":
+        if self.path.startswith("/api/fnoadv"):          # 🚀 v229: back — builds only outside market hours
             from urllib.parse import urlparse, parse_qs
             qq = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
             try:
-                if qq.get("build") == "1":
-                    fa_request()
+                if qq.get("build") and not FA["busy"] and not _mkt_hours():
+                    threading.Thread(target=fa_build, daemon=True, name="fa").start()
                 if qq.get("sym"):
-                    with _interactive():
-                        return self._send(200, _json(_py(fa_lookup(qq["sym"]))))
-                return self._send(200, _json(_py({"ok": True, **fa_view()})))
+                    return self._send(200, _json(fa_stock(qq["sym"])))
+                return self._send(200, _json({"ok": True, **fa_view()}))
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": f"fnoadv: {type(e).__name__} {str(e)[:120]}"}))
@@ -11123,7 +11056,9 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             return self._send(400, _json({"ok": False, "msg": "தவறான request"}))
 
-        if self.path == "/api/intel/shot":
+        if self.path == "/api/intel/shot":              # v221: removed with KRT AI Intelligence
+            return self._send(200, _json({"ok": False, "msg": "removed (v221)"}))
+        if self.path == "/api/intel/shot_old":
             try:
                 return self._send(200, _json(intel_shot(str(d.get("b64") or ""), str(d.get("mime") or "image/png"), str(d.get("note") or ""))))
             except Exception as e:
@@ -11393,7 +11328,7 @@ if __name__ == "__main__":
     threading.Thread(target=ticker, daemon=True).start()
     threading.Thread(target=news_loop, daemon=True).start()
     threading.Thread(target=gu_loop, daemon=True).start()
-    threading.Thread(target=fa_loop, daemon=True, name="fa").start()
+    threading.Thread(target=fa_loop, daemon=True, name="fa").start()     # v229: back · builds after 15:45 / before 09:00 only
     # v214: 📈 Stocks tab removed on request (heavy load) — stk_loop no longer started
     threading.Thread(target=elite_loop, daemon=True).start()
     threading.Thread(target=power_loop, daemon=True).start()

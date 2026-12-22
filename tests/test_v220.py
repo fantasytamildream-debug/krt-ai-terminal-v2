@@ -50,6 +50,7 @@ def test_status_build_marks_interactive():
     assert "_iag._TL.fast = True" in src and "_iag._TL.fast = False" in src      # v225: status = fast turn, not the user reserve
 
 
-def test_v221_removed_features():
+def test_v229_features_back():
     src = open(os.path.join(os.path.dirname(__file__), "..", "server.py"), encoding="utf-8").read()
-    assert "threading.Thread(target=fa_loop" not in src and "F&O Advanced நீக்கப்பட்டது (v221)" in src and "KRT AI Intelligence நீக்கப்பட்டது (v221)" in src
+    assert "threading.Thread(target=fa_loop" in src and "F&O Advanced நீக்கப்பட்டது" not in src and "KRT AI Intelligence நீக்கப்பட்டது" not in src
+    assert "def _fa_wait():" in src and 'ag_.paused("candle")' in src
