@@ -19,7 +19,7 @@ const ctx=vm.createContext({
 box.querySelectorAll=()=>[];
 function run(s){return vm.runInContext(s,ctx)}
 run(js.slice(js.indexOf("let RNF="),js.indexOf("/* v189 🚀🎰 RISING JACKPOT")));
-run("RN_DATA=data; RN_TIME=Date.now(); rnRefresh()");
+run("RNF='ALL';RN_DATA=data; RN_TIME=Date.now(); rnRefresh()");
 for(const needle of ["BEST SETUP","GOOD","RISKY","எல்லாம் (6)","Momentum 72/100","Setup 7.2/10","chart wait",
     "CRASH","Gainers","Losers","DN1","UP1","53s","Gamma 2/12","&lt;test>"]){
   assert.ok(box.innerHTML.includes(needle),needle);

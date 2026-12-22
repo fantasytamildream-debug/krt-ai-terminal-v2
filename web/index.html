@@ -599,8 +599,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
     </div>
   </header>
   <div id="ylBar" style="position:sticky;top:0;z-index:50"></div>
-  <div id="risingTop" class="rn226" aria-label="Rising Now"><div class="hint">🚀 RISING NOW · Feed waiting…</div></div>
-  <div id="spiderBox"></div>
+  <div id="spiderBox"><div class="rn226"><div class="hint">🚀 RISING NOW · Feed waiting…</div></div></div>
   <div id="chiefBox"></div>
   <div id="bellBox" class="bellbox" hidden></div>
 
@@ -630,9 +629,10 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
   <nav class="tabs" role="tablist" id="tabs">
     <button role="tab" data-p="cl" aria-selected="false">📢 Calls <span id="clCount"></span></button>
     <button role="tab" data-p="pt">📝 Paper Trade</button>
-    <a href="#risingTop" style="color:#4ade80;white-space:nowrap;padding:10px 12px;text-decoration:none;font-weight:700" onclick="rnRefresh();rnFetch()">↑ Rising Now</a>
     <button role="tab" data-p="tri">🔱 AI Triple Market Alpha</button>
     <button role="tab" data-p="cc" aria-selected="true">🏛 Command Center</button>
+    <button role="tab" data-p="fa" style="background:linear-gradient(90deg,#0ea5e9,#22c55e);color:#fff;font-weight:900">🚀 F&O Advanced</button>
+    <button role="tab" data-p="ki" style="background:linear-gradient(90deg,#7c3aed,#0ea5e9);color:#fff;font-weight:900">🧠 KRT AI Intelligence</button>
     <button role="tab" data-p="agent" style="background:linear-gradient(90deg,#7c3aed,#db2777);color:#fff;font-weight:900">🤖 Mannan AI</button>
 
     <button role="tab" data-p="jv">🤖 JARVIS</button>
@@ -674,6 +674,8 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
   <section class="pane" id="p-jv" hidden><div id="jvTop"></div><div id="jvBody"></div></section>
   <section class="pane" id="p-tri" hidden></section>
   <section class="pane" id="p-cr" hidden></section>
+  <section class="pane" id="p-ki" hidden><div id="intelM"></div></section>
+  <section class="pane" id="p-fa" hidden><div class="cempty">🚀 F&O Advanced Level loading…</div></section>
   <section class="pane" id="p-agent" hidden><div class="cempty">🤖 Mannan AI agent loading…</div></section>
   <section class="pane" id="p-dh" hidden></section>
   <section class="pane" id="p-gk" hidden></section>
@@ -809,6 +811,8 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   document.querySelectorAll(".pane").forEach(p=>p.hidden = p.id !== "p-"+b.dataset.p);
   subTabs(b.dataset.p);
   if(b.dataset.p==="pt") paperShow();
+  if(b.dataset.p==="fa") faSwitch("fa");
+  if(b.dataset.p==="ki"&&!INT.R&&!INT.sym) intelHome();
 });
 (()=>{ const nav=document.getElementById("tabs"); if(!nav) return;
   Object.keys(TABPAR).forEach(k=>{ const b=nav.querySelector(`button[data-p="${k}"]`); if(b) b.style.display="none"; });
@@ -4218,10 +4222,41 @@ const FA_STORE={fa:{S:null,Q:"best",D:null},st:{S:null,Q:"multi",D:null}};
 const FAP=()=>"p-"+FAM, FAURL=()=>FAM==="st"?"/api/stocks":"/api/fnoadv";
 function faRe(){ const p=$(FAP()); if(p) p.innerHTML=faHTML(FAS); }
 function faSwitch(m){ FA_STORE[FAM]={S:FAS,Q:FAQ,D:FAD}; FAM=m; ({S:FAS,Q:FAQ,D:FAD}=FA_STORE[m]); faRe(); faLoad(); }
-async function faLoad(build){ try{ const r=await fetch(FAURL()+(build?"?build=1":"")); FAS=await r.json(); }catch(e){ FAS={ok:false,msg:String(e)}; }
-  const p=$(FAP()); if(p&&!p.hidden) p.innerHTML=faHTML(FAS); }
-async function faOpen(sym){ FAD={loading:sym}; $(FAP()).innerHTML=faHTML(FAS); try{ const r=await fetch(FAURL()+"?sym="+encodeURIComponent(sym)); FAD=await r.json(); }catch(e){ FAD={ok:false,msg:String(e)}; }
-  $(FAP()).innerHTML=faHTML(FAS); const d=$("faDet"); if(d) d.scrollIntoView({behavior:"smooth",block:"start"}); }
+let faSeq=0, faDetailSeq=0, faPending=false;
+async function faGet(path){
+  const ac=new AbortController(), timer=setTimeout(()=>ac.abort(),60000);
+  try{
+    const r=await fetch(path,{cache:"no-store",signal:ac.signal});
+    return await r.json();
+  }catch(e){return {ok:false,msg:ac.signal.aborted?"Timeout · மீண்டும் முயற்சிக்கவும்":String(e)}}
+  finally{clearTimeout(timer)}
+}
+async function faLoad(build){
+  if(faPending&&!build) return;
+  const seq=++faSeq, mode=FAM; faPending=true;
+  const data=await faGet(FAURL()+(build?"?build=1":""));
+  if(seq!==faSeq) return;
+  faPending=false;
+  if(mode!==FAM) return;
+  FAS=data;
+  const p=$(FAP());
+  if(p&&!p.hidden){
+    const inp=$("faSym"), q=inp?.value||"", focus=!!inp&&document.activeElement===inp;
+    p.innerHTML=faHTML(FAS);
+    const next=$("faSym");
+    if(next){next.value=q;if(focus) next.focus({preventScroll:true})}
+  }
+}
+async function faOpen(sym){
+  sym=String(sym||"").trim().toUpperCase();
+  if(!sym) return;
+  const seq=++faDetailSeq, mode=FAM;
+  FAD={loading:sym}; faRe();
+  const data=await faGet(FAURL()+"?sym="+encodeURIComponent(sym));
+  if(seq!==faDetailSeq||mode!==FAM) return;
+  FAD=data;faRe();
+  const d=$("faDet"); if(d&&!$(FAP()).hidden) d.scrollIntoView({behavior:"smooth",block:"start"});
+}
 const FA_STG={0:"#64748b",1:"#84cc16",2:"#22c55e",3:"#f59e0b",4:"#16a34a",5:"#0ea5e9",6:"#3b82f6",7:"#dc2626"};
 function faCard(s){ if(!s) return ""; const P=s.plan||{}, bear=s.side==="BEAR", c=bear?"#dc2626":FA_STG[s.stage]||"#64748b", dt=P.trigger?((P.trigger/s.close-1)*100):null;
   return `<div class="rrow" style="border:2px solid ${c};padding:7px;cursor:pointer" onclick="faOpen('${esc(s.symbol)}')">
@@ -4355,7 +4390,7 @@ function faProj(P){ if(!P) return ""; const H=P.horizons||{}, sd=P.same_day_to_m
    <div class="hint">"மேல முடிஞ்சது" = காலம் முடிவில் விலை மேல. "+10% touch" = இடையில ஒரு தடவையாவது தொட்டது — ரெண்டும் வேற. இது இந்த stock-ஓட பழைய data மட்டும், prediction இல்லை.</div>`; }
 function faDetail(){ if(!FAD) return ""; if(FAD.loading) return `<div id="faDet" class="ag-card">⏳ ${esc(FAD.loading)} loading…</div>`; if(!FAD.ok) return `<div id="faDet" class="ag-card">⚠ ${esc(FAD.msg||"")}</div>`;
   const s=FAD.stock, M=FAD.match, bt=FAD.bt_today||{};
-  return `<div id="faDet" class="ag-card" style="border:3px solid #0ea5e9;margin-top:8px"><div class="ctop"><b style="font-size:18px">${esc(s.symbol)} — ${esc(s.stage_label)}</b><span><button class="intelbtn" onclick="intelOpen('${esc(s.symbol)}')">🧠 KRT AI INTELLIGENCE</button> <button class="pickbtn" onclick="FAD=null;faRe()">✕</button></span></div>
+  return `<div id="faDet" class="ag-card" style="border:3px solid #0ea5e9;margin-top:8px">${FAD.single?`<div class="hint">இந்த stock மட்டும் · முழு F&amp;O comparison அடுத்த build-ல் வரும்</div>`:""}<div class="ctop"><b style="font-size:18px">${esc(s.symbol)} — ${esc(s.stage_label)}</b><span><button class="intelbtn" onclick="intelOpen('${esc(s.symbol)}')">🧠 KRT AI INTELLIGENCE</button> <button class="pickbtn" onclick="FAD=null;faRe()">✕</button></span></div>
    ${FAM==="st"?`<div style="margin-bottom:6px">${faHoldBits(s)}<div style="font-size:12.5px;margin-top:3px">${(s.hold_checks||[]).map(([a,b])=>`<span style="color:${b?"#86efac":"#fca5a5"}">${b?"✓":"✗"} ${esc(a)}</span>`).join(" · ")}</div></div>`:""}
    ${faChart(FAD)}
    <div style="margin-top:8px">${faSheet(FAD)}</div>
@@ -4373,13 +4408,14 @@ function faDetail(){ if(!FAD) return ""; if(FAD.loading) return `<div id="faDet"
 function faHTML(F){ if(!F) return '<div class="cempty">loading…</div>'; if(F.ok===false) return `<div class="cempty">⚠ ${esc(F.msg||"")}</div>`;
   const B=F.breadth||{}, L=F.lists||{}, S=F.stocks||{}, sec=F.sections||[];
   const ST_=FAM==="st";
+  if(!F.lists&&FAD?.ok) setTimeout(faDraw,0);
   const head=`<div class="ag-card" style="border:3px solid ${ST_?"#a855f7":"#22c55e"}">${ST_?`<h3>📈 STOCKS — Multibagger / holding watch <small class="hint">எல்லா NSE stocks · penny இல்லை (≥ ₹${(F.cfg||{}).min_price||50}) · 50-day turnover ≥ ₹${(F.cfg||{}).min_turnover_cr||3} Cr · 3 வருட daily · ${F.n||0} stocks · built ${esc(F.built||"—")} · 🔕 alerts / notifications இல்லை</small></h3>`
       :`<h3>🚀 F&O ADVANCED LEVEL — பெரிய move-ஐ முன்னாடியே பிடிக்க <small class="hint">daily candles (~5 வருடம்) · NSE F&O stocks · ${F.n||0} stocks · built ${esc(F.built||"—")}</small></h3>`}
     ${F.wait?`<div style="color:#fbbf24">⏸ ${esc(F.wait)}</div>`:""}${F.busy?`<div style="color:#fbbf24">⏳ building… ${esc(F.stage||"")} ${F.done}/${F.total} stocks (${ST_?"முதல் தடவை 15–25 நிமிஷம் · அப்புறம் தினமும் market close-க்கு அப்புறம் தானா":"முதல் தடவை ~5–10 நிமிஷம்"} — Angel-ஐ மெதுவா கேட்குது)</div>`:""}${F.err?`<div style="color:#fca5a5">⚠ ${esc(F.err)}</div>`:""}
     ${B.n?`<div>🧭 Market: <b>${esc(B.regime||"—")}</b> · 50-DMA மேல ${B.above50}% · 200-DMA மேல ${B.above200}% · 52W high அருகில் ${B.near_52h} stocks · base rate (எந்த நாளும் ${FAM==="st"?"60 நாள்ல +50%":"20 நாள்ல +20%"}): <b>${F.base_rate}%</b></div>`:""}
     <div style="margin-top:4px"><button class="pickbtn" onclick="faLoad(1)">🔄 Rebuild</button> <input id="faSym" placeholder="${FAM==="st"?"எந்த stock-உம் (உதா CUPID)":"எந்த F&O stock-உம் (உதா ANGELONE)"}" style="width:220px" onkeydown="if(event.key==='Enter')faOpen(this.value.trim().toUpperCase())"> <button class="pickbtn" onclick="faOpen($('faSym').value.trim().toUpperCase())">🔍</button></div>
     <details style="margin-top:3px"><summary class="hint" style="cursor:pointer">இந்த tab-ல இல்லாதது (data source இல்லை — guess பண்ணல)</summary><div class="hint">${(F.missing||[]).map(esc).join(" · ")}</div></details></div>`;
-  if(!F.lists) return `<div class="ag">${head}${F.busy?"":`<div class="cempty">இன்னும் build ஆகல — 🔄 Rebuild அழுத்துங்க (market close-க்கு அப்புறம் தானா ஓடும்${ST_?" · market நேரத்துல build பண்ணா live scans மெதுவாகலாம்":""}).</div>`}</div>`;
+  if(!F.lists) return `<div class="ag">${head}${faDetail()}${F.busy||F.wait||FAD?"":`<div class="cempty">இன்னும் build ஆகல — 🔄 Rebuild அழுத்துங்க (market close-க்கு அப்புறம் தானா ஓடும்${ST_?" · market நேரத்துல build பண்ணா live scans மெதுவாகலாம்":""}).</div>`}</div>`;
   const chips=sec.map(([k,t])=>`<button class="pickbtn" style="${FAQ===k?"background:#16a34a;color:#fff":""}" onclick="FAQ='${k}';faRe()">${t} (${(L[k]||[]).length})</button>`).join("")+
     `<button class="pickbtn" style="${FAQ==="bt"?"background:#f59e0b;color:#000":""}" onclick="FAQ='bt';faRe()">🧪 Strategy backtest</button><button class="pickbtn" style="${FAQ==="sec"?"background:#f59e0b;color:#000":""}" onclick="FAQ='sec';faRe()">🏭 Sector rotation</button>`;
   let body="";
@@ -4391,7 +4427,11 @@ function faHTML(F){ if(!F) return '<div class="cempty">loading…</div>'; if(F.o
   setTimeout(faDraw,0);
   return `<div class="ag">${head}<div style="margin:6px 0">${chips}</div>${faDetail()}<div style="margin-top:6px">${body}</div>
     <div class="hint" style="margin-top:6px">⚠ score = setup quality, win % இல்லை · daily candle close-க்கு அப்புறம் தான் confirm · இது calls கொடுக்காது, watchlist மட்டும் — entry-க்கு Rising / Spider / Chart Room பாருங்க · paper first.</div></div>`; }
-setInterval(()=>{ const p=$(FAP()); if(p&&!p.hidden&&FAS&&FAS.busy) faLoad(); },8000);
+setInterval(()=>{ const p=$(FAP());
+  if(!document.hidden&&p&&!p.hidden&&FAS&&!faPending&&(FAS.busy||(!FAD&&Date.now()-FAT>=60000))){
+    FAT=Date.now();faLoad();
+  }
+},8000);
 setTimeout(()=>{ const b=document.querySelector('#tabs button[data-p="agent"]'); if(b) b.addEventListener("click",()=>setTimeout(()=>{ $("p-agent").innerHTML=agHTML(AGS); agLoad(); },60)); },0);
 setInterval(()=>{ const p=$("p-agent"); if(p&&!p.hidden&&!document.activeElement.closest?.(".ag .ag-chat")) agLoad(); },15000);   /* v202: 15 s — AI picks stay fresh */
 /* v196 🧠 CONFLUENCE SETUPS — every F&O daily chart through the 20 combinations */
@@ -5487,7 +5527,7 @@ function bestCard(r){ const bull=r.side==="CE", c=bull?"#16a34a":"#dc2626", T=r.
      ${paperOpt({symbol:r.symbol,side:r.side,strike:r.strike,expiry:r.expiry,contract:r.contract,token:r.token,exch:r.exch,lot:r.lot,ltp:r.ltp,sl:r.sl,from_src:"🕸 Spider best",src_modules:["Spider best"]})}</div></div></div>`; }
 /* v201 🚀 RISING NOW — தனி bar, Spider-க்கு மேல: every rising card (🎰 JACKPOT setup · strength · weakness · entry advice · paper) exactly as v197
    showed it. Separate from the Spider record (that stays v198/v200 strict). */
-let RNF="ALL", RN_DATA=null, RN_TIME=0, RN_BUSY=false;
+let RNF="GOOD", RN_DATA=null, RN_TIME=0, RN_BUSY=false;
 try { const k=localStorage.getItem("krt_rn226"); if(["ALL","GOOD","BEST"].includes(k)) RNF=k; }catch(e){}
 function rnSelect(k){
   RNF=k;
@@ -5652,25 +5692,35 @@ function rnCommodity(m){
 function rnContent(S){
   const D=RN_DATA||{}, down=!RN_TIME||Date.now()-RN_TIME>12000, F=down?{}:D.flow||{}, v=down?{}:D, H=D.health||{}, q=D.info||{}, g=H.gamma||{};
   const {A,W,B,G}=rnGroup(v), L=RNF==="BEST"?B:RNF==="GOOD"?G:A;
-  const chip=(k,lab,n)=>`<button type="button" class="pickbtn" aria-pressed="${RNF===k}" style="${RNF===k?"background:#15803d;color:#fff":""}" onclick="rnSelect('${k}')">${lab} (${n})</button>`;
+  const chip=(k,lab,n)=>`<button type="button" class="pickbtn" aria-pressed="${RNF===k}" style="${RNF===k?"background:#16a34a;color:#fff":""}" onclick="rnSelect('${k}')">${lab} (${n})</button>`;
   const record=t=>{const x=(F.grades||{})[t]||{};return x.closed?`${x.win}% (${x.wins}/${x.closed}) · ₹${n2(x.net)} · ${x.open||0} open`:"–";};
   const flags=[down?"Feed waiting":D.age==null||D.age>22?"Quote update pending":q.requested&&!q.received?"Fresh premiums pending":"",
     q.candle?"Angel candles paused "+q.candle+"s":"",q.quote?"Angel quotes paused "+q.quote+"s":"",
     !D.checked?"Spider checking":"",...(D.errors||[]).map(e=>e+" error")].filter(Boolean);
   const summary=Object.entries(H.v4||{}).map(([k,on])=>esc(k)+(on?" ✓":" OFF")).join(" · ");
-  return `<div style="margin:6px 0;border:2px solid #22c55e;border-radius:14px;background:linear-gradient(115deg,#16a34a19,#0f172a33);padding:9px 10px">
-    <div class="rn-head"><b style="font-size:17px;color:#4ade80">🚀 RISING NOW · எல்லா fast calls</b><small class="hint">${A.length} rated · ${W.length} watch · ${F.n||0} checked · ${esc(q.stamp||"–")} IST</small></div>
-    <div style="display:flex;gap:5px;flex-wrap:wrap;margin:5px 0">${chip("BEST","🏆 Best மட்டும்",B.length)}${chip("GOOD","✅ Best + Good",G.length)}${chip("ALL","எல்லாம்",A.length+W.length)}</div>
-    ${!down?SX("Alerts",()=>rnEventLine(v)):""}
-    ${!down?SX("MCX",()=>rnCommodity(v.mcx)):""}
-    ${flags.length?`<div style="color:#fbbf24;font-size:13px">${esc(flags.join(" · "))}</div>`:""}
-    ${L.length?`<div class="rn-scroll">${L.map(r=>rnTier(r)+SX("Setup",()=>r.tier==="RISKY"?rnPending({...r,why:["WATCH · rating checks pending"]}):bestCard(r))).join("")}</div>`:`<div class="hint">${RNF==="ALL"?"இப்போ confirmed setup இல்லை.":"இந்த filter-ல் qualified call இல்லை."}</div>`}
-    ${RNF==="ALL"&&W.length?`<div style="color:#fbbf24;margin:5px 0;font-size:13px"><b>WATCH · ${W.length}</b> · இன்னும் entry confirm ஆகலை</div><div class="rn-scroll" style="max-height:260px">${W.map(rnPending).join("")}</div>`:""}
-    ${!down?SX("Strategy review",()=>rnAdaptive(D)):""}
-    ${!down?rnMovers(D):""}
-    <div class="hint" style="margin-top:6px">Paper · after estimated costs · 🏆 BEST ${record("BEST")} &nbsp; | &nbsp; ✅ GOOD ${record("GOOD")}</div>
-    <details class="hint"><summary style="cursor:pointer">Scanner status · ${q.received||0}/${q.requested||0} quotes · pool ${q.pool||0} · Gamma ${g.checked||0}/${g.contracts||0} ${g.error?"⚠":""}</summary>
+  const rising=Array.isArray(v.live)?v.live:[], alerts=Number(v.alerts)||0;
+  const prev=typeof LAST_S==="undefined"?{}:(LAST_S?.riser||{});
+  const history=(prev.alerts||[]).filter(x=>x.date&&x.date===LAST_S?.now?.slice?.(0,10));
+  const premium=!down&&typeof riserHTML==="function"?SX("riserHTML",()=>riserHTML({riser:{...prev,live:rising,alerts:history,time:v.time}})):"";
+  const almost=RNF==="ALL"?W:(F.watch||[]);
+  const warning=flags.length?`<div class="hint" style="color:#fbbf24">${esc(flags.join(" · "))}</div>`:"";
+  return `<div style="margin:6px 0;border:3px solid #22c55e;border-radius:14px;background:linear-gradient(90deg,rgba(34,197,94,.14),rgba(250,204,21,.06));padding:6px 8px">
+   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="font-size:17px;color:#4ade80">🚀 RISING NOW — எல்லா fast calls <small style="color:#bbf7d0">(தனி bar · எல்லா modules + rising · 🏆 best முதல்ல)</small></b>
+    <small class="hint">${A.length} calls · ${F.n||0} signals checked · ${esc(q.stamp||F.time||"")}</small></div>
+   <div style="margin:3px 0">${chip("BEST","🏆 Best மட்டும்",B.length)}${chip("GOOD","✅ Best + Good",G.length)}${chip("ALL","எல்லாம்",A.length+W.length)}</div>
+   <div class="hint" style="font-size:12px">📊 live paper record — 🏆 BEST ${record("BEST")} &nbsp; | &nbsp; ✅ GOOD ${record("GOOD")} · 8 checks · chart · R:R · premium · weakening · market · sector · buyers/sellers · time</div>
+   ${warning}
+   ${L.length?`<div class="rn-scroll" style="max-height:1000px;overflow:auto">${L.map(r=>rnTier(r)+SX("Setup",()=>r.tier==="RISKY"?rnPending({...r,why:["WATCH · rating checks pending"]}):bestCard(r))).join("")}</div>`:`<div class="hint" style="margin-top:4px">${A.length?"இந்த filter-ல call இல்லை.":"இப்போ எல்லா check-உம் pass ஆன fast call இல்லை."}</div>`}
+   ${!down&&v.events?.length?SX("Alerts",()=>rnEventLine(v)):""}
+   ${almost.length?`<details style="margin-top:4px" ${RNF==="ALL"?"open":""}><summary class="hint" style="cursor:pointer">👀 almost · WATCH (${almost.length})</summary><div class="rn-scroll" style="max-height:260px">${almost.map(rnPending).join("")}</div></details>`:""}
+   ${premium||rising.length||alerts?`<details style="margin-top:4px"><summary class="hint" style="cursor:pointer">🚀 premium climbing list — இப்போ ஏறுது ${rising.length} · இன்னைக்கு alerts ${alerts}</summary><div class="rn-scroll" style="max-height:560px;overflow:auto">${premium||(RNF==="ALL"?rising.map(rnPending).join(""):"")}</div></details>`:""}
+   ${!down&&v.mcx?.open&&v.mcx?.watch?.length?`<details><summary class="hint" style="cursor:pointer">🛢 MCX · ${v.mcx.watch.length} premiums</summary>${SX("MCX",()=>rnCommodity(v.mcx))}</details>`:""}
+        <details class="hint"><summary style="cursor:pointer">Scanner status · ${q.received||0}/${q.requested||0} quotes · pool ${q.pool||0} · Gamma ${g.checked||0}/${g.contracts||0} ${g.error?"⚠":""}</summary>
       <div>Gamma Unwind · ${esc(g.last||"waiting")} · ${g.stale||0} stale ${g.error?"· data pending / error":""}</div>
+      ${!down&&!v.events?.length?SX("Alerts",()=>rnEventLine(v)):""}
+      ${!down&&!(v.mcx?.open&&v.mcx?.watch?.length)?SX("MCX",()=>rnCommodity(v.mcx)):""}
+      ${!down?SX("Strategy review",()=>rnAdaptive(D)):""}
+      ${!down?rnMovers(D):""}
       <div>V4 · ${esc(H.beat||"waiting")} ${H.error?"⚠":""} · ${summary} · ${Object.entries(H.indices||{}).map(([k,on])=>esc(k)+(on?" ✓":" OFF")).join(" · ")}</div>
       <div>High-win · ${H.rules||0} rules · WATCH only ${(H.paused||[]).map(esc).join(" · ")||"–"}</div>
       <div>Server workers · ${Object.entries(H.workers||{}).map(([k,on])=>esc(k)+(on?" ✓":" STOPPED")).join(" · ")||"waiting"}</div>
@@ -5689,7 +5739,7 @@ function rnRestore(prev){
   });
 }
 function rnRefresh(){
-  // Top feed has its own permanent host even when Spider is unavailable.
+  // Spider keeps the fast feed mounted while the main scan is pending.
   const prev=rnSave();
   document.querySelectorAll(".rn226").forEach(el=>{el.innerHTML=SX("🚀 RISING NOW",()=>rnContent(SPS))});
   document.querySelectorAll(".rn-jack").forEach(el=>{el.innerHTML=Date.now()-RN_TIME>12000?"":SX("Jackpot",()=>rjBlock(RN_DATA?.rjack))});
@@ -5801,7 +5851,7 @@ function spRender(){ const el=$("spiderBox"); if(!el) return; const S=SPS||{}, R
    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="color:#a5b4fc;font-size:15px">🕸 KRT Spider — ${esc(S.owner||"மனன்")}-க்கான assistant</b>
     <span style="font-size:12px"><label><input type="checkbox" ${SPV.on?"checked":""} onchange="SPV.on=this.checked;spvSave()"> 🔊</label> ${sel("lang",[["ta","தமிழ்"],["en","English"]])} ${sel("mode",[["all","எல்லா முக்கிய updates"],["critical","Critical மட்டும்"],["silent","Silent"]])}</span></div>
    <div class="hint">${esc(R.txt||"")} · NIFTY ${S.nifty_pct!=null?(S.nifty_pct>=0?"+":"")+Number(S.nifty_pct).toFixed(2)+"%":"–"} · Top CE ${(L.top_ce||[]).length} · Top PE ${(L.top_pe||[]).length} · early ${(L.early||[]).length}${S.latency&&S.latency.data_age_s!=null?` · data ${S.latency.data_age_s}s`:""}</div>
-   <div class="rn-jack">${SX("Jackpot",()=>rjBlock(RN_DATA?.rjack||S.rjack))}</div>${SX("Spider setups",()=>bestBlock(S.bestset,false))}
+   ${riseNowBar(S)}<div class="rn-jack">${SX("Jackpot",()=>rjBlock(RN_DATA?.rjack||S.rjack))}</div>${SX("Spider setups",()=>bestBlock(S.bestset,false))}
    ${silverBlock(S,false)}
    ${spRecordBlock(S.record,false)}
    ${spFeed(S.feed,4)||`<div class="hint" style="margin:4px 0">புது update இல்லை — market-ல உண்மையா ஏதாவது மாறினா உடனே சொல்றேன்.</div>`}
@@ -6826,7 +6876,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v228";
+const APPV="v229";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -7395,16 +7445,15 @@ tickPoll();
 /* ═══ v213 🧠 KRT AI INTELLIGENCE — deterministic numbers from /api/intel · read-only · no orders · no alerts ═══ */
 const INT={sym:null,R:null,auto:false,tm:null,lang:"ta",asof:"",last:null,ov:{vp:true,zone:true,q:true,sc:true}};
 function intelSym(x){ let v=String(x||"").toUpperCase().trim(); if(!v) return ""; v=v.split(/\s+/)[0].replace(/[^A-Z0-9&\-]/g,""); const m=v.match(/^(BANKNIFTY|FINNIFTY|MIDCPNIFTY|NIFTY|SENSEX|CRUDEOILM|CRUDEOIL|NATGASMINI|NATURALGAS|GOLDM|GOLD|SILVERM|SILVER|COPPER|ZINC)\d/); return m?m[1]:v; }
-function intelB(sym){ return "";   // v221: 🧠 KRT AI Intelligence removed on request (speed)
-  const v=intelSym(sym); if(!v) return ""; try{ INT.last=v; }catch(e){} return `<button class="intelbtn" style="margin:2px 6px 2px 0" onclick="event.stopPropagation();intelOpen('${esc(v)}')">🧠 KRT AI INTELLIGENCE</button>`; }
+function intelB(sym){ const v=intelSym(sym); if(!v) return ""; try{ INT.last=v; }catch(e){} return `<button class="intelbtn" style="margin:2px 6px 2px 0" onclick="event.stopPropagation();intelOpen('${esc(v)}')">🧠 KRT AI INTELLIGENCE</button>`; }
 function intelFab(){ if($("intelFab")) return; const b=document.createElement("button"); b.id="intelFab"; b.className="intelbtn"; b.textContent="🧠 KRT AI";
   b.style.cssText="position:fixed;left:12px;bottom:14px;z-index:9000;padding:9px 14px;font-size:13px;border-radius:999px";
   b.onclick=()=>{ const s=prompt("🧠 KRT AI INTELLIGENCE — symbol (NIFTY / BANKNIFTY / TCS / CRUDEOIL …)",INT.last||"NIFTY"); if(s) intelOpen(intelSym(s)); }; document.body.appendChild(b); }
 
-function intelOpen(sym){ INT.sym=intelSym(sym); INT.asof=""; if(!INT.sym) return intelHome(); try{ if(typeof ocClose==="function"&&$("ocModal")&&$("ocModal").style.display!=="none") ocClose(); }catch(e){}
+function intelOpen(sym){ INT.sym=intelSym(sym); INT.R=null; INT.asof=""; if(!INT.sym) return intelClose(); intelList(); try{ if(typeof ocClose==="function"&&$("ocModal")&&$("ocModal").style.display!=="none") ocClose(); }catch(e){}
   goTab("ki"); const m=$("intelM"); if(!m) return; m.innerHTML=`<div class="ib"><div class="isec" style="border-color:#7c3aed">${intelSearchBox()}<div class="hint" style="padding:18px 4px;font-size:15px">⏳ ${esc(INT.sym)} — கணக்கு போடறேன் (5-min · 15m · 1H · 4H · Daily · Weekly · Monthly) · முதல் தடவை 10–30 நொடி…</div></div></div>`; intelLoad(); }
-function intelClose(){ INT.auto=false; clearInterval(INT.tm); INT.R=null; INT.sym=null; intelHome(); }
-const INTL={idx:["NIFTY","BANKNIFTY","FINNIFTY","SENSEX"],mcx:["GOLD","SILVER","CRUDEOIL","NATURALGAS","COPPER"],fno:[],got:false};
+function intelClose(){ INT.request?.abort(); INT.request=null; INT.auto=false; clearInterval(INT.tm); INT.R=null; INT.sym=null; intelHome(); }
+const INTL={idx:["NIFTY","BANKNIFTY","FINNIFTY","SENSEX"],mcx:["GOLD","SILVER","CRUDEOIL","NATURALGAS","COPPER","ZINC"],fno:[],got:false};
 async function intelList(){ if(INTL.got) return; try{ const j=await (await fetch("/api/intel?list=1",{cache:"no-store"})).json(); if(j.idx){ Object.assign(INTL,j); INTL.got=true; const d=$("intDL"); if(d) d.innerHTML=intelOpts(); } }catch(e){} }
 const intelOpts=()=>[...INTL.idx,...INTL.mcx,...INTL.fno].map(x=>`<option value="${esc(x)}">`).join("");
 function intelSearchBox(){ return `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><input id="intQ" list="intDL" autocomplete="off" placeholder="🔍 NIFTY / SENSEX / BANKNIFTY / TCS / CRUDEOIL …" value="${esc(INT.sym||"")}" style="flex:1 1 260px;max-width:420px;font-size:16px;padding:8px 12px;background:#0f172a;color:#fff;border:2px solid #7c3aed;border-radius:10px" onkeydown="if(event.key==='Enter')intelOpen(this.value)"><datalist id="intDL">${intelOpts()}</datalist>
@@ -7412,8 +7461,25 @@ function intelSearchBox(){ return `<div style="display:flex;gap:6px;flex-wrap:wr
   <div style="margin-top:6px">${[...INTL.idx,...INTL.mcx].map(x=>`<button class="pickbtn" style="margin:2px" onclick="intelOpen('${x}')">${x}</button>`).join("")}</div>`; }
 function intelHome(){ const m=$("intelM"); if(!m) return; intelList();
   m.innerHTML=`<div class="ib"><div class="isec" style="border-color:#7c3aed"><h3 style="font-size:18px">🧠 KRT AI INTELLIGENCE — Indian Market Intelligence</h3>${intelSearchBox()}
-  <div class="m" style="font-size:12.5px;margin-top:8px">Index (NIFTY · BANKNIFTY · FINNIFTY · SENSEX), எந்த NSE stock-ம், MCX (GOLD · SILVER · CRUDEOIL · NATURALGAS · COPPER) — பெயர் type பண்ணி Enter. HTF→LTF structure · 1H / 15M volume profile · premium / discount · quarterly theory · confluence zones · 2 scenarios · 22-point checklist · options. Read-only — order இல்லை, alert இல்லை.</div></div></div>`; }
-async function intelLoad(){ const sy=INT.sym; try{ const ac=new AbortController(), tmo=setTimeout(()=>ac.abort(),90000); const j=await (await fetch(`/api/intel?sym=${encodeURIComponent(INT.sym)}${INT.asof?"&asof="+encodeURIComponent(INT.asof):""}`,{cache:"no-store",signal:ac.signal})).json(); clearTimeout(tmo); if(sy!==INT.sym) return; INT.R=j; }catch(e){ INT.R={ok:false,msg:String(e).includes("abort")?"90 நொடி ஆகியும் பதில் வரல — server busy. 🔄 Refresh அழுத்துங்க.":"network: "+e}; } intelRender(); }
+  <div class="m" style="font-size:12.5px;margin-top:8px">Index (NIFTY · BANKNIFTY · FINNIFTY · SENSEX), எந்த NSE stock-ம், MCX (GOLD · SILVER · CRUDEOIL · NATURALGAS · COPPER · ZINC) — பெயர் type பண்ணி Enter. HTF→LTF structure · 1H / 15M volume profile · premium / discount · quarterly theory · confluence zones · 2 scenarios · 22-point checklist · options. Read-only — order இல்லை, alert இல்லை.</div></div></div>`; }
+async function intelLoad(){
+  if(!INT.sym) return;
+  INT.request?.abort();
+  const ac=INT.request=new AbortController(), timer=setTimeout(()=>ac.abort(),90000);
+  try{
+    const res=await fetch(`/api/intel?sym=${encodeURIComponent(INT.sym)}${INT.asof?"&asof="+encodeURIComponent(INT.asof):""}`,{cache:"no-store",signal:ac.signal});
+    const j=await res.json();
+    if(INT.request!==ac) return;
+    INT.R=j;
+  }catch(e){
+    if(INT.request!==ac) return;
+    INT.R={ok:false,msg:ac.signal.aborted?"90 நொடி ஆகியும் பதில் வரல — 🔄 Refresh அழுத்துங்க.":"network: "+e};
+  }finally{
+    clearTimeout(timer);
+    if(INT.request===ac) INT.request=null;
+  }
+  try{intelRender()}catch(e){ INT.R={ok:false,msg:"Analysis display · "+e.message};intelRender(); }
+}
 function intelAuto(on){ INT.auto=on; clearInterval(INT.tm); if(on) INT.tm=setInterval(()=>{ const pn=$("p-ki"); if(pn&&!pn.hidden&&INT.sym) intelLoad(); },60000); }
 const iN=v=>v==null||isNaN(v)?"—":"₹"+Number(v).toLocaleString("en-IN",{maximumFractionDigits:2});
 const iCol=c=>c==="green"?"#22c55e":c==="red"?"#ef4444":c==="yellow"?"#eab308":"#64748b";
