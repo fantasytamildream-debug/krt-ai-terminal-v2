@@ -5,7 +5,8 @@
 - Stock option strike (ATM / 1 ITM, liquidity check)
 - NIFTY / BANKNIFTY / FINNIFTY / SENSEX option OI: PCR, support/resistance, strikes
 """
-import re, time
+import re, time, threading
+from . import fastfeed as FF
 import pandas as pd
 from .config import ROOT, load_settings
 from .instruments import load as load_inst, contracts, INDEX_SPOT, INDEX_OPT_EXCH
@@ -98,7 +99,85 @@ def _from_history(sources, name, start, session):
     return None
 
 
-def ensure_daily(ag, inst, names, session, prog, sources=()):
+class DailyQueue:
+    """Only one broker reader warms outstanding daily frames. The scanner owns C."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.day = None
+        self.ready = {}
+        self.todo = {}
+        self.busy = None
+        self.count = 0
+        self.last = 0
+        self.errors = 0
+        self.enabled = False
+        self.wake = threading.Event()
+
+    def reset(self, day):
+        with self.lock:
+            if self.day != day:
+                self.day, self.count, self.errors = day, 0, 0
+                self.ready.clear()
+                self.todo.clear()
+
+    def obtain(self, day, name, tk, defer):
+        with self.lock:
+            if day!=self.day:
+                return None,False
+            key = name,str(tk)
+            cached = self.ready.pop(key,None)
+            if cached is not None:
+                return cached,False
+            if self.busy==(day,key) or key in self.todo:
+                return None,True
+            if defer:
+                self.todo[key] = True
+                self.wake.set()
+            return None,defer
+
+    def one(self, ag):
+        with self.lock:
+            if not self.todo or self.busy is not None:
+                return False
+            key = next(iter(self.todo))
+            del self.todo[key]
+            day = self.day
+            self.busy = (day,key)
+        data = None
+        try:
+            data = ag.candles("NSE",key[1],"ONE_DAY",day-pd.Timedelta(days=420),day+pd.Timedelta(hours=9))
+        finally:
+            with self.lock:
+                if self.day==day:
+                    if data is not None and not data.empty:
+                        self.ready[key]=data
+                        self.count+=1
+                    else:
+                        self.errors+=1
+                self.busy=None
+        return True
+
+    def state(self):
+        with self.lock:
+            return dict(queued=len(self.todo)+int(self.busy is not None),ready=len(self.ready),
+                        downloaded=self.count,errors=self.errors)
+
+    def due(self, day):
+        with self.lock:
+            if self.day!=day or time.monotonic()-self.last<75:
+                return False
+            return len(self.ready)>=25 or bool(self.ready and not self.todo and self.busy is None)
+
+
+WARM = DailyQueue()
+
+
+def ensure_daily(ag, inst, names, session, prog, sources=(), rapid=False):
+    if rapid:
+        WARM.reset(session)
+        WARM.last = time.monotonic()
+    requested = 0
+    deadline = time.monotonic()+12
     if C["session"] != session:
         C.update(session=session, levels={}, avgvol={}, swings={}, nifty_daily=None, feat={}, bars={}, first_seen={}, hl52={})
     if C["nifty_daily"] is None or C["nifty_daily"].empty:
@@ -116,11 +195,17 @@ def ensure_daily(ag, inst, names, session, prog, sources=()):
         if not tok:
             continue
         df = _from_history(sources, n, start, session)
+        if df is None and rapid:
+            defer = requested>=8 or _paused(ag)>0 or time.monotonic()>deadline
+            df,queued = WARM.obtain(session,n,tok,defer)
+            if queued:
+                continue
         if df is None:
             if _paused(ag):
                 if not sources:
                     break
                 continue
+            requested += 1
             df = ag.candles("NSE", tok, "ONE_DAY", start, end)
         else:
             reused += 1
@@ -161,14 +246,23 @@ def ensure_daily(ag, inst, names, session, prog, sources=()):
     return {"daily": ready + added, "total": len(names), "reused": reused, "cached": ready}
 
 
-def ensure_orb(ag, inst, names, session, live, now, prog):
+def ensure_orb(ag, inst, names, session, live, now, prog, budget=40):
     if live and now < session + pd.Timedelta(hours=9, minutes=20):
         return False
     if C["orb_session"] != session:
         C.update(orb_session=session, orb={}, orb_try={})
     t0 = session + pd.Timedelta(hours=9, minutes=15)
     tries = C.setdefault("orb_try", {})
-    todo = [n for n in names if _ready(n) and C["orb"].get(n) is None and tries.get(n, 0) < 2][:40]
+    todo = []
+    for n in names:
+        if not _ready(n) or C["orb"].get(n) is not None:
+            continue
+        df = FF.frame(n,now)
+        if df is not None and t0 in df.index:
+            bar = df.loc[t0]
+            C["orb"][n] = (float(bar["high"]),float(bar["low"]),float(bar["volume"]))
+        elif tries.get(n,0)<2 and len(todo)<budget:
+            todo.append(n)
     for i, n in enumerate(todo):
         if _paused(ag):
             break
@@ -196,7 +290,7 @@ def _confirm(ag, inst, row, session, live, now):
     tok = inst["eq"].get(row["symbol"])
     t0 = session + pd.Timedelta(hours=9, minutes=15)
     end = now if live else session + pd.Timedelta(hours=15, minutes=30)
-    df = ag.candles("NSE", tok, "FIVE_MINUTE", t0, end)
+    df = FF.intraday(ag,row["symbol"],"NSE",tok,t0,end)
     if df.empty:
         return
     df = df[df.index + pd.Timedelta(minutes=5) <= end]  # completed candles மட்டும்
@@ -563,8 +657,15 @@ def run_full(ag, prog=lambda m: None, daily_sources=()) -> dict:
     tok2name = {inst["eq"][n]: n for n in names}
     spot_toks.setdefault("NSE", []).extend(tok2name)
     qs, now, session, live, mins = _snapshot(ag, spot_toks)
-    coverage = ensure_daily(ag, inst, names, session, prog, daily_sources)
-    has_orb = ensure_orb(ag, inst, names, session, live, now, prog)
+    rapid = WARM.enabled and live
+    if live:
+        _rising_spot(inst,names,qs)
+    if rapid:
+        names.sort(key=lambda n:(not _ready(n), -abs(_f((qs.get(str(inst["eq"][n])) or {}).get("percentChange")))))
+    coverage = ensure_daily(ag, inst, names, session, prog, daily_sources, rapid=rapid)
+    if rapid:
+        names.sort(key=lambda n:-abs(_f((qs.get(str(inst["eq"][n])) or {}).get("percentChange"))))
+    has_orb = ensure_orb(ag, inst, names, session, live, now, prog, budget=8 if rapid else 40)
     # Never rank with the prices sampled before a long cold start.
     if live and (time.time() - t_start >= 20 or _now() != now):
         prog("Refresh live quotes")
@@ -891,6 +992,7 @@ def run_full(ag, prog=lambda m: None, daily_sources=()) -> dict:
             "errors": errors, "seconds": round(time.time() - t_start)}
     coverage.update(scanned=len(universe), candle_pause=_paused(ag),
                     nifty_daily=nd is not None and not nd.empty)
+    coverage["warm"] = WARM.state() if rapid else {}
     _res["coverage"] = coverage
     _res["gu_snap"] = (C.get("_gu_snap") or {})
     try:
@@ -984,6 +1086,39 @@ def import_cache(d):
     return True
 
 
+def _rising_spot(inst, names, qs):
+    """Independent current-day observations even while the first daily scan is pending."""
+    from . import fastfeed as FF
+    from . import pulse
+    now = FF.clock()
+    pulse.LIVE.install(inst,names,now)
+    pulse.LIVE.ingest(qs,now)
+    share = _vol_share(max(1, now.hour * 60 + now.minute - 555))
+    book = {}
+    for n in names:
+        q = qs.get(str(inst["eq"][n])) or {}
+        raw = q.get("exchFeedTime") or q.get("exchTradeTime")
+        move = pulse.pct(q,FF.price(q.get("ltp")))
+        if not raw or not FF.price(q.get("ltp")) or move is None:
+            continue
+        stamp = pd.to_datetime(raw, dayfirst=not str(raw)[:4].isdigit(), errors="coerce")
+        if not FF.recent(stamp, now + pd.Timedelta(seconds=2), 90):
+            continue
+        avg = (C.get("avgvol") or {}).get(n) or 0
+        vol = FF.price(q.get("tradeVolume"))
+        book[n] = dict(ltp=FF.price(q["ltp"]), pct=move, high=FF.price(q.get("high")),
+                       low=FF.price(q.get("low")), vwap=FF.price(q.get("avgPrice")),
+                       vol_ratio=round(vol/(avg * share), 2) if avg else 0)
+    if book:
+        C["rising_spot"] = now, book
+
+
+def prime_movers(ag):
+    inst = load_inst(ROOT / "data" / "cache")
+    names = [n for n in inst["fno"] if n in inst["eq"]]
+    _rising_spot(inst, names, ag.quotes({"NSE":[inst["eq"][n] for n in names]}) or {})
+
+
 def fast_tick(ag, res):
     """Deep scan-க்கு இடையில் ~30 sec-க்கு ஒருமுறை: LTP, % change, vol ratio, option LTP, calls T1/SL update.
     Candle / OI chain எதுவும் இல்லை — light & fast."""
@@ -1019,6 +1154,7 @@ def fast_tick(ag, res):
     if not qs:
         return res
     now = _now()
+    _rising_spot(inst, names, qs)
     session = pd.Timestamp(res["session"])
     quote_session, live, mins = _session(qs.get(INDEX_SPOT["NIFTY"][1]), now)
     if quote_session != session:
@@ -1417,7 +1553,7 @@ def run_strong(ag, inst, live_q, res, now, live):
         r = None
         try:
             tok = inst["eq"].get(n)
-            df = ag.candles("NSE", tok, "FIVE_MINUTE", t0, now)
+            df = FF.intraday(ag,n,"NSE",tok,t0,now)
             df = df[df.index + pd.Timedelta(minutes=5) <= now] if df is not None and not df.empty else df
         except Exception:
             df = None

@@ -7,6 +7,7 @@ import threading
 import pandas as pd
 from .config import load_settings
 from .store import STORE
+from .paper import quote as paper_quote
 from .telegram import send as tg
 
 class TracedLock:
@@ -258,7 +259,7 @@ def _new(kind, src, r, opt, now, day, hold=0, session=None):
     if p.get("risk_ok") is False:      # V3.2: skip இல்லை — Grade C-ஆ வரும் (risk காட்டும்)
         force_.append("RISK_CAP")
     cid = f"{day}|{kind}|{r['symbol']}|{opt['contract']}"
-    if not p.get("calibrated") and (STORE.data or {}).get("calib", {}).get(src) and kind not in ("GAMMA", "MACHINE", "GU-CLASSIC"):
+    if not p.get("calibrated") and (STORE.data or {}).get("calib", {}).get(src) and kind not in ("GAMMA", "MACHINE", "GU-CLASSIC", "PICK"):
         p = calibrate_plan(src, dict(p))
     if not p.get("money") and r.get("price"):   # safety net — எல்லா calls-க்கும் ₹ targets
         try:
@@ -1025,7 +1026,7 @@ def fast_track(ag, now):
         if tk not in req.setdefault(ex, []):
             req[ex].append(tk)
     qs = ag.quotes(req) or {}                         # API call OUTSIDE the lock
-    n = 0
+    n, persist = 0, False
     with CALLS_LOCK:
         d = STORE.load()
         for cid, _, tk in opn:
@@ -1033,14 +1034,28 @@ def fast_track(ag, now):
             if not c or c.get("status") not in OPEN:
                 continue
             ltp = _f((qs.get(tk) or {}).get("ltp"))
+            manual = c.get("kind") == "PICK"
+            if manual:
+                if c.get("date") != str(now.date()):
+                    continue
+                tick = paper_quote(c, qs.get(tk), now)
+                if tick is None:
+                    continue
+                ltp, c["paper_tick"] = tick
             if not ltp:
                 continue
-            _, closed = _apply_px(c, ltp, now, tg)
+            changed, closed = _apply_px(c, ltp, now, tg)
+            if manual and not closed and c.get("exch") != "MCX" and now.hour*60+now.minute >= 920:
+                _close(c, "EOD EXIT", ltp, str(now))
+                changed = closed = True
+            persist |= manual and changed
             if not closed:
                 c["pnl_lot"] = round((c["ltp"] - c["entry"]) * c["lot"])
             n += 1
         if n:
             STORE.dirty = True
+        if persist:
+            STORE.save(force=True)
     return n
 
 
@@ -1152,6 +1167,8 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
     seen_ = {}
     for cid_ in sorted(calls, key=lambda k: (calls[k]["date"], calls[k]["time"])):
         x = calls[cid_]
+        if x.get("kind") == "PICK":
+            continue  # distinct user entries must survive the scanner's de-duplication
         k_ = (x["date"], x["contract"], bool(x.get("hold_until")), bool(x.get("shadow")), x.get("variant"), x["kind"] if x["kind"] in ("MACHINE", "PICK") else "")
         if k_ in seen_:
             keep = calls[seen_[k_]]
@@ -1372,6 +1389,11 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
     for c in open_:
         q = qs.get(c["token"])
         ltp = _f(q.get("ltp")) if q else 0
+        if c["kind"] == "PICK":
+            tick = paper_quote(c, q, now) if c["date"] == str(now.date()) else None
+            if tick is None:
+                continue
+            ltp, c["paper_tick"] = tick
         if ltp:
             ch_, closed_ = _apply_px(c, ltp, now, tg)
             changed = changed or ch_
@@ -1679,16 +1701,32 @@ def add_machine(rows, now):
     return n
 
 
+def pick_hours(row, now):
+    end = 23 * 60 if row.get("exch") == "MCX" else 15 * 60 + 20
+    return now.weekday() < 5 and 9 * 60 + 15 <= now.hour * 60 + now.minute < end
+
+
+def pick_retry(calls, row):
+    rid = row.get("request_id")
+    if not isinstance(rid, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{6,72}", rid):
+        return None
+    return next((c for c in calls.values() if c.get("kind") == "PICK" and c.get("request_id") == rid
+                 and c.get("contract") == row.get("contract") and c.get("exch") == row.get("exch")), None)
+
+
 def add_pick(row, ltp, now, lots=1):
     """✋ My pick (Live Board-ல் நீங்க தேர்ந்தது) → paper call. Entry = இப்போ LTP. ₹ rules: SL ≤ ₹2,500 · T1 ₹2K · T2 ₹4K · T3 ₹6K."""
     mcx_ = row.get("exch") == "MCX"
-    if now.weekday() >= 5 or not (9 * 60 + 15 <= now.hour * 60 + now.minute < ((23 * 60) if mcx_ else (15 * 60 + 25))):
+    if not pick_hours(row, now):
         return None, "Market நேரம் இல்லை" + (" (MCX 9:15 AM – 11:00 PM)" if mcx_ else "")
     if not (row.get("token") and row.get("contract") and row.get("lot") and ltp):
         return None, "Option data இல்லை (strike / token)"
     day = str(now.date())
     with CALLS_LOCK:
         d = STORE.load()
+        prev = pick_retry(d["calls"],row)
+        if prev:
+            return prev, "ஏற்கெனவே பதிவாகியுள்ளது"
         if any(x["date"] == day and x["kind"] == "PICK" and x["contract"] == row["contract"] and x["status"] in OPEN for x in d["calls"].values()):
             return None, "இதை ஏற்கனவே pick பண்ணிட்டீங்க"
         opt = {"token": str(row["token"]), "exch": row.get("exch") or "NFO", "contract": row["contract"], "strike": row.get("strike"),
@@ -1701,6 +1739,15 @@ def add_pick(row, ltp, now, lots=1):
         c = _new("PICK", "My pick", r, opt, now, day)
         if not c:
             return None, "Plan உருவாக்க முடியல (SL / target)"
+        base = c["id"]
+        seq = 1
+        while c["id"] in d["calls"]:
+            seq += 1
+            c["id"] = f"{base}|{seq}"
+        if row.get("paper_tick"):
+            c["paper_tick"] = row["paper_tick"]
+        if row.get("request_id"):
+            c["request_id"] = str(row["request_id"])[:72]
         c.update(grade="P", qcodes=[], qtext=[], picked_rank=row.get("rank"), lots=max(1, int(lots or 1)), paper=True,
                  from_src=row.get("from_src") or "Smart Rank")
         d["calls"][c["id"]] = c
@@ -1758,14 +1805,19 @@ def add_goki(rows, now):
     return n
 
 
-def exit_pick(cid, ltp, now):
+def exit_pick(cid, ltp, now, tick=None):
     """📝 Paper trade manual exit — இப்போ LTP-ல் close."""
     with CALLS_LOCK:
         d = STORE.load()
         c = d["calls"].get(cid)
         if not c or c["kind"] != "PICK" or c["status"] not in OPEN:
             return False, "Open paper trade இல்லை"
-        px = float(ltp or c.get("ltp") or c["entry"])
+        if not ltp or (tick and c.get("paper_tick") and tick < c["paper_tick"]):
+            return False, "Quote பழையது. மீண்டும் முயற்சி செய்யுங்க."
+        px = float(ltp)
+        if tick:
+            c["paper_tick"] = tick
+        c["ltp"] = px
         _close(c, "MANUAL EXIT", px, str(now))
         STORE.dirty = True
         STORE.save(force=True)

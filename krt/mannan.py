@@ -900,6 +900,8 @@ def save_setup(seg, r, opt, now, call=None, reason=None, prev=None):
 def track_setups(ag, now):
     """OPEN setups-ன் option LTP (ஒரு batched quote) → T1 (SL → entry) · T2 (SL → T1) · T3 · SL · EOD exit. ~30 sec-க்கு ஒருமுறை."""
     from .calls import CALLS_LOCK, STORE
+    from .pulse import feed_time
+    from .fastfeed import clock, price
     day, hm = str(now.date()), now.strftime("%H:%M")
     d = STORE.load()
     op = [x for x in _setups(d).values() if x["status"] in ("OPEN", "T1 HIT", "T2 HIT") and x.get("token")]
@@ -911,14 +913,22 @@ def track_setups(ag, now):
     qs = {}
     for ex, toks in by.items():
         try:
-            qs.update(ag.quotes({ex: sorted(set(toks))}) or {})
+            for tk,q in (ag.quotes({ex: sorted(set(toks))}) or {}).items():
+                if q.get("exchange") in (None,ex) and str(q.get("symbolToken",tk))==str(tk):
+                    qs[ex,str(tk)] = q
         except Exception:
             pass
     n = 0
     with CALLS_LOCK:
         for x in op:
-            q = qs.get(x["token"]) or {}
-            ltp = float(q.get("ltp") or 0)
+            if x["status"] not in ("OPEN","T1 HIT","T2 HIT"):
+                continue
+            q = qs.get((x["exch"],str(x["token"]))) or {}
+            ltp = price(q.get("ltp"))
+            if x["exch"]=="MCX":
+                stamp = feed_time(q,clock())
+                if not ltp or stamp is None or str(stamp.date())!=x["date"]:
+                    continue
             stale_day = x["date"] < day
             eod = stale_day or (hm >= _mcx_eod() if x["exch"] == "MCX" else hm >= "15:20")
             if not ltp and not eod:
@@ -986,14 +996,22 @@ def _mcx_eod():
 def run_commodity(ag, inst, now):
     """commodity.py-ன் 1-min frames (CM.FR) மறுபடி பயன்படுத்தும் → கூடுதல் 1-min API call இல்லை."""
     from . import commodity as CM
+    from .pulse import feed_time
+    from .fastfeed import clock
     with LK:
-        fr_all = {n: f for n, (t, f) in (getattr(CM, "FR", {}) or {}).items() if (now - t).total_seconds() < 600}
+        from .fastfeed import recent
+        fr_all = {n: f for n, (t, f) in list(CM.FR.items())
+                  if recent(f.get("data_time"), now, 240) and len(f["5M"])
+                  and f["5M"].index[-1]+pd.Timedelta(minutes=5)==now.floor("5min")}
         futs = {n: CM._fut(inst, n) for n in CM.CFG["watch"]}
         nxt = (inst.get("mcx_fut2") or {})
         toks = [f[0] for f in futs.values() if f] + [f[0] for n, f in nxt.items() if n in futs and f]
         qs = {}
         try:
             qs = ag.quotes({"MCX": toks}) or {} if toks else {}
+            asof = clock()
+            qs = {str(k):v for k,v in qs.items() if v.get("exchange") in (None,"MCX")
+                  and str(v.get("symbolToken",k))==str(k) and feed_time(v,asof) is not None}
         except Exception:
             pass
         rv = {}
@@ -1005,7 +1023,7 @@ def run_commodity(ag, inst, now):
             f = futs.get(name)
             if not f:
                 continue
-            q, q2 = qs.get(f[0]) or {}, qs.get((nxt.get(name) or [None])[0]) or {}
+            q, q2 = qs.get(str(f[0])) or {}, qs.get(str((nxt.get(name) or [None])[0])) or {}
             tb, ts = float(q.get("totBuyQuan") or 0), float(q.get("totSellQuan") or 0)
             extra = {"imb": round(tb / ts, 2) if tb and ts else None, "rv": rv, "near_px": float(q.get("ltp") or 0) or None,
                      "next_px": float(q2.get("ltp") or 0) or None,
@@ -1020,6 +1038,9 @@ def run_commodity(ag, inst, now):
         for name, X in items:
             sigs = evaluate("CMD", X, name)
             r = confluence("CMD", sigs, X, stats)
+            r["frame"] = fr_all[name]["data_time"]
+            r["checks"] = {k: ("ERROR" if (v or {}).get("err") else (v or {}).get("side") or "SCANNED")
+                           for k,v in sigs.items()}
             r.update(symbol=name, label=CM.COMM[name][1], sigs={k: (v if v and v.get("side") else None) for k, v in sigs.items()})
             rows.append(r)
 
@@ -1040,6 +1061,7 @@ def run_commodity(ag, inst, now):
             r["plan"] = p
             return opt, None
         out = _finish("CMD", rows, now, mk)
+        out["date"] = str(now.date())
         out["stats"] = stats
         out["rv"] = {f"{a}/{b}": z for (a, b), (z, _) in rv.items()}
         return out

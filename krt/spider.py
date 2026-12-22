@@ -701,7 +701,8 @@ def chart_check(df, side, now_day=None):
     hh, ll = H[-15:-3].max(), L[-15:-3].min()
     va = V[-21:-1].mean() if V[-21:-1].sum() > 0 else 0
     vr = V[-3:].max() / va if va > 0 else None
-    c15 = d["close"].resample("15min").last().dropna()
+    buckets = d["close"].resample("15min")
+    c15 = buckets.last()[buckets.count() == 3].dropna()
     t15 = c15.ewm(span=9).mean().iloc[-1] > c15.ewm(span=21).mean().iloc[-1] if len(c15) > 25 else None
     bull = side == "CE"
     ck = [("VWAP", (C[-1] > vw) if bull else (C[-1] < vw), f"price {'மேல' if C[-1] > vw else 'கீழ'} VWAP ₹{vw:,.2f}"),
@@ -709,8 +710,8 @@ def chart_check(df, side, now_day=None):
           ("EMA 9/21", (e9[-1] > e21[-1]) if bull else (e9[-1] < e21[-1]), "EMA 9 " + ("மேல" if e9[-1] > e21[-1] else "கீழ") + " 21"),
           ("RSI", (52 <= rsi <= 78) if bull else (22 <= rsi <= 48), f"RSI {rsi:.0f}"),
           ("Breakout", (C[-1] > hh or C[-2] > hh) if bull else (C[-1] < ll or C[-2] < ll), f"12-candle {'high' if bull else 'low'} ₹{(hh if bull else ll):,.2f}"),
-          ("Volume", vr is None or vr >= 1.2, f"volume {vr:.1f}×" if vr else "volume –"),
-          ("15-min trend", t15 is None or (t15 if bull else not t15), "15-min " + ("UP" if t15 else "DOWN" if t15 is not None else "–"))]
+          ("Volume", vr is not None and vr >= 1.2, f"volume {vr:.1f}×" if vr else "volume –"),
+          ("15-min trend", t15 is not None and (t15 if bull else not t15), "15-min " + ("UP" if t15 else "DOWN" if t15 is not None else "–"))]
     ok = sum(1 for c in ck if c[1])
     core = ck[0][1] and ck[1][1]
     verdict = "CONFIRMED" if ok >= 5 and core else "AGAINST" if ok <= 2 else "WAIT"
@@ -833,6 +834,7 @@ def is_pinned(kind, key, exact=False):
 # ═══════════════════════ v198 · மனன்'s WINNING LIST — the Spider's ONLY sources (record 08-Oct → 15-Dec, 1 lot, after ₹60 cost) ═══════════════════════
 # each rule = a strategy + the slice that made money in that record (side / symbol / time window). Calls outside the slice never reach the Spider.
 WL_RULES = [
+    {"label": "Gamma Unwind Classic", "names": {"gamma unwind classic", "gu classic", "gu classic lite", "gu classic quiet base"}, "rec": "live paper record"},
     {"label": "🔱 Trident INDEX · Support & resistance §3.14", "tri": "index · support & resistance §3.14", "rec": "20 · 90% · +₹1,12,951"},
     {"label": "🔱 Trident INDEX · Price momentum §3.1", "tri": "index · price momentum §3.1", "rec": "15 · 80% · +₹91,097"},
     {"label": "🛢 🥈 Order Flow + Profile (MCX)", "names": {"order flow + profile"}, "mcx": True, "rec": "98 · 61% · +₹67,211"},
@@ -866,12 +868,14 @@ def wl_rule(c, kind="calls"):
     """→ the rule this call belongs to, or None. Trident rows match by engine · lead; store calls by their PRIMARY source + slice filters."""
     if kind == "trident":
         k = f"{c.get('engine')} · {c.get('lead')}".lower()
-        return next((r for r in WL_RULES if r.get("tri") == k), None)
+        return next((r for r in WL_RULES if r.get("tri") and norm_src(r["tri"]) == norm_src(k)), None)
     nms = [_wl_name(c.get("source")), _wl_name(c.get("source_label"))] if c.get("source") else [_wl_name(c.get("source_label"))]
     tm = str(c.get("time") or "")[:5]
     sym = str(c.get("symbol") or "").upper()
+    # An alias may recover an unknown module ID, never bypass the primary rule's slice.
+    nm = next((n for n in nms if any(n in a.get("names", ()) for a in WL_RULES)), None)
     for r in WL_RULES:
-        if not any(n in r.get("names", ()) for n in nms[:1]):
+        if nm not in r.get("names", ()):
             continue
         if r.get("mcx") and not _is_mcx(c):
             continue
@@ -962,8 +966,6 @@ def silver_calls(calls, tri_log, elite, day, now_hm, cfg=ELITE_CFG):
         if not r:
             continue
         rec = elite.get(r["label"]) or {"n": 0, "win": None, "net": 0, "auto": True, "why": f"முழு record {r['rec']}"}
-        if rec.get("off"):
-            continue
         tri = "tri" in r
         st = c.get("status")
         if c.get("exch") != "MCX" and now_hm > "15:30":
@@ -981,6 +983,15 @@ def silver_calls(calls, tri_log, elite, day, now_hm, cfg=ELITE_CFG):
             risk = c.get("risk") or round((float(c["entry"]) - float(c["sl"])) * float(c.get("lot") or 1))
         except Exception:
             risk = None
+        if rec.get("off") or c.get("shadow"):
+            s, txt = "MONITOR", ("WATCH · 30-day record paused · " + rec["why"]) if rec.get("off") else "WATCH · quality gate"
+        if s in ("OK", "ENTRY"):
+            from .fastfeed import price
+            p, sl, lot, e = (price(c.get(k)) for k in ("ltp", "sl", "lot", "entry"))
+            if not (lot and e and 0 < sl < p and p < price((c.get("targets") or [None])[0])):
+                s, txt = "WAIT", "Live premium, lot or valid plan pending"
+            elif (max(e, p) - sl) * lot > cfg["max_risk"]:
+                s, txt = "BIG_RISK", "WATCH · 1 lot risk exceeds cap"
         out.append({"id": c.get("id"), "src": "trident" if tri else "calls", "source": r["label"], "symbol": c.get("market") if tri else c.get("symbol"),
                     "strike": c.get("strike"), "side": c.get("side"), "expiry": c.get("expiry"), "time": c.get("time"), "entry": c.get("entry"),
                     "sl": c.get("sl"), "targets": c.get("targets"), "ltp": c.get("ltp"), "lot": c.get("lot"), "risk": risk, "status": st,

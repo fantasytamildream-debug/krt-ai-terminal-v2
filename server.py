@@ -20,7 +20,7 @@ from krt.instruments import load as load_inst   # v147: module-level (Trident / 
 # ───────────── v106 SELF-HEAL: new krt modules missing / uploaded to the wrong place ─────────────
 # GitHub does not unzip, Windows renames duplicates to "brain (1).py", files land in the repo root …
 # 1) search the whole project for a misplaced copy and load it as krt.<name>; 2) brain.py: fall back to the copy embedded below.
-NEW_MODS = ["brain", "mood", "bestpicks", "fable", "sqs", "crash", "spreads", "combo", "footprint", "methods", "highprofit", "riser", "jarvis", "dhasvanth", "bigplayer", "coach", "bigvol", "jarvis_brain", "advance", "command", "guide", "jsniper", "smc", "bpadvice", "experts", "levelhist"]
+NEW_MODS = ["adaptive", "fastfeed", "paper", "pulse", "learning", "mcxwatch", "brain", "mood", "bestpicks", "fable", "sqs", "crash", "spreads", "combo", "footprint", "methods", "highprofit", "riser", "jarvis", "dhasvanth", "bigplayer", "coach", "bigvol", "jarvis_brain", "advance", "command", "guide", "jsniper", "smc", "bpadvice", "experts", "levelhist"]
 _EMBED = {"brain": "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"}   # snapshot of krt/brain.py at v106 (real file wins when present)
 HEAL = {"moved": {}, "embedded": [], "missing": []}
 
@@ -400,9 +400,9 @@ def mcx_loop():
             real = pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None)
             MCXE["beat"] = real.strftime("%H:%M:%S")
             t = real.floor("1min")
-            if not angel_configured() or not CM.mcx_open(t) or t.minute % 3 or done == t or real.second < 8:
+            if not angel_configured() or not CM.mcx_open(t) or done == t.floor("3min") or real.second < 8:
                 continue
-            done = t
+            done = t.floor("3min")
             from krt.angel_api import Angel
             from krt.instruments import load as load_inst
             ANGEL = ANGEL or Angel.shared()
@@ -528,11 +528,16 @@ def _smc_frame(ag, inst, sym, t0):
         ex, tok = "NSE", (inst.get("eq") or {}).get(sym)
     if not tok:
         return None
+    cached = FF.frame(sym,t0)
+    if cached is not None and len(cached)>=250:
+        return cached
     df = ag.candles(ex, tok, "FIVE_MINUTE", t0 - pd.Timedelta(days=6), t0)
     if df is None or df.empty:
         return None
     lc = t0.floor("5min") - pd.Timedelta(minutes=5)
-    return df[df.index <= lc].tail(300)
+    closed = df[df.index <= lc].tail(300)
+    FF.remember(sym,closed,t0)
+    return closed
 
 
 def _smc_add_calls(rows_):
@@ -699,7 +704,9 @@ def paper_fast_loop():
             from krt.angel_api import Angel
             from krt.calls import fast_track
             ANGEL = ANGEL or Angel.shared()
-            fast_track(ANGEL, pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None).floor("s"))
+            if not ANGEL.paused("quote"):
+                with ANGEL.priority():
+                    fast_track(ANGEL, pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None).floor("s"))
         except Exception:
             traceback.print_exc()
             time.sleep(10)
@@ -711,14 +718,18 @@ def ticker():
     while True:
         time.sleep(30)
         try:
-            if not (market_open(now_ist()) and angel_configured() and STATE.get("full")):
+            if not (market_open(now_ist()) and angel_configured()):
                 continue
             from krt.angel_api import Angel
             from krt.fullscan import fast_tick
             ANGEL = ANGEL or Angel.shared()
             # fast_tick mutates its argument. Never reassign an old reference
             # over a newer scan that finished while this tick waited on Angel.
-            fast_tick(ANGEL, STATE["full"])
+            if STATE.get("full"):
+                fast_tick(ANGEL, STATE["full"])
+            else:
+                from krt.fullscan import prime_movers
+                prime_movers(ANGEL)
         except Exception:
             traceback.print_exc()
 
@@ -774,11 +785,10 @@ def gu_loop():
         try:
             t = now_ist()
             slot = t.floor("5min")
-            if not (market_open(t) and angel_configured()) or t.minute % 5 != 2 or done == slot:
+            if not (market_open(t) and angel_configured()) or t.minute % 5 < 2 or done == slot:
                 continue
             if t.hour * 60 + t.minute < 9 * 60 + 20:
                 continue
-            done = slot
             from krt.angel_api import Angel
             from krt.fullscan import C
             from krt.instruments import load as load_inst, contracts
@@ -788,23 +798,32 @@ def gu_loop():
                 GU["err"] = "Daily data இன்னும் load ஆகவில்லை (deep scan முடிய காத்திருக்கிறது)"
                 continue
             ANGEL = ANGEL or Angel.shared()
+            if ANGEL.paused("candle") or ANGEL.paused("quote"):
+                GU["err"] = "Angel cooldown · waiting to retry"
+                continue
             inst = load_inst(ROOT / "data" / "cache")
             ltp_of = {}
-            mins = t.hour * 60 + t.minute
-            need_sel = (mins >= 13 * 60 + 15 and "13:15" not in G.ST["sel"]) or ("09:20" not in G.ST["sel"] and "13:15" not in G.ST["sel"]) or G.ST["day"] != str(t.date())
-            # v136 FIX: when the morning selection found 0 strikes, gamma_unwind.run() retries the selection — but we only fetched
-            # stock prices on the very first run, so every retry ran with NO prices → "Watch strikes 0" until 13:15 (GU silent)
-            need_sel = need_sel or (not G.ST.get("contracts") and G.ST.get("sel_try", 0) < 12)
+            need_sel = G.needs_selection(t, len(C["bars"]))
             if need_sel:
-                names = [n for n in inst["fno"] if n in inst["eq"]]
-                qs = ANGEL.quotes({"NSE": [inst["eq"][n] for n in names]})
-                ltp_of = {n: float((qs.get(inst["eq"][n]) or {}).get("ltp") or 0) for n in names}
+                names = [n for n in inst["fno"] if n in inst["eq"] and n in C["bars"]]
+                ts, book = C.get("rising_spot") or (C.get("live_q_t"), C.get("live_q"))
+                if FF.recent(ts, FF.clock(), 90):
+                    ltp_of = {n: FF.price(q.get("ltp")) for n,q in (book or {}).items()}
+                missing = [n for n in names if not ltp_of.get(n)]
+                if missing:
+                    qs = ANGEL.quotes({"NSE": [inst["eq"][n] for n in missing]})
+                    ltp_of.update({n: FF.price((qs.get(str(inst["eq"][n])) or {}).get("ltp")) for n in missing})
+                if not any(ltp_of.values()):
+                    GU["err"] = "Stock quotes pending"
+                    continue
             regime = {"trend": (STATE.get("full") or {}).get("trend")}
             from krt.store import STORE
             sl_today = sum(1 for c_ in STORE.load()["calls"].values()
                            if c_["kind"].startswith("GU-") and c_["date"] == str(t.date()) and c_["status"] == "SL HIT")
+            done = slot
+            before = {s_["id"] for s_ in G.ST.get("signals", {}).values()} if G.ST["day"] == str(t.date()) else set()
             snap = G.run(ANGEL, inst, C, ltp_of, t, regime, sl_today)
-            entries = [s_ for s_ in snap["signals"] if s_["tier"] == "PRO ENTRY"]
+            entries = [s_ for s_ in snap["signals"] if s_["tier"] == "PRO ENTRY" and s_["id"] not in before]
             update_calls(ANGEL, pd.Timestamp(t.date()), t, True, [], [], [], [], {"10": [], "5": []}, add=False, gu=entries)
             GU.update(data=snap, err=None)
             C["_gu_snap"] = snap
@@ -878,7 +897,9 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v226"
+APP_VERSION = "v228"
+from krt import fastfeed as FF
+from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
 
 
@@ -1219,22 +1240,38 @@ def opt_quotes(items, ttl=20, force=False):
         if not tk:
             continue
         hit = OQC.get(str(tk))
+        if hit and hit[1].get("exch")!=(ex or "NFO"):
+            hit = None
         if not hit or now_ - hit[0] > ttl:
             need.setdefault(ex or "NFO", []).append(str(tk))
-    if need and angel_configured() and (market_open(now_ist()) or force):
+    if need and not force and not market_open(now_ist()):
+        from krt import commodity as CM
+        need = {"MCX":need["MCX"]} if need.get("MCX") and CM.mcx_open(now_ist()) else {}
+    if need and angel_configured():
         try:
             qs = get_angel().quotes({k: v[:50] for k, v in need.items()}) or {}
             for tk, q in qs.items():
+                exch = q.get("exchange") or (next(iter(need)) if len(need)==1 else None)
+                if not exch or str(tk) not in need.get(exch,[]):
+                    continue
+                if exch=="MCX" and (PULSE.feed_time(q,FF.clock()) is None or not FF.price(q.get("ltp"))
+                                   or str(q.get("symbolToken",tk))!=str(tk)):
+                    continue
                 dp = q.get("depth") or {}
                 bid = next((float(x.get("price") or 0) for x in dp.get("buy") or [] if float(x.get("price") or 0) > 0), None)
                 ask = next((float(x.get("price") or 0) for x in dp.get("sell") or [] if float(x.get("price") or 0) > 0), None)
-                OQC[str(tk)] = (now_, {"ltp": float(q.get("ltp") or 0) or None, "bid": bid, "ask": ask, "oi": q.get("opnInterest"), "vol": q.get("tradeVolume")})
+                OQC[str(tk)] = (now_, {"exch":exch,"ltp": float(q.get("ltp") or 0) or None, "bid": bid, "ask": ask, "oi": q.get("opnInterest"), "vol": q.get("tradeVolume")})
         except Exception:
             traceback.print_exc()
     if len(OQC) > 2000:
         for k in sorted(OQC, key=lambda k: OQC[k][0])[:800]:
             OQC.pop(k, None)
-    return {str(tk): (OQC.get(str(tk)) or (0, {}))[1] for _, tk in items if tk}
+    out = {}
+    for ex,tk in items:
+        stamp,q=OQC.get(str(tk)) or (0,{})
+        if q.get("exch")==(ex or "NFO") and time.time()-stamp<=ttl:
+            out[str(tk)]=q
+    return out
 
 
 MANNAN_SRC = ["Index OI", "5-min ORB", "Gamma Unwind Classic", "🛢 🥈 Order Flow + Profile", "👑 Mannan Commodity",
@@ -1248,7 +1285,7 @@ MANNAN_KEYS = ["index oi", "5-min orb", "gamma unwind classic", "order flow + pr
 def _mn_key(src):
     s = re.sub(r"[^a-z0-9+\- ]", " ", str(src or "").lower())
     s = " ".join(w for w in s.split() if w != "v4")
-    return s if s in MANNAN_KEYS else None
+    return "gamma unwind classic" if s in ("gu classic", "gu classic lite", "gu classic quiet base") else s if s in MANNAN_KEYS else None
 
 
 def mannan_state():
@@ -1677,7 +1714,7 @@ def _tri_index_option(ix, side, spot, inv, now):
 
 # ───────────────────────── 🌍 v150 WORLD TOP STRATEGIES ─────────────────────────
 WT = {"frames": {}, "bt_day": None, "busy": False, "oi": {}, "state": {}, "lk": {}}
-WT_MCX = ("GOLD", "SILVER", "CRUDEOIL", "NATURALGAS", "COPPER")
+WT_MCX = ("GOLD", "SILVER", "CRUDEOIL", "NATURALGAS", "COPPER", "ZINC")
 WT_IDX = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")
 
 
@@ -5341,7 +5378,7 @@ def trident_loop():
     import numpy as np
     from krt import trident as TR
     from krt import behaviour as BH
-    from krt import fullscan as FSm, commodity as CM
+    from krt import fullscan as FSm, commodity as CM, mcxwatch as MW
     from krt.calls import STORE as _S, CALLS_LOCK as _CL
     while True:
         time.sleep(20)
@@ -5451,10 +5488,11 @@ def trident_loop():
             out["stock"] = TRC.get("stock") or []
             # 3) COMMODITY ENGINE — on the MCX module's closed candles
             if CM.mcx_open(t):
-                for name in ("GOLD", "SILVER", "CRUDEOIL", "NATURALGAS"):
+                for name in CM.CFG["watch"]:
                     f = CM.FR.get(name)
                     fr = f[1] if f else None
-                    stale_ = not fr or (t - pd.Timestamp(fr.get("data_time") or "2000-01-01")).total_seconds() > TR.CFG["stale_min"] * 60
+                    stale_ = (not fr or not FF.recent(fr.get("data_time"),FF.clock(),240)
+                              or fr["5M"].index[-1]+pd.Timedelta(minutes=5)!=t.floor("5min"))
                     if stale_ and time.time() - TRC.get(f"fc_{name}", 0) > 120:             # v144: build MCX frames ourselves if missing
                         TRC[f"fc_{name}"] = time.time()
                         try:
@@ -5470,8 +5508,11 @@ def trident_loop():
                         out["regime"][name] = {"label": "NO DATA", "why": []}
                         continue
                     r = TR.comm_eval(name, fr)
+                    r["frame"] = fr.get("data_time")
+                    if r.get("side") in ("CE","PE"):
+                        r["trend_test"] = MW.trend_test(fr,r["side"])
                     out["regime"][name] = {"label": r.get("regime"), "why": r.get("regime_why")}
-                    if r.get("status") in ("ELITE", "HIGH QUALITY", "ACTIVE") and time.time() - TRC.get(f"cm_{name}", 0) > 300:
+                    if r.get("status") in ("ELITE","HIGH QUALITY","ACTIVE") and time.time()-TRC.get(f"cm_{name}",0)>45 and t.strftime("%H:%M")<=CM.CFG["last_entry"]:
                         TRC[f"cm_{name}"] = time.time()
                         try:
                             o = CM.pick_option(ANGEL, load_inst(ROOT / "data" / "cache"), name, r["side"], r["spot"], t)
@@ -5479,21 +5520,35 @@ def trident_loop():
                             o = None
                         if o:
                             p, bad = TR.plan_option(o, r["spot"], r["inv"], o.get("mult"), 0.5)
+                            if not (0 < (o.get("bid") or 0) <= (o.get("ask") or 0)) or not o.get("mult"):
+                                bad = "No valid bid/ask or multiplier"
                             if bad:
                                 r["status"], r["why"] = "REJECT (risk / liquidity)", bad
                             else:
                                 r["opt"], r["plan"] = o, p
                         else:
                             r["status"], r["why"] = "REJECT (risk / liquidity)", "no liquid option (spread / expiry)"
+                    if r.get("status") in ("ELITE","HIGH QUALITY","ACTIVE") and not r.get("plan"):
+                        r["status"], r["why"] = "WATCHLIST", ("Entry window closed" if t.strftime("%H:%M")>CM.CFG["last_entry"] else "Fresh plan pending")
+                    if r.get("lead")=="trend" and not (r.get("trend_test") or {}).get("ok"):
+                        if r.get("plan"):
+                            r["review_plan"] = r.pop("plan")
+                        r["why"] = "Paper review only · " + ", ".join((r.get("trend_test") or {}).get("why") or ["pending"])
+                        r["status"] = "WATCHLIST"
                     out["comm"].append(r)
             out["watch"] = [r for r in out["index"] + out["comm"] if TR.CFG["watch"] <= (r.get("score") or 0) < TR.CFG["active"] and r.get("status") != "NO TRADE"] \
                 + (TRC.get("stock_watch") or [])
             # 4) calls: register new, track open (no duplicates, no revenge after a stop-out)
             with _CL:
                 L = _tri_log(_S, t)
+                trial = _S.data.setdefault("mcx_review_v228", [])
                 day = str(t.date())
                 for r in out["index"] + out["stock"] + out["comm"]:
-                    if not r.get("plan") or r.get("status") not in ("ELITE", "HIGH QUALITY", "ACTIVE"):
+                    review = r.pop("review_plan",None)
+                    if not review and (not r.get("plan") or r.get("status") not in ("ELITE", "HIGH QUALITY", "ACTIVE")):
+                        continue
+                    if review and any(c["market"]==r["market"] and (c["status"]=="OPEN" or
+                            (c["date"]==day and c.get("review_bar")==r.get("bar"))) for c in trial):
                         continue
                     same = [c for c in L if c["date"] == day and c["market"] == r["market"]]
                     if any(c["status"] == "OPEN" for c in same):
@@ -5502,14 +5557,24 @@ def trident_loop():
                         continue                                    # no revenge trade for 30 min
                     if len(same) >= 2:
                         continue
-                    o, p = r["opt"], r["plan"]
+                    o, p = r["opt"], review or r["plan"]
                     c = {"id": f"TRI|{day}|{r['market']}|{t.strftime('%H%M')}", "date": day, "time": t.strftime("%H:%M"), "engine": r["engine"],
                          "market": r["market"], "side": r["side"], "strike": o.get("strike"), "expiry": o.get("expiry"), "token": str(o.get("token")),
                          "exch": o.get("exch"), "contract": o.get("contract"), "lot": p.get("lot"), "entry": p["entry"], "entry_zone": p["entry_zone"],
                          "sl": p["sl"], "sl0": p["sl"], "targets": p["targets"], "score": r["score"], "band": r["status"], "lead": TR.NAMES.get(r.get("lead"), r.get("lead")),
                          "regime": r.get("regime"), "status": "OPEN", "ltp": p["entry"], "pnl": 0, "hit": []}
-                    L.append(c)
+                    if c["engine"]=="COMMODITY":
+                        test = r.get("trend_test") or {}
+                        c["vol_ratio"] = test.get("vol_ratio")
+                        c["spread_pct"] = o.get("spread_pct")
+                        if r.get("lead")=="trend":
+                            c.update(trend_pass=bool(test.get("ok")),trend_why=test.get("why") or [])
                     _S.dirty = True
+                    if c.get("trend_pass") is False:
+                        c.update(id=c["id"]+"|monitor",observe=True,shadow=True,review_bar=r.get("bar"))
+                        trial.append(c)
+                        continue
+                    L.append(c)
                     try:
                         from krt.notify import both as _nb
                         _nb(f"🔱 TRIDENT {r['engine']} · {c['market']} {c['strike']:g} {c['side']} {c['expiry']}\nEntry zone ₹{p['entry_zone'][0]} – ₹{p['entry_zone'][1]}"
@@ -5517,10 +5582,16 @@ def trident_loop():
                             f"\nAI Quality Score: {r['score']}/100 ({r['status']}{' — HALF SIZE' if r['status'] == 'ACTIVE' else ''})", c["id"], True)
                     except Exception:
                         pass
-                opn = [c for c in L if c["status"] == "OPEN"]
+                opn = [c for c in L+trial if c["status"] == "OPEN"]
                 if opn:
-                    qs = opt_quotes([(c["exch"], c["token"]) for c in opn])
+                    _CL.release()
+                    try:
+                        qs = opt_quotes([(c["exch"], c["token"]) for c in opn],ttl=10)
+                    finally:
+                        _CL.acquire()
                     for c in opn:
+                        if c.get("status")!="OPEN":
+                            continue
                         lp = (qs.get(str(c["token"])) or {}).get("ltp")
                         if not lp:
                             continue
@@ -5534,14 +5605,17 @@ def trident_loop():
                                 elif k == 1:
                                     c["sl"] = T_[0]
                         mcx = c["exch"] == "MCX"
-                        late = (t.hour * 60 + t.minute) >= ((23 * 60 + 40) if mcx else (15 * 60 + 20))
+                        late = t.strftime("%H:%M") >= (CM.CFG["eod"] if mcx else "15:20")
                         if lp <= c["sl"] or "T3" in c["hit"] or late or c["date"] != day:
                             c["status"] = "T3 DONE" if "T3" in c["hit"] else ("SL HIT" if lp <= c["sl"] and not c["hit"] else ("TRAIL EXIT" if lp <= c["sl"] else "TIME EXIT"))
                             c["exit"], c["closed_at"] = lp, str(t)
                         c["pnl"] = round(((c.get("exit") or lp) - c["entry"]) * (c.get("lot") or 1))
                         _S.dirty = True
                 del L[:-1500]
+                del trial[:-400]
                 log = [dict(c) for c in L[-400:]]
+                study = [dict(c) for c in L+trial if "trend_pass" in c]
+            MW.STUDY = MW.compare(study)
             out["log"] = log
             TR.STATE.update(out)
             loop_mark("trident")
@@ -6931,6 +7005,8 @@ def _trident_as_calls(d):
         live = {}
     for x in d.get("trident") or []:
         x = live.get(x.get("id"), x)
+        if x.get("trend_pass") is False:
+            continue
         st = x.get("status")
         out.append({"id": x.get("id"), "date": str(x.get("date")), "time": x.get("time"), "symbol": x.get("market"), "side": x.get("side"),
                     "strike": x.get("strike"), "expiry": x.get("expiry"), "token": x.get("token"), "exch": x.get("exch"), "contract": x.get("contract"),
@@ -7081,7 +7157,7 @@ def _spider_events(t):
 BS = {"t": 0, "d": None, "prev": {}, "seen": set(), "day": None}
 BSA = {"t": 0, "d": None, "prev": {}, "seen": set(), "day": None}   # v201 ⚡ RISING NOW flow — every module + every rising card (v197 behaviour)
 BS_CFG = {"risk": 2500, "rr": 1.5, "run": 5.0, "top": 6, "only_wl": True, "rising_jackpot_only": False}
-BS_CFG_ALL = {"risk": 2500, "rr": 1.5, "run": 5.0, "top": 12, "only_wl": False, "rising_jackpot_only": False}   # v198: only winning-list calls + 🚀 Rising JACKPOT cards
+BS_CFG_ALL = {"risk": 2500, "rr": 1.5, "run": 5.0, "top": 60, "only_wl": False, "rising_jackpot_only": False}   # v198: only winning-list calls + 🚀 Rising JACKPOT cards
 
 
 def best_context(r):
@@ -7100,15 +7176,17 @@ def best_context(r):
     ctx["market_ok"] = m_ok
     good += 1 if m_ok else 0
     secs = {x["sector"]: x.get("pct") or 0 for x in (((STATE.get("full") or {}).get("money") or {}).get("sectors") or []) if x.get("sector")}
-    sec = _SEC.get(sym)
-    if sec and sec in secs:
+    sec, live_sector = _spot_sector(sym)
+    if sec and live_sector is not None:
+        secs[sec] = live_sector
         rk = sorted(secs, key=lambda k: -secs[k])
         pos = rk.index(sec) + 1
         s_ok = (secs[sec] > 0.2) if up else (secs[sec] < -0.2)
         ctx["sector"] = {"name": sec, "pct": round(secs[sec], 2), "rank": pos, "of": len(rk), "ok": s_ok,
                          "text": f"{sec} {secs[sec]:+.2f}% (#{pos}/{len(rk)}) — {'ஒத்துப்போகுது ✓' if s_ok else 'ஒத்துப்போகல ✗'}"}
         good += 1 if s_ok else 0
-    q = (_FS.C.get("live_q") or {}).get(sym) or {}
+    ts, book = _FS.C.get("rising_spot") or (_FS.C.get("live_q_t"), _FS.C.get("live_q"))
+    q = ((book or {}).get(sym) or {}) if FF.recent(ts, FF.clock(), 95) else {}
     if q.get("ltp") and q.get("high") and q.get("low") and q["high"] > q["low"]:
         posr = (q["ltp"] - q["low"]) / (q["high"] - q["low"])
         vw, vr = q.get("vwap"), q.get("vol_ratio") or 0
@@ -7163,6 +7241,7 @@ def spider_best(d, allc, tri, elite, day, hm, mo, state=None, cfg=None, kind="be
     score (chart 45 · R:R 20 · profit fits ₹2–6k 15 · source record 10 · freshness 10). State vs the last look: NEW · STRENGTHENING ·
     WEAKENING · INVALID. Rules + live data only — a score is quality, not a win %."""
     from krt import spider as SP
+    from krt import adaptive as AD
     ST_ = BS if state is None else state             # v201: a second, separate run (⚡ fast flow) keeps its own state
     CF_ = BS_CFG if cfg is None else cfg
     if ST_["day"] != day:
@@ -7184,27 +7263,39 @@ def spider_best(d, allc, tri, elite, day, hm, mo, state=None, cfg=None, kind="be
         C.append({"src": src, "symbol": sym, "side": side, "strike": strike, "expiry": expiry, "token": str(token), "exch": exch, "lot": lot, "contract": contract,
                   "ltp": ltp, "entry": entry, "sl": sl, "targets": [v for v in (T or []) if v], "time": tm, **(extra or {})})
     for c in allc:
-        if c.get("date") == day and c.get("status") in ("OPEN", "T1 HIT") and c.get("kind") != "PICK":
+        if c.get("date") == day and c.get("status") == "OPEN" and c.get("kind") != "PICK":
+            rule = SP.wl_rule(c)
+            if c.get("shadow") or (c.get("desk") or {}).get("verdict") == "SKIP" or (rule and (elite.get(rule["label"]) or {}).get("off")):
+                continue
             if CF_.get("only_wl", True):            # v198: only மனன்'s winning-list calls (strategy + its profitable slice), desk SKIP = skip
                 r_ = SP.wl_rule(c)
                 if not r_ or (c.get("desk") or {}).get("verdict") == "SKIP" or (SP._rec(elite, "rule", r_["label"]) or {}).get("off"):
                     continue
             add(c.get("source_label") or c.get("source") or "call", c.get("symbol"), c.get("side"), c.get("strike"), c.get("expiry"), c.get("token"),
-                c.get("exch"), c.get("lot"), c.get("ltp"), c.get("entry"), c.get("sl"), c.get("targets"), c.get("time"), {"rec_key": ("calls", c.get("source_label") or c.get("source"))}, c.get("contract"))
+                c.get("exch"), c.get("lot"), c.get("ltp"), c.get("entry"), c.get("sl"), c.get("targets"), c.get("time"), {"rec_key": ("calls", c.get("source_label") or c.get("source")), **AD.tag(c)}, c.get("contract"))
     try:
         from krt import riser as RS_
-        for r in RS_.STATE.get("live") or []:
+        for r in RS_.report(day, FF.clock())["live"]:
+            if r.get("preview") or (CF_.get("only_wl") and not r.get("jackpot")):
+                continue
+            if not r.get("watch"):
+                original = (d.get("calls") or {}).get(r["id"]) or {}
+                rule = SP.wl_rule(original)
+                if (rule and (elite.get(rule["label"]) or {}).get("off")) or original.get("status") != "OPEN":
+                    continue
             if CF_.get("rising_jackpot_only") and not r.get("jackpot"):     # v200: மனன் — the continuous Rising flow is back (every card, not only jackpot)
                 continue
             add(f"🚀 Rising / climbing fast ({r.get('source') or ''})", r.get("symbol"), r.get("side"), r.get("strike"), r.get("expiry"), r.get("token"),
-                r.get("exch"), r.get("lot"), r.get("ltp"), r.get("entry"), r.get("sl"), [r.get("t1")], str(r.get("time") or "")[:5], {"chg3m": r.get("chg3m")}, r.get("contract"))
+                r.get("exch"), r.get("lot"), r.get("ltp"), r.get("entry"), r.get("sl"), r.get("targets") or [], str(r.get("time") or "")[:5], {"chg3m": r.get("chg3m"), **(AD.tag(original) if not r.get("watch") else {})}, r.get("contract"))
     except Exception:
         pass
     for c in tri or []:                                # v198: Trident winning rules (§3.14 / §3.1 INDEX) feed Best Setups too
         if c.get("date") == day and c.get("status") == "OPEN" and SP.wl_rule(c, "trident"):
             r_ = SP.wl_rule(c, "trident")
+            if (elite.get(r_["label"]) or {}).get("off") or (c.get("desk") or {}).get("verdict") == "SKIP":
+                continue
             add(r_["label"], c.get("market"), c.get("side"), c.get("strike"), c.get("expiry"), c.get("token"), c.get("exch"), c.get("lot"), c.get("ltp"),
-                c.get("entry"), c.get("sl"), c.get("targets"), c.get("time"), {"rec_key": ("rule", r_["label"])}, c.get("contract"))
+                c.get("entry"), c.get("sl"), c.get("targets"), c.get("time"), {"rec_key": ("rule", r_["label"]), **AD.tag(c)}, c.get("contract"))
     for k, v in ((APC.get("d") or {}).items() if not CF_.get("only_wl", True) else []):
         if v.get("state") == "TAKE NOW" and v.get("plan"):
             pl = v["plan"]
@@ -7222,23 +7313,22 @@ def spider_best(d, allc, tri, elite, day, hm, mo, state=None, cfg=None, kind="be
     out, bad = [], []
     for c in C:
         try:
-            ltp = float(c["ltp"] or c["entry"] or 0)
-            e0 = float(c["entry"] or ltp)
-            sl = float(c["sl"] or 0)
-            lot = float(c["lot"])
+            ltp = FF.price(_observed(c.get("exch"), c.get("token")))
+            e0, sl, lot = (FF.price(c.get(k)) for k in ("entry", "sl", "lot"))
         except Exception:
             continue
-        if not (ltp > 0 and 0 < sl):
+        if not (ltp and e0 and sl and lot):
             continue
         nse_closed = (c.get("exch") != "MCX") and not mo
         if nse_closed:
             continue
         run = (ltp / e0 - 1) * 100 if e0 else 0
         R = ltp - sl
-        T = [t for t in c["targets"] if t and t > ltp] or ([ltp + R, ltp + 2 * R, ltp + 3 * R] if R > 0 else [])
-        while R > 0 and len(T) < 3:
-            T.append(round(T[-1] + R, 2))
-        risk = round((ltp * 1.02 - sl) * lot) if R > 0 else None
+        T = [FF.price(x) for x in c["targets"][:3]]
+        if len(T) < 2 or not all(b > a for a,b in zip([ltp]+T, T)):
+            continue
+        import math
+        risk = math.ceil((ltp * 1.02 - sl) * lot - 1e-8) if R > 0 else None
         rr2 = round((T[1] - ltp * 1.02) / (ltp * 1.02 - sl), 2) if R > 0 and len(T) > 1 and ltp * 1.02 > sl else None
         ck = spider_chart(c["symbol"], c["side"])
         rec = SP._rec(elite, *c["rec_key"]) if c.get("rec_key") else None
@@ -7262,26 +7352,27 @@ def spider_best(d, allc, tri, elite, day, hm, mo, state=None, cfg=None, kind="be
         sc += (min(100, rec.get("win") or 50) / 100 * 10) if rec and rec.get("n") else 5
         sc += max(0, 10 - max(0, run) * 2)
         sc = round(min(99, sc))
-        key = f"{c['symbol']}|{c['side']}"
+        key = f"{c.get('exch') or 'NFO'}|{c['token']}|{c['side']}"
         row = {"key": key, "src": c["src"], "symbol": c["symbol"], "side": c["side"], "strike": c["strike"], "expiry": str(c.get("expiry") or "")[:10],
                "token": c["token"], "exch": c["exch"], "lot": int(lot), "ltp": round(ltp, 2), "zone": [round(ltp * 0.99, 2), round(ltp * 1.02, 2)],
                "sl": round(sl, 2), "targets": [round(t, 2) for t in T[:3]], "profit": prof, "max_loss": risk, "capital": round(ltp * lot), "rr2": rr2,
                "score": sc, "q10": round(sc / 10, 1), "chart": ck.get("text"), "checks": ck.get("checks") or [], "time": c.get("time"), "run": round(run, 1),
                "hold": "intraday — 11:25 PM-க்குள் exit" if c.get("exch") == "MCX" else "intraday — 3:20 PM-க்குள் exit (30–90 min typical)",
                "rec": (rec or {}).get("why"), "ok": not why, "why": why, "contract": c.get("contract")}
+        row.update(pref=c.get("pref",0), adjustment=c.get("adjustment"))
         pv = ST_["prev"].get(key)
         row["state"] = ("INVALID" if why else "NEW" if not pv else "STRENGTHENING" if sc >= pv + 5 else "WEAKENING" if sc <= pv - 5 else "STEADY")
         (out if not why else bad).append(row)
     best = {}
     for r in sorted(out, key=lambda r: -r["score"]):
         best.setdefault(r["key"], r)
-    out = list(best.values())[:CF_["top"]]
+    out = sorted(best.values(), key=lambda r: (-r["pref"], -r["score"]))[:CF_["top"]]
     for r in out:
         try:
             r["ctx"] = best_context(r)
         except Exception:
             traceback.print_exc()
-    out.sort(key=lambda r: (not (r.get("ctx") or {}).get("jackpot"), -r["score"]))
+    out.sort(key=lambda r: (not (r.get("ctx") or {}).get("jackpot"), -r["pref"], -r["score"]))
     seenb = {r["key"] for r in out}
     wb = {}
     for r in sorted(bad, key=lambda r: -r["score"]):
@@ -7289,6 +7380,8 @@ def spider_best(d, allc, tri, elite, day, hm, mo, state=None, cfg=None, kind="be
             wb.setdefault(r["key"], r)
     ST_["prev"] = {r["key"]: r["score"] for r in out + list(wb.values())}
     for r in out:
+        if kind == "flow":
+            continue   # speak after grading so RISKY never gets a BUY bell
         if r["key"] not in ST_["seen"]:
             ST_["seen"].add(r["key"])
             if (r.get("exch") or "") != "MCX" and hm >= GUARD["cutoff"]:
@@ -7298,7 +7391,7 @@ def spider_best(d, allc, tri, elite, day, hm, mo, state=None, cfg=None, kind="be
             SPD.setdefault("ext", []).append(SP._msg("best", f"🕸 {SP.OWNER}, {'SPIDER BEST SETUP' if kind == 'best' else '⚡ RISING NOW'}: BUY {r['symbol']} {r['strike']} {r['side']} ({r['expiry']} expiry) @ ₹{r['ltp']} · "
                                                              f"SL ₹{r['sl']} · T1 ₹{r['targets'][0]} · profit 1 lot ₹{r['profit'][0]:,}–₹{r['profit'][-1]:,} · max loss ₹{r['max_loss']:,} · "
                                                              f"quality {r['q10']}/10 · {r['src']}. Paper / 1 lot — முடிவு உங்களுடையது.", "critical", f"{kind}|{day}|{r['key']}"))
-    return {"best": out, "watch": list(wb.values())[:6], "n": len(C), "time": hm,
+    return {"best": out, "watch": list(wb.values())[:CF_["top"]], "n": len(C), "time": hm,
             "rule": "every signal in the terminal re-checked: 5-min chart ≥ 5 of 7 · premium ≤ +5 % from detection · plan at the CURRENT premium on the "
                     "same stop · 1-lot risk ≤ ₹2,500 · R:R ≥ 1.5 · duplicates merged · ranked by confidence (chart · R:R · profit ₹2–6k · record · freshness)"}
 
@@ -7517,8 +7610,10 @@ def flow_grade(F, d, day, hm):
         rep = _agent_doc()
     except Exception:
         traceback.print_exc()
-    bad_src = {r["name"].split(" · ", 1)[1] for r in rep if r["decision"] in ("PAUSE", "DECAYING") and r["n"] >= 20}
-    good_src = {r["name"].split(" · ", 1)[1] for r in rep if r["decision"] in ("PROMOTE", "PAPER")}
+    def label(r):
+        return str(r.get("name") or "").split(" · ", 1)[-1]
+    bad_src = {label(r) for r in rep or [] if isinstance(r, dict) and r.get("decision") in ("PAUSE", "DECAYING") and FF.price(r.get("n")) >= 20}
+    good_src = {label(r) for r in rep or [] if isinstance(r, dict) and r.get("decision") in ("PROMOTE", "PAPER")}
     for r in F.get("best") or []:
         ctx = r.get("ctx") or {}
         mcx = (r.get("exch") or "") == "MCX"
@@ -7544,7 +7639,16 @@ def flow_grade(F, d, day, hm):
             tier = "RISKY"
         r.update(tier=tier, passes=n_ok, tests=[[t, bool(v)] for t, v in tests],
                  src_rec=("⛔ நஷ்ட strategy: " + loser) if loser else ("✅ லாப strategy: " + winner) if winner else None)
-    F["best"] = sorted(F.get("best") or [], key=lambda r: ({"BEST": 0, "GOOD": 1}.get(r.get("tier"), 2), -(r.get("passes") or 0), -(r.get("score") or 0)))
+    F["best"] = sorted(F.get("best") or [], key=lambda r: ({"BEST": 0, "GOOD": 1}.get(r.get("tier"), 2), -(r.get("pref") or 0), -(r.get("passes") or 0), -(r.get("score") or 0)))
+    from krt import spider as SP
+    for r in F["best"]:
+        if r["tier"] not in ("BEST", "GOOD") or r["key"] in BSA["seen"] or r["key"] in BS["seen"]:
+            continue
+        if r.get("exch") != "MCX" and hm >= GUARD["cutoff"]:
+            continue
+        BSA["seen"].add(r["key"])
+        txt = f"🚀 RISING NOW · {r['tier']} {r['passes']}/8 · {r['symbol']} {r['strike']} {r['side']} · ₹{r['ltp']} · SL ₹{r['sl']} · paper"
+        SPD.setdefault("ext", []).append(SP._msg("best", txt, "critical", f"flow|{day}|{r['key']}"))
     # ---- paper record per grade ----
     if FR["day"] != day:
         FR.update(day=day, list=[x for x in (d.get("spider_flow") or []) if x.get("date") == day])
@@ -7574,9 +7678,12 @@ def flow_grade(F, d, day, hm):
     for t in ("BEST", "GOOD"):
         cl = [x for x in allr if x.get("tier") == t and x.get("status") not in ("OPEN", "T1 HIT", "T2 HIT") and x.get("pnl") is not None]
         op = [x for x in allr if x.get("tier") == t and x.get("status") in ("OPEN", "T1 HIT", "T2 HIT")]
-        net = sum(float(x.get("pnl_net", x.get("pnl")) or 0) for x in cl)
-        stats[t] = {"closed": len(cl), "wins": sum(1 for x in cl if (x.get("pnl") or 0) > 0), "net": round(net), "open": len(op),
-                    "win": round(100 * sum(1 for x in cl if (x.get("pnl") or 0) > 0) / len(cl)) if cl else None}
+        from krt import adaptive as AD
+        outcomes = [AD.net(x)[0] for x in cl if x.get("status") not in AD.INVALID]
+        results = [p for p in outcomes if p is not None]
+        wins = sum(p > 0 for p in results)
+        stats[t] = {"closed": len(results), "wins": wins, "net": round(sum(results)), "open": len(op),
+                    "win": round(100 * wins / len(results)) if results else None}
     F["grades"] = stats
     F["today_rec"] = FR["list"][-20:]
     return F
@@ -7600,7 +7707,7 @@ def spider_guard(d, day, hm, mcx=False):
         return f"{GUARD['cutoff']}-க்கு அப்புறம் புது intraday entry இல்லை (3:20 exit-க்கு நேரம் இல்லை)"
     if len(rows) >= GUARD["max_day"]:
         return f"இன்னைக்கு {len(rows)} Spider calls ஆச்சு — max {GUARD['max_day']}"
-    if sum(1 for _, st in rows if st in ("OPEN", "T1 HIT", "T2 HIT")) >= GUARD["max_open"]:
+    if sum(1 for _, st in rows if st in ("OPEN", "LIVE", "RUNNING", "T1 HIT", "T2 HIT")) >= GUARD["max_open"]:
         return "ஒரு call ஏற்கனவே active — அது முடியட்டும் (one trade at a time)"
     streak = 0
     for _, st in reversed(rows):
@@ -7609,7 +7716,7 @@ def spider_guard(d, day, hm, mcx=False):
         elif st and st not in ("OPEN", "T1 HIT", "T2 HIT"):
             break
     if streak >= GUARD["sl_streak"]:
-        return f"தொடர்ந்து {streak} SL — இன்னைக்கு புது Spider entry நிறுத்தம் (capital protect)"
+        return f"தொடர்ந்து {streak} SL · entry guard · PAPER signals தொடரும்"
     return None
 
 
@@ -7619,6 +7726,17 @@ RJ_CFG = {"late": 8.0, "risk": 2500, "min_t1": 2500, "day_max": 3, "chart_min": 
 #       max 3 a day (rare, strong ones only) · trailing: T1 → SL to entry · T2 → SL to T1 · T3 = exit
 
 
+def _spot_sector(sym):
+    from krt.money import SECTOR
+    from krt import fullscan
+    ts, book = fullscan.C.get("rising_spot") or (fullscan.C.get("live_q_t"), fullscan.C.get("live_q"))
+    if not FF.recent(ts, FF.clock(), 95):
+        return None, None
+    name = SECTOR.get(sym) or SEC_EXTRA.get(sym)
+    moves = [float(row["pct"]) for k,row in (book or {}).items() if name and (SECTOR.get(k) or SEC_EXTRA.get(k)) == name and row.get("pct") is not None]
+    return name, sum(moves)/len(moves) if moves else None
+
+
 def _sector_check(sym, side):
     """(ok, text). Stocks: their sector's % today must agree (CE ≥ +0.3 % · PE ≤ −0.3 %). Indices: the index itself. MCX: not checked."""
     try:
@@ -7626,22 +7744,17 @@ def _sector_check(sym, side):
         if sym in WT_IDX:
             it = (TICK.get("items") or {}).get(sym) or {}
             p_ = it.get("pct")
-            if p_ is None:
-                p_ = next((x.get("pct") for x in full.get("index") or [] if x.get("index") == sym), None)
-            if p_ is None:
-                return True, f"{sym} % இல்லை"
+            if p_ is None or not FF.recent(f"{FF.clock().date()} {TICK.get('t')}",FF.clock(),30):
+                return False, f"{sym} % இல்லை"
             ok = (p_ >= RJ_CFG["sector"] * 0.5) if side == "CE" else (p_ <= -RJ_CFG["sector"] * 0.5)
             return ok, f"{sym} {p_:+.2f}%"
-        from krt.money import SECTOR as _SEC
-        sec = _SEC.get(sym)
-        secs = {x["sector"]: x.get("pct") for x in ((full.get("money") or {}).get("sectors") or []) if x.get("sector")}
-        if not sec or secs.get(sec) is None:
-            return True, "sector data இல்லை"
-        p_ = float(secs[sec])
+        sec, p_ = _spot_sector(sym)
+        if not sec or p_ is None:
+            return False, "sector data இல்லை"
         ok = (p_ >= RJ_CFG["sector"]) if side == "CE" else (p_ <= -RJ_CFG["sector"])
         return ok, f"sector {sec} {p_:+.2f}%"
     except Exception:
-        return True, "sector check error"
+        return False, "sector check error"
 
 
 def rise_jackpot(d, day, hm, mo):
@@ -7652,23 +7765,31 @@ def rise_jackpot(d, day, hm, mo):
         RJ.update(day=day, list=[x for x in (d.get("spider_rise") or []) if x.get("date") == day], seen={}, why={})
     try:
         from krt import riser as RS_
-        live = RS_.STATE.get("live") or []
+        live = RS_.report(day, FF.clock())["live"]
     except Exception:
         live = []
     have = {(x["symbol"], x["side"]) for x in RJ["list"]}
     new = []
-    for r in live:
-        if not r.get("jackpot") or r.get("ai_against"):
+    RJ["why"] = {}
+    for r in sorted(live, key=lambda x: -x.get("ai", 0)):
+        if new:
+            break
+        if not r.get("jackpot") or r.get("ai_against") or r.get("preview") or not r.get("token"):
             continue
+        if not r.get("watch"):
+            from krt import spider as _sp
+            orig = (d.get("calls") or {}).get(r["id"]) or {}
+            rule = _sp.wl_rule(orig)
+            if orig.get("status") != "OPEN" or (orig.get("desk") or {}).get("verdict") == "SKIP" or (rule and ((SPD.get("elite") or {}).get(rule["label"]) or {}).get("off")):
+                continue
         k = (r.get("symbol"), r.get("side"))
         if k in have or len(RJ["list"]) + len(new) >= RJ_CFG["day_max"]:
             continue
         if (r.get("exch") or "") != "MCX" and not mo:
             continue
         rid = f"{r.get('symbol')}|{r.get('side')}|{r.get('strike')}"
-        if time.time() - RJ["seen"].get(rid, 0) < 60:
+        if _observed(r.get("exch"), r.get("token")) != r.get("ltp"):
             continue
-        RJ["seen"][rid] = time.time()
         why = []
         fe = r.get("from_entry") or 0
         if fe > RJ_CFG["late"]:
@@ -7680,18 +7801,20 @@ def rise_jackpot(d, day, hm, mo):
             continue
         if not ltp or not lot:
             continue
-        if not sl or sl >= ltp:
-            sl = round(ltp * 0.8, 2)
+        if not 0 < sl < ltp:
+            RJ["why"][rid] = {"time": hm, "why": "SL invalid"}
+            continue
         risk = (ltp - sl) * lot
         if risk > RJ_CFG["risk"]:
-            sl2 = round(ltp - RJ_CFG["risk"] / lot, 2)                  # tighten to the ₹2,500 cap if that is still ≥ 10 % below
+            import math
+            sl2 = math.ceil((ltp - RJ_CFG["risk"] / lot) * 100) / 100                  # tighten to the ₹2,500 cap if that is still ≥ 10 % below
             if sl2 <= ltp * 0.9:
                 sl, risk = sl2, RJ_CFG["risk"]
             else:
                 why.append(f"1-lot risk ₹{risk:,.0f} > ₹2,500")
         R = ltp - sl
         T = [round(ltp + R * m, 2) for m in (1.5, 2.5, 3.5)]
-        if r.get("t1") and float(r["t1"]) >= ltp + 1.2 * R:
+        if r.get("t1") and ltp + 1.2 * R <= float(r["t1"]) < T[1]:
             T[0] = round(float(r["t1"]), 2)
         t1p = (T[0] - ltp) * lot
         if t1p < RJ_CFG["min_t1"]:
@@ -7708,7 +7831,7 @@ def rise_jackpot(d, day, hm, mo):
                 why.append(g_)
         if not why:
             ck = spider_chart(r.get("symbol"), r.get("side"))
-            if (ck.get("ok") or 0) < RJ_CFG["chart_min"]:
+            if ck.get("verdict") != "CONFIRMED" or (ck.get("ok") or 0) < RJ_CFG["chart_min"]:
                 why.append(f"chart {ck.get('ok')}/7 — full analysis confirm இல்லை")
             rsi_ = ck.get("rsi")
             if rsi_ is not None and ((r.get("side") == "CE" and rsi_ > 75) or (r.get("side") == "PE" and rsi_ < 25)):
@@ -7746,7 +7869,7 @@ def rise_jackpot(d, day, hm, mo):
             except Exception:
                 pass
             SPD.setdefault("ext", []).append(SP._msg("rise_jackpot", txt, "good", f"rj|{x['id']}"))
-    if time.time() - RJ["t"] > 20:
+    if time.time() - RJ["t"] > 5:
         RJ["t"] = time.time()
         before = {x["id"]: x.get("status") for x in RJ["list"]}
         ch = _track_prem(RJ["list"], hm, trail=True) or ch
@@ -7780,6 +7903,11 @@ def spider_record(d, allc, tri):
     exit · P/L (1 lot) · result, and the win ratio of each family. Simulated from tracked LTP, not broker fills."""
     by_id = {c.get("id"): c for c in allc}
     tri_by = {c.get("id"): c for c in tri or []}
+    from krt import adaptive as AD
+    try:
+        from krt.ai import charges as _fee
+    except ImportError:
+        _fee = None
     rows = []
     for x in d.get("spider_sugg") or []:
         rows.append({"kind": "🟠 Suggested", "date": x.get("date"), "time": x.get("time"), "symbol": x.get("symbol"), "strike": x.get("strike"), "side": x.get("side"),
@@ -7791,7 +7919,8 @@ def spider_record(d, allc, tri):
             continue
         rows.append({"kind": "🥈 High-win", "date": r.get("date"), "time": r.get("time"), "symbol": r.get("symbol"), "strike": r.get("strike"), "side": r.get("side"),
                      "entry": r.get("entry"), "sl": r.get("sl0"), "ltp": c.get("ltp"), "exit": c.get("exit"), "status": c.get("status"),
-                     "pnl": c.get("pnl_lot") if r.get("src") == "calls" else c.get("pnl"), "source": r.get("source")})
+                     "pnl": c.get("pnl_lot") if r.get("src") == "calls" else c.get("pnl"), "source": r.get("source"),
+                     "after_cost": AD.net(c, _fee)[0]})
     for x in d.get("pat_jackpot") or []:
         if x.get("status") == "NO OPTION":
             continue
@@ -7801,7 +7930,7 @@ def spider_record(d, allc, tri):
     for x in d.get("spider_rise") or []:
         rows.append({"kind": "🚀 Rising jackpot", "date": x.get("date"), "time": x.get("time"), "symbol": x.get("symbol"), "strike": x.get("strike"),
                      "side": x.get("side"), "entry": x.get("entry"), "sl": x.get("sl0"), "ltp": x.get("ltp"), "exit": x.get("exit"), "status": x.get("status"),
-                     "pnl": x.get("pnl"), "source": f"Rising · {x.get('src_rise') or ''}"})
+                     "pnl": x.get("pnl"), "source": f"Rising · {x.get('src_rise') or ''}", "after_cost": AD.net(x, _fee)[0]})
     rows.sort(key=lambda r: (str(r.get("date")), str(r.get("time"))), reverse=True)
     openS = ("OPEN", "T1 HIT", "T2 HIT", "RUNNING", "LIVE")
     # v198: a fresh record from the winning-list day — only 🥈 High-win (winning-list rules) + 🚀 Rising jackpot. The old record stays visible as one line.
@@ -7809,15 +7938,18 @@ def spider_record(d, allc, tri):
     rows = [r for r in rows if str(r.get("date")) >= SPIDER_V198 and r["kind"] in ("🥈 High-win", "🚀 Rising jackpot")]
 
     def agg(L):
-        done = [r for r in L if r.get("status") not in openS and r.get("pnl") is not None]
+        done = [r for r in L if r.get("status") and r.get("status") not in AD.OPEN | AD.INVALID and r.get("pnl") is not None]
         w = sum(1 for r in done if (r.get("pnl") or 0) > 0)
+        net = [r["after_cost"] for r in done if r.get("after_cost") is not None]
+        paid = sum(x > 0 for x in net)
         return {"n": len(L), "closed": len(done), "wins": w, "win": round(w / len(done) * 100) if done else None,
+                "after_cost": {"n": len(net), "wins": paid, "net": round(sum(net)), "win": round(100*paid/len(net),1) if net else None},
                 "net": round(sum(r.get("pnl") or 0 for r in done)), "open_pl": round(sum(r.get("pnl") or 0 for r in L if r.get("status") in openS))}
     day = str(now_ist().date())
     fam = {k: agg([r for r in rows if r["kind"] == k]) for k in ("🚀 Rising jackpot", "🥈 High-win")}
     return {"rows": rows[:80], "all": agg(rows), "today": agg([r for r in rows if r.get("date") == day]), "fam": fam,
             "old": agg(old), "old_rows": old[:40], "since": SPIDER_V198,
-            "rule": "v198 முதல்: மனன்'s winning list (15 rules) + 🚀 Rising jackpot மட்டும் · desk SKIP = skip · 1-lot risk ≤ ₹2,500 · T1 → SL entry · T2 → SL T1"}
+            "rule": "v198 முதல்: மனன்'s winning list (16 rules in v226) + 🚀 Rising jackpot மட்டும் · desk SKIP = skip · 1-lot risk ≤ ₹2,500 · T1 → SL entry · T2 → SL T1"}
 
 
 SPIDER_V198 = "2026-12-16"
@@ -7866,7 +7998,7 @@ def agent_picks(sec_by=None):
                         "tests": [["entry", True]], "entry": x.get("entry"), "q10": None, "jackpot": True})
     out += [card(r, "⚡ Rising now", "GOOD") for r in fl if r.get("tier") == "GOOD"]
     try:                                                 # v210: a strategy that LOSES in the real record never reaches "AI-ன் CALL"
-        bad_ = {r["name"].split(" · ", 1)[1] for r in _agent_doc() if r["decision"] in ("PAUSE", "DECAYING") and r["n"] >= 10}
+        bad_ = {str(r.get("name") or "").split(" · ", 1)[-1] for r in _agent_doc() if r.get("decision") in ("PAUSE", "DECAYING") and FF.price(r.get("n")) >= 10}
     except Exception:
         bad_ = set()
     if bad_:
@@ -8015,18 +8147,30 @@ def agent_snapshot(sym=None, side=None):
     return snap                            # the day the Spider switched to the winning list
 
 
+SP_BUILD = threading.Lock()
+
+
 def spider_state(force=False):
+    if not SP_BUILD.acquire(False):
+        return SPD.get("d") or {}
+    try:
+        return _spider_build(force)
+    finally:
+        SP_BUILD.release()
+
+
+def _spider_build(force=False):
     """one pass over EVERY module → consensus → lists → proactive Tamil messages on state changes (10 s cache)."""
     from krt import spider as SP, chief as CH, crash as _CR
     from krt.calls import STORE as _S, CALLS_LOCK as _CL, MARKET
     if not force and SPD["d"] and time.time() - SPD["t"] < 10:
         return SPD["d"]
     t0 = time.time()
-    t = now_ist()
+    t = FF.clock()
     day = str(t.date())
     C = chief_state()
     d = _S.load()
-    calls = [c for c in (d.get("calls") or {}).values() if c.get("date") == day and c.get("kind") != "PICK"]
+    calls = [c for c in (d.get("calls") or {}).copy().values() if c.get("date") == day and c.get("kind") != "PICK"]
     sig, lat = [], []
     for c in calls:
         if c.get("status") not in CH.OPEN_ST:
@@ -8106,7 +8250,10 @@ def spider_state(force=False):
         tri = list(_TR.STATE.get("log") or d.get("trident") or [])
     except Exception:
         tri = list(d.get("trident") or [])
-    allc = list((d.get("calls") or {}).values())
+    with _CL:
+        allc = list((d.get("calls") or {}).values())
+        if FF.sync_silver(d, allc, tri, day):
+            _S.dirty = True
     if not SPD.get("elite") or time.time() - SPD.get("elite_t", 0) > 120 or SPD.get("elite_day") != day:
         try:
             SPD.update(elite=SP.elite_sources(allc, tri, day), elite_t=time.time(), elite_day=day)
@@ -8114,13 +8261,16 @@ def spider_state(force=False):
             traceback.print_exc()
     elite = SPD.get("elite") or {}
     hm_ = t.strftime("%H:%M")
-    silver = SP.silver_calls(calls, tri, elite, day, hm_)
+    def live_rows(seq):
+        return [dict(c, ltp=_observed(c.get("exch"), c.get("token"))) for c in seq
+                if c.get("date") == day and (c.get("exch") == "MCX" or mo)]
+    silver = SP.silver_calls(live_rows(calls), live_rows(tri), elite, day, hm_)
     for x in silver:                                  # v193: a §3.14 / §3.1 index call that already ran ≤ 15 % → called at the CURRENT premium, same SL
         if (x.get("src") == "trident" and x["state"] == "LATE" and ("§3.14" in str(x.get("source")) or "§3.1" in str(x.get("source")))
                 and x.get("ltp") and x.get("entry") and float(x["ltp"]) <= float(x["entry"]) * 1.15 and x.get("age", 99) <= 30):
             ltp_, sl_ = float(x["ltp"]), float(x.get("sl") or 0)
             risk_ = (ltp_ - sl_) * float(x.get("lot") or 1)
-            if sl_ and risk_ <= 3000 and ((x.get("targets") or [0])[0] - ltp_) * float(x.get("lot") or 1) >= 1000:
+            if sl_ and x.get("lot") and 0 < risk_ <= 2500 and ((x.get("targets") or [0])[0] - ltp_) * float(x.get("lot") or 1) >= 1000:
                 run_ = (ltp_ / float(x["entry"]) - 1) * 100
                 x.update(state="OK", entry=round(ltp_, 2), risk=round(risk_),
                          advice=f"⚡ strategy entry ₹{x['entry']}-ல இருந்து +{run_:.1f}% ஓடிடுச்சு — இப்போ ₹{ltp_:g}-ல entry · SL ₹{sl_:g} (risk ₹{risk_:,.0f}) · T1 ₹{x['targets'][0]}")
@@ -8133,12 +8283,16 @@ def spider_state(force=False):
         if x["state"] in ("ENTRY", "OK"):
             ck = spider_chart(x["symbol"], x["side"])
             x["chart"] = ck.get("text")
-            if x.get("src") == "trident" and ("§3.14" in str(x.get("source")) or "§3.1" in str(x.get("source"))):
-                x["advice"] = f"🔱 Trident index strategy (live record strong) — chart {ck.get('ok')}/7 info மட்டும் · " + x["advice"]
-                continue                              # v189: §3.14 / §3.1 calls come straight through (they were reaching Spider only as DONE)
             if ck["verdict"] != "CONFIRMED":
                 x["state"] = "CHART_WAIT"
                 x["advice"] = f"⏳ chart இன்னும் confirm இல்லை ({ck.get('ok')}/7) — {x['advice']}"
+    seen_silver = {(r.get("src"), r.get("id")) for r in d.get("spider_silver") or []}
+    reserved = False
+    for x in silver:
+        if x["state"] in ("ENTRY", "OK") and (x["src"], x["id"]) not in seen_silver:
+            if reserved:
+                x.update(state="GUARD", advice="WATCH · One active Spider call at a time")
+            reserved = True
     rows = []
     for c in calls:
         if c.get("status") in ("OPEN", "T1 HIT") and (c.get("exch") == "MCX" or mo):
@@ -8186,7 +8340,7 @@ def spider_state(force=False):
         seen = {(r.get("src"), r.get("id")) for r in (d.get("spider_silver") or [])}
         add = [{"src": x["src"], "id": x["id"], "date": day, "time": x.get("time"), "shown": hm_, "symbol": x["symbol"], "strike": x.get("strike"),
                 "side": x["side"], "entry": x.get("entry"), "sl": x.get("sl"), "sl0": x.get("sl"), "lot": x.get("lot"), "source": x.get("source"),
-                "exch": x.get("exch")}
+                "exch": x.get("exch"), "status": x.get("status") or "OPEN"}
                for x in silver if x["state"] in ("ENTRY", "OK") and (x["src"], x["id"]) not in seen]
         if add:
             with _CL:
@@ -8267,7 +8421,7 @@ def spider_state(force=False):
     except Exception:
         traceback.print_exc()
         out["sugg"] = None
-    SPD.update(t=time.time(), d=out)
+    SPD.update(t=time.time(), d=out, day=day, started=t0)
     return out
 
 
@@ -8278,7 +8432,11 @@ def _track_prem(items, hm, trail=False):
     if not opn:
         return False
     try:
-        q = opt_quotes([(x.get("exch"), str(x["token"])) for x in opn])
+        q = {str(x["token"]): {"ltp": _observed(x.get("exch"), x["token"])} for x in opn}
+        missing = [(x.get("exch"), str(x["token"])) for x in opn if not q[str(x["token"])]["ltp"]]
+        if missing:
+            older = opt_quotes(missing, ttl=8, force=any(ex == "MCX" for ex, _ in missing))
+            q.update({tk: val for tk, val in older.items() if time.time() - (OQC.get(tk) or (0,))[0] <= 15})
     except Exception:
         q = {}
     ch = False
@@ -8326,7 +8484,7 @@ def _track_prem(items, hm, trail=False):
 
 
 SUG = {"day": None, "list": [], "slot": None, "qt": 0}
-SUG_CFG = {"per_slot": 2, "day_max": 0, "min_score": 65, "min_score_elite": 55, "max_age": 45, "max_run": 3.0, "big_risk": 0, "confirm_s": 290, "min_t1": 1000}
+SUG_CFG = {"per_slot": 1, "day_max": 3, "min_score": 65, "min_score_elite": 55, "max_age": 45, "max_run": 3.0, "big_risk": 0, "confirm_s": 300, "min_t1": 1000}
 # v180: big-lot fallback OFF (both BIG-LOT calls on 08-Dec lost) · premium must not have run > 3 % · 2-step confirmation + chart check
 
 
@@ -8355,24 +8513,71 @@ def _spider_pause_note(fam):
 SCK = {}
 
 
+import queue as _queue
+CHART_QUEUE = _queue.Queue(maxsize=48)
+CHART_PENDING = set()
+CHART_RETRY = {}
+
+
+def chart_worker():
+    while True:
+        sym, slot = CHART_QUEUE.get()
+        try:
+            now = FF.clock()
+            if slot != now.floor("5min") or get_angel().paused("candle"):
+                continue
+            inst = load_inst(ROOT / "data" / "cache")
+            with get_angel().priority():
+                if sym in WT_IDX:
+                    df = _smc_frame(get_angel(), inst, sym, now)
+                else:
+                    df = _wt_frame(sym, now, inst, ttl=0)
+            if FF.closed(df, FF.clock()) is not None:
+                WT["frames"][sym] = time.time(), df
+                for side in ("CE", "PE"):
+                    SCK.pop((sym, side), None)
+        except Exception:
+            traceback.print_exc()
+        finally:
+            CHART_RETRY[sym, slot] = time.time()
+            for k in list(CHART_RETRY):
+                if k[1] != slot:
+                    CHART_RETRY.pop(k,None)
+            CHART_PENDING.discard(sym)
+            CHART_QUEUE.task_done()
+
+
 def spider_chart(sym, side, ttl=60):
-    """v180 📊 chart check (5-min candles) for a call — cached 60 s per symbol / side."""
     from krt import spider as SP
+    now = FF.clock()
+    slot = now.floor("5min")
     k = (sym, side)
     hit = SCK.get(k)
-    if hit and time.time() - hit[0] < ttl:
+    if hit and len(hit) > 2 and hit[2] == slot and time.time() - hit[0] < (ttl if hit[1].get("n") else 4):
         return hit[1]
-    df = (WT["frames"].get(sym) or (0, None))[1]
-    if df is None or len(df) < 40:
-        try:
-            df = _wt_frame(sym, now_ist().tz_localize(None), load_inst(ROOT / "data" / "cache"))
-        except Exception:
-            df = None
+    df = FF.closed((WT["frames"].get(sym) or (0, None))[1], now)
+    if df is None:
+        df = FF.closed((SMCC.get(sym) or (0, None))[1], now)
     try:
+        if df is None and sym in WT_MCX:
+            from krt import commodity as CM
+            df = FF.closed((CM.FR.get(sym) or (0,{}))[1].get("5M"), now)
+        if df is None and sym in WT_IDX:
+            df = FF.closed(_tri_d5(sym, now), now)
+        if df is None and angel_configured():
+            from krt.fastfeed import frame
+            df = FF.closed(frame(sym, now), now)
+        if (df is None and sym and sym not in CHART_PENDING and time.time() - CHART_RETRY.get((sym, slot), 0) > 15
+                and angel_configured() and not get_angel().paused("candle")):
+            CHART_PENDING.add(sym)
+            try:
+                CHART_QUEUE.put_nowait((sym, slot))
+            except _queue.Full:
+                CHART_PENDING.discard(sym)
         r = SP.chart_check(df, side)
     except Exception as e:
         r = {"verdict": "NO DATA", "ok": 0, "n": 0, "checks": [], "text": f"chart error {str(e)[:60]}"}
-    SCK[k] = (time.time(), r)
+    SCK[k] = (time.time(), r, slot)
     return r
 
 
@@ -8404,9 +8609,21 @@ def spider_suggest(t, C, d):
                 break
             if x.get("taken") or (x["symbol"], x["side"]) in have:
                 continue
-            is_el = bool(SP._rec(elite, "calls", x.get("source")))
+            source_call = calls_by.get(x["id"]) or {}
+            if (source_call.get("desk") or {}).get("verdict") == "SKIP" or source_call.get("shadow") or source_call.get("status") != "OPEN":
+                continue
+            if spider_guard(d, day, hm, x.get("seg") == "MCX"):
+                SUG["why_none"]["capital guard"] = SUG["why_none"].get("capital guard",0) + 1
+                continue
+            rule = SP.wl_rule(source_call)
+            is_el = bool(rule and not (elite.get(rule["label"]) or {}).get("off"))
+            current = _observed(x.get("exch"), x.get("token"))
+            if not current:
+                SUG["why_none"]["quote wait"] = SUG["why_none"].get("quote wait",0) + 1
+                continue
+            x = dict(x, ltp=current)
             if not is_el:                              # v182: Spider suggests ONLY from மனன்'s 7 strategies
-                SUG["why_none"]["not your 7"] = SUG["why_none"].get("not your 7", 0) + 1
+                SUG["why_none"]["not eligible"] = SUG["why_none"].get("not eligible", 0) + 1
                 continue
             if x["score"]["score"] < (SUG_CFG["min_score_elite"] if is_el else SUG_CFG["min_score"]):
                 SUG["why_none"]["score"] = SUG["why_none"].get("score", 0) + 1
@@ -8450,22 +8667,7 @@ def spider_suggest(t, C, d):
                 plan = {"strike": x["strike"], "entry": x["entry"], "sl": x["sl"], "targets": T, "lot": x["lot"], "token": x["token"], "exch": x["exch"],
                         "expiry": x["expiry"], "contract": x.get("contract"), "risk": g["risk"], "rr2": g["rr2"], "replanned": rp, "how": "original strike"}
             elif g and all(r.startswith("planned risk") for r in g["reasons"]):
-                a = x.get("alt") or (_chief_alt(calls_by[x["id"]]) if x["id"] in calls_by else None)
-                if a and a.get("token") and a.get("entry"):
-                    g2, T2, rp2 = SP.sug_plan(a["entry"], a["sl"], a["lot"], a.get("targets"), a.get("exch"), None, a.get("expiry"), t)
-                    if g2 and g2["ok"]:
-                        plan = {"strike": a["strike"], "entry": a["entry"], "sl": a["sl"], "targets": T2, "lot": a["lot"], "token": a["token"],
-                                "exch": a["exch"], "expiry": a["expiry"], "contract": a.get("contract"), "risk": g2["risk"], "rr2": g2["rr2"],
-                                "replanned": rp2, "how": f"{a.get('otm')} strike(s) OTM — same chart stop"}
-                if not plan:
-                    # v179: no cheaper strike yet → after 2 min fall back to the ORIGINAL strike if 1 lot risks ≤ ₹5,000 (marked BIG LOT, your call)
-                    w0 = SUG.setdefault("wait", {}).setdefault(x["id"], time.time())
-                    if time.time() - w0 > 120 and g["risk"] <= SUG_CFG["big_risk"] and (is_el or x["score"]["score"] >= 70):
-                        plan = {"strike": x["strike"], "entry": x["entry"], "sl": x["sl"], "targets": T, "lot": x["lot"], "token": x["token"],
-                                "exch": x["exch"], "expiry": x["expiry"], "contract": x.get("contract"), "risk": g["risk"], "rr2": g["rr2"],
-                                "replanned": rp, "big": True, "how": f"⚠ BIG LOT — 1-lot risk ₹{g['risk']:,} is above ₹2,500 (no cheaper strike found)"}
-                    else:
-                        SUG["why_none"]["risk"] = SUG["why_none"].get("risk", 0) + 1
+                SUG["why_none"]["risk"] = SUG["why_none"].get("risk", 0) + 1
             else:
                 SUG["why_none"]["plan"] = SUG["why_none"].get("plan", 0) + 1
             if plan and plan.get("targets") and (plan["targets"][0] - plan["entry"]) * (plan.get("lot") or 0) < SUG_CFG.get("min_t1", 1000):
@@ -8473,6 +8675,18 @@ def spider_suggest(t, C, d):
                 plan = None
             if not plan:
                 continue
+            if plan.get("big") or not plan.get("lot") or plan.get("risk", 9999) > 2500:
+                continue
+            if str(plan["token"]) != str(x.get("token")):
+                # An unobserved alternative must never pass on another strike's confirmation.
+                continue
+            if not (0 < plan["sl"] < current < plan["targets"][0]):
+                continue
+            gate, targets, revised = SP.sug_plan(current, plan["sl"], plan["lot"], plan["targets"], plan["exch"],
+                                                   source_call.get("spread_pct"), plan.get("expiry"), t)
+            if not gate or not gate["ok"] or gate["risk"] > 2500 or (targets[0]-current)*plan["lot"] < SUG_CFG["min_t1"]:
+                continue
+            plan.update(entry=current, targets=targets, risk=gate["risk"], rr2=gate["rr2"])
             sg = {"id": f"{day}|{x['symbol']}|{x['side']}|{slot}", "date": day, "time": hm, "symbol": x["symbol"], "side": x["side"], "seg": x["seg"],
                   "source": x["source"], "score": x["score"]["score"], "agree": x.get("agree") or [], "call_time": x.get("time"), "elite": is_el,
                   "why": [r for r in x["reasons"]][:3], "chart": ck.get("text"), "chart_ok": ck.get("ok"), **plan, "sl0": plan["sl"], "status": "OPEN", "ltp": plan["entry"], "pnl": 0, "hi": plan["entry"]}
@@ -8487,8 +8701,9 @@ def spider_suggest(t, C, d):
                     f"sug|{sg['id']}", False)
             except Exception:
                 pass
+            break
     # live tracking on the option premium
-    if time.time() - SUG["qt"] > 25:
+    if time.time() - SUG["qt"] > 8:
         SUG["qt"] = time.time()
         changed = _track_prem(SUG["list"], hm) or changed
     if changed:
@@ -8505,14 +8720,14 @@ def spider_suggest(t, C, d):
             "record": {"n": len(done), "wins": sum(1 for x in done if (x.get("pnl") or 0) > 0), "net": round(sum(x.get("pnl") or 0 for x in done))},
             "why_none": SUG.get("why_none") or {}, "paused": SUG.get("paused"),
             "rule": "every 5 min · 2-step: seen once, re-checked ≥ 5 min later (premium held ≥ 98 % + 5-min chart CONFIRMED ≥ 5 of 7: VWAP · EMA-21 · "
-                    "EMA 9/21 · RSI · breakout · volume · 15-min trend) · ONLY your 7 strategies (Order Flow + Profile · Mannan Commodity + CQSMC PRO · V4 ICT Silver Bullet · + Index OI · Index Jackpot · Trident Price momentum §3.1 · S&R §3.14) · score ≥ 55 · ≤ 45 min old · premium ≤ +3 % over entry · "
-                    "Risk Guardian ₹2,500 incl. costs · R:R ≥ 1.5 · further-OTM strike when 1 lot is too big · NO big-lot calls · max 2 per 5 min, 8 a day · "
+                    "EMA 9/21 · RSI · breakout · volume · 15-min trend) · eligible High-win source calls only · score ≥ 55 · ≤ 45 min old · premium ≤ +3 % over entry · "
+                    "Risk Guardian ₹2,500 incl. costs · R:R ≥ 1.5 · confirmed strike only · one active · max 3 per day across Spider · "
                     "🟠 SUGGESTED = paper / small — ✅ ACTIONABLE (Chief) is the stricter one"}
 
 
 def spider_tick():
     try:
-        s = spider_state()
+        s = SPD.get("d") or {}
         return {"bestset": s.get("bestset"), "flowset": s.get("flowset"), "silver": [{k: x.get(k) for k in ("id", "symbol", "strike", "side", "entry", "sl", "ltp", "time", "state", "advice", "source")}
                            for x in (s.get("silver") or [])[:6]],
                 "feed": s["feed"][:3], "regime": (s.get("regime") or {}).get("txt"), "n_ce": len(s["lists"]["top_ce"]), "n_pe": len(s["lists"]["top_pe"]),
@@ -9276,12 +9491,66 @@ RISEP = {"t": 0}
 RW0 = {"day": None, "first": {}, "vol": {}}
 
 
-def _riser_watch(t):
+FAST_Q = {}
+FAST_INFO = {}
+FAST_TURN = 0
+FAST_PEAK = {}
+SP_WAKE = threading.Event()
+
+
+def _observed(ex, tk):
+    ts, p = FAST_Q.get((ex or "NFO", str(tk)), (0, None))
+    return p if time.time() - ts <= 22 else None
+
+
+def _watch_prices(items, t):
+    global FAST_TURN
+    batch = FF.batch(items, FAST_TURN)
+    FAST_TURN += 1
+    tokens = {}
+    for key in batch:
+        v = items[key]
+        tokens.setdefault(v.get("exch") or "NFO", []).append(str(v["token"]))
+    ag = get_angel()
+    out = {}
+    if tokens and angel_configured() and not ag.paused("quote"):
+        with ag.priority():
+            quotes = ag.quotes(tokens)
+        now = FF.clock()
+        for key in batch:
+            v = items[key]
+            ex, tk = v.get("exch") or "NFO", str(v["token"])
+            q = quotes.get(tk) or {}
+            if q.get("exchange") and q["exchange"] != ex:
+                continue
+            raw = q.get("exchFeedTime")
+            raw = raw or q.get("exchTradeTime")
+            stamp = pd.to_datetime(raw, dayfirst=not str(raw)[:4].isdigit(), errors="coerce")
+            if not FF.recent(stamp, now + pd.Timedelta(seconds=2), 45):
+                continue
+            ltp = FF.price(q.get("ltp"))
+            if ltp:
+                out[key] = dict(ltp=ltp, vol=FF.price(q.get("tradeVolume")))
+                FAST_Q[ex, tk] = time.time(), ltp
+    # Preserve recent observations across rotation without recording a fictitious tick.
+    if out:
+        deferred = {k: row for k, row in RW0.get("watch_rows", {}).items()
+                    if k in items and k not in batch and _observed(row.get("exch"), row.get("token"))}
+        RW0["watch_rows"] = deferred
+    else:
+        RW0["watch_rows"] = {}
+    FAST_INFO.update(at=time.time(), stamp=FF.clock().strftime("%H:%M:%S"), requested=len(batch),
+                     received=len(out), pool=len(items), candle=ag.paused("candle"), quote=ag.paused("quote"))
+    return out
+
+
+def _riser_watch(t, calls=()):
     """🚀 v155: extra strikes to watch for a fast premium rise — 🌍 World Top setups + 🐋 big-player strikes (last 60 min)."""
     from krt import worldtop as W, bigvol as BV
     day = str(t.date())
     if RW0["day"] != day:
-        RW0.update(day=day, first={}, vol={}, lh={}, px={}, early={})
+        RW0.update(day=day, first={}, vol={}, lh={}, px={}, early={}, watch_rows={})
+        FAST_Q.clear()
     items = {}
     for r in list(W.STATE.get("qual_now") or []) + list(W.STATE.get("watch") or [])[:6] + [c for c in W.STATE.get("picks") or [] if c.get("status") == "OPEN"]:
         if r.get("token") and r.get("plan"):
@@ -9316,33 +9585,62 @@ def _riser_watch(t):
                                                "sl": None, "targets": [], "source": f"🐋 Big {'buyer' if r.get('side') == 'BUY' else 'seller'} strike"})
     # v222: Moneycontrol-style movers (top gainers / losers / vol shockers / 52-wk) → Rising watches their ATM strike.
     # (v206 put this in _wt_terminal by mistake — `items` did not exist there, so it failed silently and movers never reached Rising.)
-    if "09:20" <= t.strftime("%H:%M") <= "15:00":
+    if "09:15" <= t.strftime("%H:%M") < "15:30":
         try:
             for tk_, v_ in _mover_strikes(t).items():
-                items.setdefault(tk_, v_)
+                items.setdefault(tk_, v_)["mover"] = True
         except Exception:
             traceback.print_exc()
-    if not items:
-        return []
-    q = opt_quotes([(v.get("exch"), v["token"]) for v in list(items.values())[:60]])
-    out = []
+    try:
+        from krt import trident as _tr
+        tri_rows = list(_tr.STATE.get("log") or [])
+    except Exception:
+        tri_rows = []
+    for c in list(calls) + tri_rows + list(PJ.get("list") or []):
+        if c.get("date") == day and c.get("status") in ("OPEN", "LIVE", "RUNNING", "T1 HIT", "T2 HIT") and c.get("token") and c.get("kind") != "PICK":
+            items.setdefault(str(c["token"]), dict(c, quote_only=True))
+    if not market_open(t):
+        items = {k: v for k, v in items.items() if v.get("exch") == "MCX"}
+    from krt import commodity as _cm
+    if not _cm.mcx_open(t):
+        items = {k: v for k,v in items.items() if v.get("exch") != "MCX"}
+    elif hasattr(_cm, "CFG"):
+        from krt import mcxwatch as MW
+        try:
+            if MW.FUTURES:
+                for tk, row in MW.contracts(load_inst(ROOT/"data"/"cache"),_cm,t).items():
+                    if tk not in items or (items[tk].get("exch")=="MCX" and items[tk].get("quote_only")):
+                        items[tk] = row
+        except Exception as exc:
+            LOOP_ERR["mcx_watch"]={"err":type(exc).__name__,"time":t.strftime("%H:%M:%S")}
+    q = _watch_prices(items, t)
+    out = list(RW0["watch_rows"].values())
     for tk, v in items.items():
         x = q.get(tk) or {}
+        if v.get("quote_only"):
+            continue
         ltp = float(x.get("ltp") or 0)
         if not ltp:
             continue
-        e0 = RW0["first"].setdefault(tk, ltp)
+        prev = RW0["px"].get(tk)
+        if not prev or (t - prev[-1][0]).total_seconds() > 60:
+            RW0["px"][tk], RW0["vol"][tk] = [], []
+            RW0["first"][tk] = ltp
+        e0 = RW0["first"][tk]
         vol = float(x.get("vol") or 0)
         hist = RW0["vol"].setdefault(tk, [])
-        hist.append((t, vol))
-        while hist and (t - hist[0][0]).total_seconds() > 200:
+        if not vol or (hist and vol < hist[-1][1]):
+            hist.clear()
+        if vol:
+            hist.append((t, vol))
+        while hist and (t - hist[0][0]).total_seconds() > 180:
             hist.pop(0)
-        lots = round((vol - hist[0][1]) / max(1.0, float(v.get("lot") or 1))) if len(hist) > 1 else None
+        lots = int((vol - hist[0][1]) / FF.price(v.get("lot"))) if len(hist) > 1 and FF.price(v.get("lot")) else None
         # 🐋 v206 LOTS SURGE: lots in the last 3 min vs this strike's OWN normal (median of the earlier 3-min windows, last 40 min)
         lh = RW0.setdefault("lh", {}).setdefault(tk, [])
         px = RW0.setdefault("px", {}).setdefault(tk, [])
         px.append((t, ltp))
-        while px and (t - px[0][0]).total_seconds() > 240:
+        while px and (t - px[0][0]).total_seconds() > 180:
             px.pop(0)
         lx, base = None, None
         if lots is not None:
@@ -9355,10 +9653,14 @@ def _riser_watch(t):
                 base = old[len(old) // 2]
                 lx = round(lots / max(base, 2), 1)
         p3 = round((ltp / px[0][1] - 1) * 100, 1) if px and px[0][1] else 0.0
+        if (v.get("mover") or v.get("mcx_watch")) and not v.get("sl"):
+            e0 = px[0][1]
         row_ = {**v, "id": f"W|{tk}", "date": day, "status": "OPEN", "kind": "WATCH", "ltp": ltp, "entry": e0,
+                "premium_move": p3 if len(px)>1 else None, "seen_at": t.strftime("%H:%M:%S"),
                 "sl": v.get("sl") or round(e0 * 0.85, 2), "lots3m": lots, "lots_x": lx, "lots_base": base}
+        RW0["watch_rows"][tk] = row_
         out.append(row_)
-        if lx is not None and lx >= LSURGE["x"] and (lots or 0) >= LSURGE["min_lots"] and p3 >= LSURGE["min_prem"] and (ltp / e0 - 1) * 100 <= LSURGE["max_run"]:
+        if not v.get("observe") and lx is not None and lx >= LSURGE["x"] and (lots or 0) >= LSURGE["min_lots"] and p3 >= LSURGE["min_prem"] and (ltp / e0 - 1) * 100 <= LSURGE["max_run"]:
             E = RW0.setdefault("early", {})
             first = tk not in E
             E[tk] = dict(E.get(tk) or {}, **{k_: row_.get(k_) for k_ in ("symbol", "strike", "side", "token", "exch", "expiry", "lot", "contract", "source")},
@@ -9381,6 +9683,9 @@ def _riser_ctx():
     """🩷 v161: market + stock direction for the Rising AI pick."""
     from krt import crash as _C, fullscan as FSm
     mkt = None
+    now = FF.clock()
+    if not market_open(now) or not FF.recent(f"{now.date()} {TICK.get('t')}", now, 30):
+        return {"mkt": None, "pct": {}}
     st = _C.STATE or {}
     if st.get("level") in ("WATCH", "ALERT") and st.get("side"):
         mkt = st["side"]
@@ -9390,7 +9695,8 @@ def _riser_ctx():
         p_ = (TICK["items"].get("NIFTY") or {}).get("pct")
         if p_ is not None and abs(float(p_)) >= 0.4:
             mkt = "UP" if float(p_) > 0 else "DOWN"
-    lq = FSm.C.get("live_q") or {}
+    ts, book = FSm.C.get("rising_spot") or (FSm.C.get("live_q_t"), FSm.C.get("live_q"))
+    lq = (book or {}) if FF.recent(ts, now, 95) else {}
     pct = {k: float(v.get("pct")) for k, v in lq.items() if isinstance(v, dict) and v.get("pct") is not None}
     for k, v in (TICK.get("items") or {}).items():
         if isinstance(v, dict) and v.get("pct") is not None:
@@ -9398,23 +9704,153 @@ def _riser_ctx():
     return {"mkt": mkt, "pct": pct}
 
 
-def riser_loop():
-    """🚀 every 20 s: premium climbing fast on an open call → early alert (no API calls)."""
-    time.sleep(30)
+def _strategy_health(day):
+    from krt import v4, spider as SP
+    cfg = v4.settings()
+    gu = GU.get("data") or {}
+    gu = gu if gu.get("day") == day else {}
+    gs = gu.get("health") or {}
+    rules = SPD.get("elite") or {}
+    names = [worker.name for worker in threading.enumerate() if worker.is_alive()]
+    loops = {"Gamma Unwind":"gu_loop", "V4":"v4_loop", "MCX":"mcx_loop", "Trident":"trident",
+             "World Top":"worldtop", "Rising":"riser_loop", "Spider":"spider_loop", "Charts":"chart_worker",
+             "News":"news_loop", "Big volume":"bigvol_loop", "Mannan":"mannan_loop", "Stock quotes":"ticker",
+             "Index quotes":"tick_loop", "Elite":"elite_loop", "Order blocks":"smc_loop", "Power":"power_loop",
+             "Strategy review":"adaptive_loop"}
+    workers = {label:any(n == fn or "("+fn+")" in n for n in names) for label,fn in loops.items()}
+    return dict(workers=workers, v4={v4.SNAME[k]: bool(cfg["strategies"].get(k)) for k in v4.STRATS},
+                indices=cfg["indices"], beat=V4E.get("beat"), error=bool(V4E.get("err")),
+                gamma=dict(last=gu.get("last_run"), contracts=gu.get("n_contracts", 0),
+                           checked=gs.get("checked", 0), stale=gs.get("stale", 0),
+                           error=bool(GU.get("err") or gs.get("classic_err") or gs.get("sel_err") or gs.get("api_fail"))),
+                rules=len(SP.WL_RULES), paused=[v["key"] for v in rules.values() if v.get("off")])
+
+
+def rising_live():
+    from krt import riser as RS, crash, adaptive as AD
+    now = FF.clock()
+    day = str(now.date())
+    from krt import pulse, mcxwatch as MW, commodity as CM, trident as TR
+    mv = movers_now()
+    from krt.fullscan import WARM
+    info = dict(FAST_INFO)
+    info.update(warm=WARM.state(),charts=globals().get("CHART_QUEUE").qsize() if "CHART_QUEUE" in globals() else 0)
+    watch = pulse.options((RW0.get("watch_rows") or {}).copy(), _observed, mv, now) if market_open(now) else []
+    age = max(0, int(time.time() - info.pop("at"))) if info.get("at") else None
+    st = SPD.get("d") or {}
+    checked = SPD.get("day") == day and time.time() - SPD.get("started", 0) < 35
+    fresh = age is not None and age <= 22 and info.get("received")
+    R = RS.report(day, now)
+    commodity = MW.panel(CM,TR.STATE,now,(RW0.get("watch_rows") or {}).copy() if fresh else {},_observed)
+    radar = crash.STATE or {}
+    alert = None
+    if (market_open(now) and FF.recent(f"{day} {TICK.get('t')}", now, 30)
+            and radar.get("level") in ("ALERT","WATCH")):
+        alert = {"side": radar.get("side"), "level": radar["level"]}
+    flow = dict(st.get("flowset") or {}) if checked else {}
+    flow.pop("today_rec", None)
+    for name in ("best","watch"):
+        flow[name] = [r for r in flow.get(name) or [] if fresh and _observed(r.get("exch"), r.get("token"))]
+    return dict(time=now.strftime("%H:%M:%S"), age=age, info=info, active=market_open(now),
+                live=R["live"] if fresh else [], alerts=len(R["alerts"]), radar=alert,
+                atm=watch if fresh else [], events=mv.get("events") or [],mcx=commodity,
+                movers={k:mv.get(k) for k in ("up", "dn", "crash", "surge", "n", "asof")},
+                flow=flow, checked=checked and st.get("flowset") is not None, health=FAST_HEALTH,
+                rjack=st.get("rjack") if checked else None,
+                adapt=AD.panel(day, fresh and "rising_quotes" not in LOOP_ERR, _observed),
+                errors=[k for k in ("spider","riser","rising_quotes","strategy_health","paper_stream","adaptive") if k in LOOP_ERR])
+
+
+FAST_HEALTH = {}
+
+
+def adaptive_review():
+    from krt import adaptive as AD
+    from krt.calls import STORE, CALLS_LOCK
+    from krt.ai import charges
+    data = STORE.load()
+    if STORE.load_failed:
+        raise RuntimeError("Waiting for saved history")
+    with CALLS_LOCK:
+        raw = list((data.get("calls") or {}).values()) + list(data.get("trident") or []) + list(data.get("spider_rise") or [])
+        closed = [dict(c) for c in raw if isinstance(c, dict) and c.get("status") not in AD.OPEN]
+        previous = dict(data.get("adaptive_v227") or {})
+    from krt import learning
+    now = FF.clock()
+    report = AD.review(closed, previous, now, charges)
+    if AD.SNAPSHOT.get("trained")==str(now.date()):
+        report["models"] = AD.SNAPSHOT.get("models",{})
+    else:
+        report["models"] = learning.build(closed,now,charges)
+    report["trained"] = str(now.date())
+    if report["plans"] != previous:
+        with CALLS_LOCK:
+            if STORE.data is not data or STORE.load_failed:
+                return
+            data["adaptive_v227"] = report["plans"]
+            STORE.dirty = True
+    AD.publish(report)
+
+
+def adaptive_loop():
+    # The quote and candle lanes never run the history evaluation.
+    time.sleep(6)
     while True:
+        _step("adaptive", adaptive_review)
+        time.sleep(60)
+
+
+def _paper_stream(rows, t, guard):
+    from krt import adaptive as AD
+    day = str(t.date())
+    obs = AD.paper_rows(rows,day,_observed,AD.current(),market_open(t))
+    AD.FEED = dict(day=day, rows=obs, guard=guard, clock=t.strftime("%H:%M:%S"), published=time.monotonic())
+
+
+def _gu_paper(t):
+    day = str(t.date())
+    snap = GU.get("data") or {}
+    if snap.get("day") != day:
+        return []
+    return [dict(c, status="OPEN", source="Gamma Unwind · " + str(c.get("tier")), date=day, observe=True)
+            for c in snap.get("signals") or [] if c.get("tier") in ("WATCHLIST", "STRONG WATCHLIST")
+            and FF.recent(f"{day} {c.get('time')}", t, 900)]
+
+
+def riser_loop():
+    """Sample only on the server. A browser refresh never triggers market data."""
+    time.sleep(2)
+    while True:
+        started = time.monotonic()
         try:
-            t = now_ist()
-            if t.weekday() < 5 and "09:15" <= t.strftime("%H:%M") <= "23:55":
+            t = FF.clock()
+            if t.weekday() < 5 and "09:00" <= t.strftime("%H:%M") <= "23:55":
                 from krt import riser as RS
                 from krt.calls import STORE as _S, CALLS_LOCK
                 from krt.notify import both as _b
-                with CALLS_LOCK:
-                    d_ = _S.load()
-                    RS.restore(d_.get("riser"), str(t.date()))
-                    calls = [dict(c) for c in (d_.get("calls") or {}).values() if c.get("date") == str(t.date())]
+                day = str(t.date())
+                calls, other, guard = [], [], "Account sync pending"
+                if _S.data is not None:
+                    RS.restore(_S.data.get("riser"),day)
+                if CALLS_LOCK.acquire(timeout=0.12):
+                    try:
+                        d_ = _S.data
+                        if d_ is not None:
+                            RS.restore(d_.get("riser"),day)
+                            calls = [dict(c) for c in (d_.get("calls") or {}).values() if c.get("date")==day]
+                            other = [dict(c) for k in ("trident","spider_rise","mcx_review_v228") for c in (d_.get(k) or []) if isinstance(c,dict) and c.get("date")==day]
+                            guard = spider_guard(d_,day,t.strftime("%H:%M"),not market_open(t))
+                            LOOP_ERR.pop("rising_history",None)
+                    except Exception as exc:
+                        LOOP_ERR["rising_history"] = {"time":t.strftime("%H:%M:%S"),"err":type(exc).__name__}
+                    finally:
+                        CALLS_LOCK.release()
                 try:
-                    extra = _riser_watch(t)
-                except Exception:
+                    other.extend(_gu_paper(t))
+                    extra = _riser_watch(t, calls + other)
+                    LOOP_ERR.pop("rising_quotes", None)
+                except Exception as exc:
+                    LOOP_ERR["rising_quotes"] = {"time": t.strftime("%H:%M:%S"), "err": type(exc).__name__}
                     traceback.print_exc()
                     extra = []
                 hold_ = []
@@ -9422,30 +9858,51 @@ def riser_loop():
                     ctx_ = _riser_ctx()
                 except Exception:
                     ctx_ = None
-                try:
-                    _yl_cached()                           # 🟡 v168: yellow judged every pass even with no browser open (phone alert)
-                except Exception:
-                    pass
-                _step("riser", lambda: hold_.extend(RS.scan(calls, t, _b, extra, ctx_) or []))
-                try:
-                    rise_ctx([])                          # v204: sector surge history every 10 s
-                except Exception:
-                    pass
+                # Do not sample a frozen store price as if it were a new observation.
+                fresh = []
+                for c in (calls+other) if FAST_INFO.get("received") and "rising_quotes" not in LOOP_ERR else ():
+                    px = _observed(c.get("exch"), c.get("token"))
+                    if px:
+                        fresh.append(dict(c, ltp=px,symbol=c.get("symbol") or c.get("market"),
+                                          hits=c.get("hits") or c.get("hit") or [],source=c.get("source") or c.get("lead")))
+                if _S.data is not None:
+                    _step("riser", lambda: hold_.extend(RS.scan(fresh, FF.clock(), _b, extra, ctx_) or []))
+                if "rising_quotes" not in LOOP_ERR:
+                    _step("paper_stream", lambda: _paper_stream(calls + other, FF.clock(), guard))
+                SP_WAKE.set()
                 new_ = hold_
                 if new_ or time.time() - RISEP["t"] > 300:      # v155: save today's alerts → a restart keeps them
-                    RISEP["t"] = time.time()
-                    with CALLS_LOCK:
-                        _S.load()["riser"] = RS.snapshot()
-                        _S.dirty = True
+                    if _S.data is not None and CALLS_LOCK.acquire(timeout=0.12):
+                        try:
+                            _S.data["riser"] = RS.snapshot()
+                            _S.dirty = True
+                            RISEP["t"] = time.time()
+                        finally:
+                            CALLS_LOCK.release()
+                    else:
+                        RISEP["t"] = 0
         except Exception:
             traceback.print_exc()
-        time.sleep(10)                                # v113: every 10 s (open-call prices now refresh every 5 s)
+        time.sleep(max(0.5, 5 - (time.monotonic() - started)))
+
+
+def spider_loop():
+    while True:
+        SP_WAKE.wait(8)
+        SP_WAKE.clear()
+        t = FF.clock()
+        if t.weekday() < 5 and "09:15" <= t.strftime("%H:%M") <= "23:55":
+            _step("spider", lambda: spider_state(force=True))
+            _step("strategy_health", lambda: FAST_HEALTH.update(_strategy_health(str(t.date()))))
+            _step("yellow", _yl_cached)
+            _step("rise_sector", lambda: rise_ctx([]))
+        time.sleep(2)
 
 
 def riser_state():
     """🚀 rising list + 🧭 coach line + stock volume / OI flow (v113)."""
     from krt import riser as RS_, coach as CO, fullscan as FSm
-    R = RS_.report(str(now_ist().date()))
+    R = RS_.report(str(now_ist().date()), FF.clock())
     try:
         from krt.calls import STORE as _S, market_ok, PROVEN
         from krt.ailab import oi_flow
@@ -9481,10 +9938,19 @@ MOVC = {"t": 0, "d": None}
 def movers_now():
     """v206 📊 Moneycontrol-style F&O movers from OUR live quotes (no scraping): top gainers / losers · 🔥 Vol Shocker (volume ≥ 2.5× normal
     for this time of day + moving ≥ 1 %) · 🏔 52-week high / 🕳 low (within 0.5 %). tags[symbol] = list of badges used by the Rising cards."""
-    if MOVC["d"] and time.time() - MOVC["t"] < 15:
+    now = FF.clock()
+    if MOVC["d"] and time.time() - MOVC["t"] < 1 and MOVC.get("day") == str(now.date()):
         return MOVC["d"]
     from krt import fullscan as FSm
-    lq = FSm.C.get("live_q") or {}
+    stamp, book = FSm.C.get("rising_spot") or (None, None)
+    lq = (book or {}) if market_open(now) and FF.recent(stamp, now, 95) else {}
+    from krt.pulse import LIVE
+    stream, events = LIVE.view(now) if market_open(now) else ({},[])
+    if stream:
+        # Never re-stamp old rows just because another stock got a newer quote.
+        lq = {k:dict(v,vol_ratio=(lq.get(k) or {}).get("vol_ratio")) for k,v in stream.items()}
+        stamp = max(v["stamp"] for v in stream.values())
+        stamp = f"{now.date()} {stamp}"
     hl = FSm.C.get("hl52") or {}
     rows = []
     for k, v in lq.items():
@@ -9509,7 +9975,18 @@ def movers_now():
         tags.setdefault(r["symbol"], []).append("H52")
     for r in l52:
         tags.setdefault(r["symbol"], []).append("L52")
-    MOVC.update(t=time.time(), d={"up": up, "dn": dn, "vs": vs, "h52": h52[:10], "l52": l52[:10], "tags": tags, "n": len(rows)})
+    if stream:
+        crash = [dict(r,drop=stream[r["symbol"]]["drop"]) for r in rows if stream[r["symbol"]]["trend"]=="CRASH"]
+        crash.sort(key=lambda r:(r["drop"],r["pct"]))
+    else:
+        crash = FF.crashes(FAST_PEAK, rows, pd.Timestamp(stamp)) if lq else []
+    surge = [dict(r,jump=stream[r["symbol"]]["jump"]) for r in rows if (stream.get(r["symbol"]) or {}).get("trend")=="SURGE"]
+    surge.sort(key=lambda r:(-r["jump"],-r["pct"]))
+    for r in surge:
+        tags.setdefault(r["symbol"], []).insert(0, "SURGE")
+    for r in crash:
+        tags.setdefault(r["symbol"], []).insert(0, "CRASH")
+    MOVC.update(t=time.time(), day=str(now.date()), d={"crash": crash, "surge":surge, "events":events, "asof": str(stamp)[11:19] if lq else None, "up": up, "dn": dn, "vs": vs, "h52": h52[:10], "l52": l52[:10], "tags": tags, "n": len(rows)})
     return MOVC["d"]
 
 
@@ -9517,31 +9994,14 @@ MOVW = {"t": 0, "items": {}}
 
 
 def _mover_strikes(t):
-    """top movers' near-ATM strike (CE for gainers / 52WK H / up vol-shockers, PE for losers / 52WK L) → watched by Rising (refreshed 5 min)."""
-    if time.time() - MOVW["t"] < 300:
-        return MOVW["items"]
-    MOVW["t"] = time.time()
     mv = movers_now()
-    want = {}
-    for r in mv["up"][:5] + [x for x in mv["vs"] if x["pct"] > 0][:3] + mv["h52"][:3]:
-        want[(r["symbol"], "CE")] = r
-    for r in mv["dn"][:4] + [x for x in mv["vs"] if x["pct"] < 0][:2] + mv["l52"][:2]:
-        want[(r["symbol"], "PE")] = r
-    out = {}
-    for (sym, sd), r in list(want.items())[:14]:
-        try:
-            px_ = float(r["ltp"])
-            pl = pat_option_plan(sym, sd, px_, px_ * (0.99 if sd == "CE" else 1.01), px_ * (1.02 if sd == "CE" else 0.98), near=True)
-            o = (pl or {}).get("sel") or {}
-            if o.get("token"):
-                tg = movers_now()["tags"].get(sym) or []
-                out[str(o["token"])] = {"symbol": sym, "strike": o.get("strike"), "side": sd, "token": o["token"], "exch": o.get("exch") or "NFO",
-                                        "expiry": pl.get("expiry"), "lot": o.get("lot"), "contract": o.get("contract"), "sl": o.get("sl"),
-                                        "targets": o.get("targets") or [], "source": "📊 Market mover " + " ".join(tg[:2])}
-        except Exception:
-            continue
-    MOVW["items"] = out
-    return out
+    if not mv.get("n"):
+        return {}
+    key = (str(t.date()), tuple((r["symbol"], r["ltp"]) for k in ("up", "dn", "crash", "surge", "vs", "l52", "h52") for r in mv.get(k, [])))
+    if MOVW.get("key") != key or not MOVW["items"] or time.time() - MOVW["t"] > 45:
+        inst = load_inst(ROOT / "data" / "cache")
+        MOVW.update(key=key, t=time.time(), items=FF.atm(mv, inst["opts"], str(t.date())))
+    return MOVW["items"]
 
 
 SECH = {"day": None, "h": {}, "seen": {}}
@@ -9754,11 +10214,28 @@ def tick_loop():
                         req.setdefault(ex, []).extend(tks)
                 except Exception:
                     pass
+            stamp = FF.clock()
+            extra_spots = PULSE.LIVE.fill(req,stamp) if nse else {}
             with ANGEL.priority():
                 qs = ANGEL.quotes(req) if req else {}
+            stamp = FF.clock()
+            if mcx and qs:
+                from krt import mcxwatch as MW
+                MW.update(names,qs,stamp,CM.CFG["watch"])
+            if extra_spots and qs:
+                PULSE.LIVE.ingest(qs,stamp,extra_spots)
+            if nse and qs:
+                valid = {tk for tk in names if PULSE.feed_time(qs.get(tk) or {},stamp,30) is not None}
+                qs = {tk:q for tk,q in qs.items() if tk not in names or tk in valid}
             if not qs or (nse and not (qs.get(INDEX_SPOT["NIFTY"][1]) or {}).get("ltp")):
                 TICK["err"] = "Quote pending · last tick retained"
                 continue
+            for tok, q in qs.items():
+                n = names.get(tok)
+                if n and q.get("ltp"):
+                    TICK["items"][n] = {"ltp": float(q["ltp"]), "pct": round(float(q.get("percentChange") or 0), 2),
+                                        "chg": round(float(q.get("netChange") or 0), 2), "mcx": n not in INDEX_SPOT and n != "INDIA VIX"}
+            TICK.update(t=real_hms(), err=None)
             if nse:
                 try:
                     FPM.feed(qs, t)
@@ -9772,16 +10249,10 @@ def tick_loop():
                     _nf = next((x for x in (STATE.get("full") or {}).get("index") or [] if x.get("index") == "NIFTY"), {})
                     if str((STATE.get("full") or {}).get("session") or "")[:10] == str(t.date()):
                         CRH.seed_day(t, _nf.get("day_high"), _nf.get("day_low"))     # v131: day high survives a restart (slow-bleed signal)
-                    CRH.tick(TICK["items"], t, _AST3.get("risk") or {}, ((FPM.STATE.get("bars") or {}).get("NIFTY") or {}).get(1), _both3,
+                    CRH.tick({names[k]:TICK["items"][names[k]] for k in valid if names[k] in TICK["items"]}, t, _AST3.get("risk") or {}, ((FPM.STATE.get("bars") or {}).get("NIFTY") or {}).get(1), _both3,
                              ((FPM.STATE.get("bars") or {}).get("BANKNIFTY") or {}).get(1))
                 except Exception:
                     pass
-            for tok, q in qs.items():
-                n = names.get(tok)
-                if n and q.get("ltp"):
-                    TICK["items"][n] = {"ltp": float(q["ltp"]), "pct": round(float(q.get("percentChange") or 0), 2),
-                                        "chg": round(float(q.get("netChange") or 0), 2), "mcx": n not in INDEX_SPOT and n != "INDIA VIX"}
-            TICK.update(t=real_hms(), err=None)
             if nse:
                 try:                                 # 🗺 v133 level roadmap — keep live index ticks (no API call)
                     from krt import roadmap as RMP
@@ -9943,6 +10414,26 @@ def elite_loop():
             traceback.print_exc()
 
 
+def prepare_history():
+    from krt.fullscan import WARM
+    while True:
+        WARM.wake.wait(5)
+        WARM.wake.clear()
+        try:
+            t=FF.clock()
+            if not market_open(t) or not angel_configured() or WARM.day!=t.normalize():
+                continue
+            ag=get_angel()
+            while not ag.paused("candle") and market_open(FF.clock()) and WARM.day==FF.clock().normalize():
+                if not WARM.one(ag):
+                    break
+                time.sleep(.05)
+            LOOP_ERR.pop("daily_warm",None)
+        except Exception as exc:
+            LOOP_ERR["daily_warm"]={"err":type(exc).__name__,"time":real_hms()}
+            time.sleep(5)
+
+
 def scheduler():
     """Market நேரத்தில் ஒவ்வொரு 15-min candle முடிந்த 1 நிமிடம் கழித்து auto scan."""
     while True:
@@ -9952,9 +10443,14 @@ def scheduler():
             STATE["slot"] = slot
             threading.Thread(target=do_scan, daemon=True).start()
         fslot = t.floor("5min")
+        from krt.fullscan import WARM
         if market_open(t) and t.minute % 5 == 1 and STATE["fslot"] != fslot and angel_configured():
             STATE["fslot"] = fslot
             threading.Thread(target=do_full, daemon=True).start()
+        elif (market_open(t) and angel_configured() and not STATE["full_running"] and t.minute%5 != 0
+              and WARM.due(FF.clock().normalize()) and not get_angel().paused("quote")):
+            WARM.last=time.monotonic()
+            threading.Thread(target=do_full,daemon=True).start()
         time.sleep(15)
 
 
@@ -10185,9 +10681,30 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 return self._send(500, _json({"ok": False, "msg": str(e)[:200]}))
+        if self.path == "/api/paper-book":
+            from krt import calls as C, paper
+            result = paper.book(C)
+            return self._send(200 if result.get("ok") else 503, _json(result))
+        if self.path == "/api/strategy-review":
+            from krt import adaptive as AD
+            state = AD.current()
+            return self._send(200, _json({"summary":state.get("header"),"rows":state.get("rows",[])}))
+        if self.path == "/api/rising-live":
+            try:
+                return self._send(200, _json(rising_live()))
+            except Exception:
+                traceback.print_exc()
+                return self._send(503, _json({"ok": False}))
         if self.path == "/api/spider":
             try:
-                return self._send(200, _json(spider_state()))
+                st = SPD.get("d") if SPD.get("day") == str(FF.clock().date()) else None
+                if not st:
+                    SP_WAKE.set()
+                    if not ("09:15" <= FF.clock().strftime("%H:%M") <= "23:55") or FF.clock().weekday() > 4:
+                        st = spider_state()
+                if st and time.time() - SPD.get("started", 0) > 35:
+                    st = dict(st, bestset=None, flowset=None, silver=[], rjack=None, stale=True)
+                return self._send(200, _json(st or {"warming": True}))
             except Exception as e:
                 traceback.print_exc()
                 return self._send(500, _json({"ok": False, "msg": str(e)[:200]}))
@@ -10646,39 +11163,17 @@ class H(BaseHTTPRequestHandler):
             ans = FB.ask(Dsnap, t, d.get("q") or "", ctx)
             FBC["t"] = 0
             return self._send(200, _json({"ok": True, "answer": ans}))
-        if self.path == "/api/pick":
-            global ANGEL
-            from krt.calls import add_pick
-            ltp = d.get("ltp")
-            try:
-                from krt.angel_api import Angel
-                ANGEL = ANGEL or Angel.shared()
-                q = ANGEL.quotes({d.get("exch") or "NFO": [str(d.get("token"))]}).get(str(d.get("token"))) or {}
-                ltp = float(q.get("ltp") or 0) or ltp
-            except Exception:
-                pass
-            if d.get("token") and not (d.get("contract") and d.get("lot")):
-                try:                                   # v185: cards without contract / lot (Spider best, jackpots) → look the token up
-                    inst_ = load_inst(ROOT / "data" / "cache")
-                    tk = str(d.get("token"))
-                    for grp in ("opts", "mcx_opt"):
-                        for rows_ in (inst_.get(grp) or {}).values():
-                            hit_ = next((r for r in rows_ if str(r[0]) == tk), None)
-                            if hit_:
-                                d.setdefault("contract", hit_[1])
-                                d["contract"] = d.get("contract") or hit_[1]
-                                d["lot"] = d.get("lot") or hit_[5]
-                                d["exch"] = d.get("exch") or (hit_[6] if len(hit_) > 6 else "NFO")
-                                d["expiry"] = d.get("expiry") or hit_[2]
-                                break
-                        if d.get("contract"):
-                            break
+        if self.path in ("/api/pick","/api/pick/exit","/api/pick/cancel"):
+            from krt import calls as C, paper
+            from krt.instruments import load as paper_instruments
+            reply = paper.submit(C, self.path.split("/")[-1], d, get_angel,
+                                 lambda: paper_instruments(ROOT / "data" / "cache"))
+            if reply.get("call"):
+                try:
+                    _snap_put(reply["call"])
                 except Exception:
                     traceback.print_exc()
-            c, msg = add_pick(d, ltp, pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None), d.get("lots") or 1)
-            if c:
-                _snap_put(c)       # அடுத்த scan-க்கு காத்திருக்காம Paper Trade tab-ல் உடனே தெரியும்
-            return self._send(200, _json({"ok": bool(c), "msg": msg, "id": (c or {}).get("id"), "call": c}))
+            return self._send(200, _json(reply))
         if self.path == "/api/chart/scan":
             def _go():
                 try:
@@ -10707,28 +11202,6 @@ class H(BaseHTTPRequestHandler):
                     MCXE["err"] = str(e)[:200]
             threading.Thread(target=_go, daemon=True).start()
             return self._send(200, _json({"ok": True, "msg": "Commodity scan ஆரம்பிச்சாச்சு — 30–60 sec"}))
-        if self.path == "/api/pick/exit":
-            from krt.calls import exit_pick, STORE as _ST
-            c_ = (_ST.load()["calls"]).get(d.get("id")) or {}
-            ltp = c_.get("ltp")
-            try:
-                from krt.angel_api import Angel
-                ANGEL = ANGEL or Angel.shared()
-                q = ANGEL.quotes({c_.get("exch") or "NFO": [str(c_.get("token"))]}).get(str(c_.get("token"))) or {}
-                ltp = float(q.get("ltp") or 0) or ltp
-            except Exception:
-                pass
-            ok, msg = exit_pick(d.get("id"), ltp, pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None))
-            if ok:
-                _snap_put(_ST.load()["calls"].get(d.get("id")))
-            return self._send(200, _json({"ok": ok, "msg": msg}))
-        if self.path == "/api/pick/cancel":
-            from krt.calls import cancel_pick
-            ok = cancel_pick(d.get("id"), pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None))
-            if ok:
-                from krt.calls import STORE as _ST2
-                _snap_put(_ST2.load()["calls"].get(d.get("id")))
-            return self._send(200, _json({"ok": ok, "msg": "Cancel ஆச்சு" if ok else "முடியல"}))
         if self.path == "/api/v4/scan":
             if V4_LK.locked():
                 return self._send(200, _json({"ok": False, "msg": "V4 scan ஏற்கனவே ஓடுது"}))
@@ -10865,6 +11338,9 @@ if __name__ == "__main__":
         _PRD.LIVE["fn"] = lambda: (TICK["items"].get("NIFTY") or {}).get("ltp") if market_open(now_ist()) else None
     except Exception:
         traceback.print_exc()
+    from krt.fullscan import WARM
+    WARM.enabled=True
+    threading.Thread(target=prepare_history, daemon=True, name="daily-warm").start()
     threading.Thread(target=paper_fast_loop, daemon=True).start()
     threading.Thread(target=bigvol_loop, daemon=True).start()
     threading.Thread(target=early_loop, daemon=True).start()
@@ -10873,6 +11349,9 @@ if __name__ == "__main__":
     threading.Thread(target=fable_loop, daemon=True).start()
     threading.Thread(target=light_loop, daemon=True).start()
     threading.Thread(target=riser_loop, daemon=True).start()
+    threading.Thread(target=adaptive_loop, daemon=True, name="adaptive_loop").start()
+    threading.Thread(target=chart_worker, daemon=True).start()
+    threading.Thread(target=spider_loop, daemon=True).start()
     threading.Thread(target=prebreak_loop, daemon=True).start()
     threading.Thread(target=events_loop, daemon=True).start()
     if angel_configured():  # start ஆனதும் ஒரு full scan

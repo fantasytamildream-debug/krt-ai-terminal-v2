@@ -64,10 +64,24 @@ def _f(x):
 
 
 def _fresh(q, now):
-    t = pd.to_datetime((q or {}).get("exchFeedTime"), dayfirst=True, errors="coerce")
-    if pd.isna(t):
+    raw = (q or {}).get("exchFeedTime")
+    try:
+        t = pd.to_datetime(raw, dayfirst=not str(raw)[:4].isdigit(), errors="coerce")
+        if pd.isna(t):
+            return False
+        if t.tzinfo:
+            t = t.tz_convert("Asia/Kolkata").tz_localize(None)
+        if now.tzinfo:
+            now = now.tz_convert("Asia/Kolkata").tz_localize(None)
+        return now.date() == t.date() and -60 <= (now - t).total_seconds() <= CFG["stale_sec"]
+    except (TypeError, ValueError, OverflowError):
         return False
-    return abs((now - t).total_seconds()) <= CFG["stale_sec"]
+
+
+def needs_selection(now, coverage):
+    slot = "13:15" if now.strftime("%H:%M") >= "13:15" else "09:20"
+    return (ST.get("day") != str(now.date()) or slot not in ST["sel"] or not ST["contracts"]
+            or ST.get("retry_sel") or (coverage > ST.get("coverage", 0) and len(ST["contracts"]) < CFG["max_contracts"]))
 
 
 # ---------------- 3. Smart supply/demand + structure
@@ -271,7 +285,7 @@ def stock_ctx(ag, c, now):
     df = ag.candles("NSE", c["ul_token"], "FIFTEEN_MINUTE", t0, now)
     if not df.empty:
         df = df[df.index + pd.Timedelta(minutes=15) <= now]
-    if df.empty:
+    if df.empty or df.index[-1] != now.floor("15min") - pd.Timedelta(minutes=15):
         return {}
     tp = (df["high"] + df["low"] + df["close"]) / 3
     vwap = float((tp * df["volume"]).sum() / max(df["volume"].sum(), 1))
@@ -283,7 +297,7 @@ def stock_ctx(ag, c, now):
             raise RuntimeError("lazy")         # Angel load குறைக்க — A/B/C/H pass ஆனா மட்டும் fetch
         d5 = ag.candles("NSE", c["ul_token"], "FIVE_MINUTE", t0, now)
         d5 = d5[d5.index + pd.Timedelta(minutes=5) <= now] if not d5.empty else d5
-        if len(d5):
+        if len(d5) and d5.index[-1] == now.floor("5min") - pd.Timedelta(minutes=5):
             out["close5"] = float(d5["close"].iloc[-1])
             c5_ = d5["close"].values
             out["drift6"] = float(c5_[-1] - c5_[-6]) if len(c5_) >= 6 else float(c5_[-1] - c5_[0])
@@ -306,10 +320,11 @@ def nifty_d20(ag, now):
     try:
         df = ag.candles("NSE", "99926000", "ONE_DAY", now - pd.Timedelta(days=60), now.normalize() - pd.Timedelta(minutes=1))
         cl = df["close"].values
-        val = "UP" if cl[-1] > cl[-20:].mean() else "DOWN" if len(cl) >= 20 else None
+        val = ("UP" if cl[-1] > cl[-20:].mean() else "DOWN") if len(cl) >= 20 else None
     except Exception:
         val = None
-    ST["_nd20"] = (key, val)
+    if val is not None:
+        ST["_nd20"] = (key, val)
     return val
 
 
@@ -402,7 +417,7 @@ def evaluate(ag, c, now, ul, q, regime):
     if not df.empty:
         df = df[df.index + pd.Timedelta(minutes=5) <= now]
     ev = {"A": False, "B": False, "C": False, "H": False, "armed": False, "trigger": None, "hard": {}, "score": 0, "tier": "—"}
-    if len(df) < 8:
+    if len(df) < 8 or df.index[-1] != now.floor("5min") - pd.Timedelta(minutes=5):
         ev["note"] = "Trade இல்லை / போதுமான 5-min bars இல்லை"
         return ev
     o, h, l, cl, v = (df[k].values for k in ("open", "high", "low", "close", "volume"))
@@ -415,8 +430,10 @@ def evaluate(ag, c, now, ul, q, regime):
         core_ok = sum(1 for k_, v in ck.items() if k_[:1] in ("A", "B", "C", "H") and v)
         if (core_ok >= CLASSIC["lite_core"] and ev["classic"].get("drop", 0) >= CLASSIC["lite_drop"]) and "close5" not in ul:
             c["_need5"] = True
-            ul2 = stock_ctx(ag, c, now) or ul
-            c["_need5"] = False
+            try:
+                ul2 = stock_ctx(ag, c, now) or ul
+            finally:
+                c["_need5"] = False
             ev["classic"] = classic_eval(c, df, oi_raw, ul2, q, now, ST.get("_nd20_val"))
     except Exception as e:
         ev["classic"] = {"ok": False, "checks": {}, "err": str(e)}
@@ -507,23 +524,22 @@ def run(ag, inst, C, ltp_of, now, regime, sl_today=0):
     slot = "13:15" if mins >= 13 * 60 + 15 else "09:20" if mins >= 9 * 60 + 20 else None
     health = {"api_fail": 0, "stale": 0, "checked": 0}
     t_start = pd.Timestamp.now()
-    # V6.8: selection 0 contracts ஆனா (Angel rate-limit / data இல்லை) அடுத்த run-ல் மறுபடி — 13:15 வரை காத்திருக்காது
-    if slot and slot in ST["sel"] and not ST["contracts"] and ST.get("sel_try", 0) < 12:
-        ST["sel"].pop(slot, None)
-    if slot and slot not in ST["sel"]:
+    if slot and needs_selection(now, len(C.get("bars") or {})):
         try:
             zl, cons = select(ag, inst, C, ltp_of, now, regime)
         except Exception as e:
             zl, cons = [], []
             health["sel_err"] = str(e)[:120]
         ST["sel_try"] = ST.get("sel_try", 0) + (0 if cons else 1)
+        ST["retry_sel"] = not cons
+        ST["coverage"] = len(C.get("bars") or {})
         ST["sel"][slot] = now.strftime("%H:%M")
         ST["zones"] = zl
         keep = {x["contract"]: x for x in ST["contracts"]}
         for x in cons:
             keep[x["contract"]] = {**keep.get(x["contract"], {}), **x}
         ST["contracts"] = sorted(keep.values(), key=lambda x: -(x["zone_rank"] + x["strike_rank"]))[:CFG["max_contracts"]]
-    ST["_nd20_val"] = nifty_d20(ag, now)
+    ST["_nd20_val"] = nifty_d20(ag, now) if ST["contracts"] else None
     ST["last_run"] = now.strftime("%H:%M")
     toks = {}
     for c in ST["contracts"]:
@@ -531,15 +547,17 @@ def run(ag, inst, C, ltp_of, now, regime, sl_today=0):
     qs = ag.quotes(toks) if toks else {}
     ctx = {}
     for c in ST["contracts"]:
+        q = qs.get(c["token"]) or qs.get(str(c["token"])) or {}
+        if not _fresh(q, now) or _f(q.get("ltp")) <= 0:
+            health["stale"] += 1
+            c["eval"] = {"note": "Fresh option quote pending", "tier": "—"}
+            continue
         if c["symbol"] not in ctx:
             try:
                 ctx[c["symbol"]] = stock_ctx(ag, c, now)
             except Exception:
                 ctx[c["symbol"]] = {}
                 health["api_fail"] += 1
-        q = qs.get(c["token"]) or {}
-        if not _fresh(q, now):
-            health["stale"] += 1
         try:
             c["eval"] = evaluate(ag, c, now, ctx[c["symbol"]], q, regime)
         except Exception as e:
@@ -614,8 +632,9 @@ def run(ag, inst, C, ltp_of, now, regime, sl_today=0):
     health["time"] = now.strftime("%H:%M")
     ST["health"] = health
     ST["last"] = now.strftime("%H:%M")
-    if health["checked"] and health["stale"] > max(3, health["checked"] // 2):
-        tg(f"⚠ GAMMA-UNWIND data quality warning: {health['stale']}/{health['checked']} quotes stale", f"dq|{day}|{now:%H}")
+    health["total"] = health["checked"] + health["stale"]
+    if health["stale"] > max(3, health["total"] // 2):
+        tg(f"⚠ GAMMA-UNWIND data quality warning: {health['stale']}/{health['total']} quotes stale", f"dq|{day}|{now:%H}")
     # V7 GU DAILY: 10:30 வரை ALERT / LITE இல்லைன்னா — watch list-ல் best (stock zone break + NIFTY + time + expiry ✓, மொத்தம் ≥5/8) → 1 daily pick
     try:
         from .calls import STORE as _S

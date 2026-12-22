@@ -1,6 +1,6 @@
 """🚀 EARLY RISING DETECTOR — spots an open call whose option premium has started climbing fast, BEFORE it reaches T1.
 
-Every 20 s it samples the live premium of every open call (prices are already tracked — no extra API calls).
+Every cycle it samples the live premium of every open call (prices are already tracked — no extra API calls).
 RISING  = premium +4% or more in the last 3 minutes · at least 2 of the last 3 steps up · still below T1 · not below entry −3%
 STRONG  = +8% or more in 3 minutes (momentum burst)
 One alert per call; a fresh alert only if it climbs another +8% after the last one. Push + voice + a 🚀 tag on the call.
@@ -11,6 +11,8 @@ CFG = {"win_sec": 180, "rise": 4.0, "strong": 8.0, "again": 8.0, "keep_sec": 900
 #       watches World Top setups + big-player strikes (pseudo-calls with id "W|token", entry = first premium seen today).
 # v124: also watches HIDDEN module calls (marked "hidden") and shows a BUILDING stage (+2.5% in 3 min) so you see it earlier,
 #       plus a clear action line for each row (enter / don't chase / trail).
+from .fastfeed import price
+
 H = {}                    # call id → [(ts, ltp)]
 LAST = {}                 # call id → premium at last alert
 STATE = {"time": None, "alerts": [], "live": [], "day": None}
@@ -29,6 +31,8 @@ def restore(saved, day):
         return
     STATE.update(day=day, alerts=[], live=[], ai=[], ai_alerts=[])
     LAST.clear()
+    H.clear()
+    STATE.update(time=None, stamp=None)
     AIP.update(day=day, seen=set())
     if not saved or saved.get("day") != day:
         return
@@ -61,7 +65,7 @@ def ai_rank(rows, ctx=None):
         if r.get("burst"):
             sc += 8
             why.append("⚡ burst")
-        lots = r.get("lots3m") or 0
+        lots = price(r.get("lots3m"))
         if lots:
             sc += min(20, int(lots / 50) * 4)
             if lots >= 200:
@@ -87,11 +91,12 @@ def ai_rank(rows, ctx=None):
         else:
             sc += 10
             why.append("near entry")
-        if mkt:
+        mcx = r.get("exch") == "MCX"
+        if mkt and not mcx:
             agree = (mkt == "UP") == ce
             sc += 12 if agree else -30
             why.append(f"market {mkt} {'✓' if agree else '✗ against'}")
-        p_ = spct.get(r.get("symbol"))
+        p_ = None if mcx else spct.get(r.get("symbol"))
         if p_ is not None:
             if (ce and p_ <= -0.5) or (not ce and p_ >= 0.5):
                 sc -= 15
@@ -103,12 +108,12 @@ def ai_rank(rows, ctx=None):
             sc += 5
         if r.get("t1") and r.get("from_entry") is not None and r.get("to_t1") is not None and r["to_t1"] <= 0:
             sc -= 10
-        r["ai"], r["ai_why"], r["ai_pick"] = int(sc), why, False
-        r["ai_against"] = bool(mkt and (mkt == "UP") != ce)
+        r["ai"], r["ai_why"], r["ai_pick"] = max(0, min(100, int(sc))), why, False
+        r["ai_against"] = bool(not mcx and mkt and (mkt == "UP") != ce)
         # 🎰 v162 JACKPOT CHANCE: strong + real size + early + with the market (the kind of card that runs +30–100 %)
-        r["jackpot"] = bool(sc >= AI_CFG["jackpot"] and not r["ai_against"] and fe <= 8 and (r.get("state") == "STRONG" or r.get("burst"))
+        r["jackpot"] = bool(not r.get("preview") and sc >= AI_CFG["jackpot"] and not r["ai_against"] and fe <= 8 and (r.get("state") == "STRONG" or r.get("burst"))
                             and (lots >= 100 or not r.get("watch")))
-    ok = sorted([r for r in rows if r["ai"] >= AI_CFG["min"] and not r["ai_against"] and r.get("state") != "BUILDING"], key=lambda r: -r["ai"])
+    ok = sorted([r for r in rows if not r.get("preview") and r["ai"] >= AI_CFG["min"] and not r["ai_against"] and r.get("state") != "BUILDING"], key=lambda r: -r["ai"])
     for r in ok[:AI_CFG["top"]]:
         r["ai_pick"] = True
     return [r for r in rows if r["ai_pick"]]
@@ -117,8 +122,7 @@ def ai_rank(rows, ctx=None):
 def scan(calls, now, send=None, extra=None, ctx=None):
     day = str(now.date())
     if STATE.get("day") != day:
-        STATE.update(day=day, alerts=[], live=[], ai=[], ai_alerts=[])
-        LAST.clear()
+        restore(None, day)
     live, new = [], []
     seen = set()
     for c in list(calls) + list(extra or []):
@@ -126,24 +130,27 @@ def scan(calls, now, send=None, extra=None, ctx=None):
             continue
         if c.get("shadow") and ("already called today" in str(c.get("shadow_why") or "") or c.get("shadow_code") == "Q_DUP_ANY"):
             continue
-        ltp, e = float(c.get("ltp") or 0), float(c.get("entry") or 0)
-        if not (ltp and e):
+        ltp, e = price(c.get("ltp")), price(c.get("entry"))
+        if not (ltp and e and c.get("id") and c.get("symbol")):
             continue
         cid = c["id"]
         seen.add(cid)
         L = H.setdefault(cid, [])
+        if L and not 0 <= (now - L[-1][0]).total_seconds() <= 60:
+            L.clear()
         if not L or L[-1][1] != ltp or (now - L[-1][0]).total_seconds() >= 20:
             L.append((now, ltp))
-        while L and (now - L[0][0]).total_seconds() > CFG["keep_sec"]:
+        while L and (now - L[0][0]).total_seconds() > CFG["win_sec"]:
             L.pop(0)
         base = _old(L, now, CFG["win_sec"])
-        if not base or len(L) < 3:
+        if not base or len(L) < 2:
             continue
         chg = (ltp / base - 1) * 100
         steps = [L[i][1] > L[i - 1][1] for i in range(max(1, len(L) - 3), len(L))]
         b1 = _old(L, now, CFG["burst_sec"])
         burst = bool(b1 and (ltp / b1 - 1) * 100 >= CFG["burst"] and L[-1][1] > L[-2][1])
-        t1 = (c.get("targets") or [None])[0]
+        targets = [price(x) for x in (c.get("targets") or []) if price(x)]
+        t1 = targets[0] if targets else None
         hit = bool(c.get("hits"))
         state = None
         if chg >= CFG["build"] and sum(steps) >= 2 and ltp >= e * 0.97 and not (t1 and ltp >= t1 and not hit):
@@ -153,9 +160,12 @@ def scan(calls, now, send=None, extra=None, ctx=None):
         if not state:
             continue
         fe = (ltp / e - 1) * 100
-        sl = float(c.get("sl") or 0)
+        sl = price(c.get("sl"))
+        preview = len(L) < 3 or hit or c.get("status") != "OPEN" or bool(c.get("observe")) or bool(c.get("shadow")) or (c.get("desk") or {}).get("verdict") == "SKIP"
         if hit:
             act = f"T1 done — hold half, SL at entry ₹{e:g}."
+        elif preview or c.get("kind") == "WATCH":
+            act = "WATCH · premium movement only · Spider confirmation pending"
         elif fe > 15:
             act = f"Already +{fe:.0f}% from entry — don't chase. In the trade? trail SL to ₹{round(max(e, ltp * 0.9), 2):g}."
         elif fe <= 5:
@@ -165,11 +175,11 @@ def scan(calls, now, send=None, extra=None, ctx=None):
         row = {"id": cid, "date": day, "symbol": c["symbol"], "strike": c.get("strike"), "side": c.get("side"), "ltp": ltp, "entry": e, "chg3m": round(chg, 1),
                "from_entry": round((ltp / e - 1) * 100, 1), "t1": t1, "to_t1": round((t1 / ltp - 1) * 100, 1) if t1 else None, "state": state,
                "time": now.strftime("%H:%M:%S"), "source": c.get("source_label") or c.get("source"), "act": act,
-               "hidden": bool(c.get("shadow")), "sl": sl, "burst": burst, "watch": str(cid).startswith("W|"),
+               "preview": preview, "targets": targets, "hidden": bool(c.get("shadow")), "sl": sl, "burst": burst, "watch": str(cid).startswith("W|"),
                "token": c.get("token"), "exch": c.get("exch"), "expiry": c.get("expiry"), "lot": c.get("lot"), "contract": c.get("contract"),
                "lots3m": c.get("lots3m"), "lots_x": c.get("lots_x"), "lots_base": c.get("lots_base")}
         live.append(row)
-        if state == "BUILDING":
+        if state == "BUILDING" or preview:
             continue                              # building rows are shown, not pushed
         # v136: hidden-module calls ALSO alert now (most module calls are hidden by the quality gate → riser stayed silent)
         last = LAST.get(cid)
@@ -181,7 +191,7 @@ def scan(calls, now, send=None, extra=None, ctx=None):
                 try:
                     send(f"🚀 {'STRONG MOVE' if state == 'STRONG' else 'RISING'} · {row['symbol']} {row['strike']:g} {row['side']}{' (hidden module call)' if row['hidden'] else ''}\n"
                          f"Premium ₹{ltp:g} · +{row['chg3m']}% in 3 min · {row['from_entry']:+}% from entry ₹{e:g}"
-                         + (f" · T1 ₹{t1:g} ({row['to_t1']:+}%)" if t1 else "") + "\n👉 Watch it — in the trade? move SL up. Not in? only enter on a small pullback.",
+                         + (f" · T1 ₹{t1:g} ({row['to_t1']:+}%)" if t1 else "") + "\nWATCH · Spider confirmation pending.",
                          f"rise|{cid}|{round(ltp)}", True)
                 except Exception:
                     pass
@@ -212,13 +222,18 @@ def scan(calls, now, send=None, extra=None, ctx=None):
                      f"aipick|{r['id']}", True)
             except Exception:
                 pass
-    for k in [k for k in H if k not in seen]:
+    for k in [k for k in H if k not in seen and (not H[k] or (now - H[k][-1][0]).total_seconds() > 60)]:
         H.pop(k, None)
     del STATE["alerts"][50:]
-    STATE.update(time=now.strftime("%I:%M:%S %p"), live=sorted(live, key=lambda r: -r["chg3m"]))
+    STATE.update(stamp=now, time=now.strftime("%I:%M:%S %p"), live=sorted(live, key=lambda r: -r["chg3m"]))
     return new
 
 
-def report(day):
+def report(day, now=None):
+    from .fastfeed import recent
+    if STATE.get("day") != day:
+        return dict(time=None, live=[], alerts=[], ai=[], ai_alerts=[])
+    if now is not None and not recent(STATE.get("stamp"), now, 25):
+        return dict(time=STATE["time"], live=[], alerts=STATE["alerts"][:30], ai=[], ai_alerts=STATE.get("ai_alerts", [])[:10], stale=True)
     return {"time": STATE["time"], "live": STATE["live"], "alerts": [a for a in STATE["alerts"]][:30],
             "ai": STATE.get("ai") or [], "ai_alerts": (STATE.get("ai_alerts") or [])[:10]}

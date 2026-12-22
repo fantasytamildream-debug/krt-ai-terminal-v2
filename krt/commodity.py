@@ -11,7 +11,9 @@ import time
 
 import pandas as pd
 
-from . import v4 as V
+from . import v4 as V, mcxwatch as MW
+from .pulse import feed_time
+from .fastfeed import clock, price
 
 # name: (P/L multiplier — ₹ per 1 point per lot, label)
 COMM = {
@@ -25,7 +27,7 @@ CFG = {"watch": ["CRUDEOIL", "NATURALGAS", "GOLD", "SILVER", "COPPER", "ZINC"],
        "trade_mini": {"CRUDEOIL": "CRUDEOILM", "NATURALGAS": "NATGASMINI", "GOLD": "GOLDM", "SILVER": "SILVERM"},
        "open": "09:00", "last_entry": "23:30", "eod": "23:45", "close": "23:55",   # v163: calls till 11:30 PM (MCX closes 23:55 Nov–Mar)
        "silver_windows": [["10:00", "11:00"], ["14:30", "15:30"], ["19:00", "21:00"]],
-       "min_score": 70, "lite_score": 60, "max_day": 10 ** 6, "risk_cap": 6000, "max_spread": 10.0}
+       "min_score": 70, "lite_score": 60, "max_day": 10 ** 6, "risk_cap": 2500, "max_spread": 3.0}
 STATE = {"time": None, "rows": [], "err": None, "beat": None, "jackpot": None, "ai": None}
 CACHE = {}
 FR = {}          # name → (time, frames)
@@ -41,37 +43,58 @@ def _fut(inst, name):
     return (inst.get("mcx_fut") or {}).get(name)
 
 
+FRAME_LOCK = {name:threading.Lock() for name in CFG["watch"]}
+
+
 def frames(ag, name, fut, now):
-    """MCX future 1-min: 5 நாள் history (நாளுக்கு ஒருமுறை) + இன்று incremental → V4 frames."""
-    tok = fut[0]
-    day = str(now.date())
-    ch = CACHE.get(name)
-    if not ch or ch["day"] != day or ch["hist"] is None or ch["hist"].empty:
-        h = ag.candles("MCX", tok, "ONE_MINUTE", now - pd.Timedelta(days=6), now.normalize())
-        if h is None or h.empty:
-            time.sleep(1.5)                                    # Angel rate-limit → ஒருமுறை மறுபடி
-            h = ag.candles("MCX", tok, "FIVE_MINUTE", now - pd.Timedelta(days=6), now.normalize())
-        ch = CACHE[name] = {"day": day, "hist": h if h is not None else pd.DataFrame()}
-    td = ag.candles("MCX", tok, "ONE_MINUTE", now.normalize() + pd.Timedelta(hours=9), now)
-    if td is None or td.empty:
-        time.sleep(1.5)
-        td = ag.candles("MCX", tok, "ONE_MINUTE", now.normalize() + pd.Timedelta(hours=9), now)
-    parts = [x for x in (ch["hist"], td) if x is not None and not x.empty]
-    if not parts:
+    """Reuse the same future's history and fetch the missing minutes plus an overlap."""
+    if not fut:
         return None
-    m1 = pd.concat(parts)
-    m1 = m1[~m1.index.duplicated(keep="last")].sort_index()
-    m1 = m1[m1.index + pd.Timedelta(minutes=1) <= now]
-    if m1.empty or m1.index[-1].date() != now.date():
-        return None
-    fr = {"1M": m1, "3M": V._resample(m1, "3min"), "5M": V._resample(m1, "5min"), "15M": V._resample(m1, "15min"),
-          "1H": V._resample(m1, "60min")}
-    if len(fr["5M"]) < 40:
-        return None
-    fr["5M"]["fvol"] = fr["5M"]["volume"]
-    fr["has_vol"] = float(fr["5M"]["volume"].sum()) > 0
-    fr["data_time"] = (m1.index[-1] + pd.Timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M")
-    return fr
+    now = pd.Timestamp(now)
+    if now.tzinfo:
+        now = now.tz_convert("Asia/Kolkata").tz_localize(None)
+    now = now.floor("min")
+    with FRAME_LOCK.setdefault(name,threading.Lock()):
+        tok = str(fut[0])
+        day = now.normalize()
+        at = day+pd.Timedelta(hours=9)
+        if now<at+pd.Timedelta(minutes=5):
+            return None
+        ch = CACHE.get(name)
+        if not ch or ch.get("key")!=(day,tok):
+            ch = CACHE[name] = {"key":(day,tok),"history":None,"today":None}
+        if ch.get("slot")==now:
+            return ch["frames"]
+        hist = ch["history"]
+        if hist is None or hist.empty:
+            h = ag.candles("MCX",tok,"FIVE_MINUTE",day-pd.Timedelta(days=6),day)
+            if h is None or h.empty:
+                return None
+            hist = h[h.index<day].sort_index()
+            hist = hist[~hist.index.duplicated(keep="last")]
+            ch["history"] = hist
+        prev = ch["today"]
+        start = at if prev is None or prev.empty else max(at,prev.index[-1]-pd.Timedelta(minutes=2))
+        td = ag.candles("MCX",tok,"ONE_MINUTE",start,now)
+        if td is None or td.empty:
+            return None
+        joined = pd.concat([prev,td]) if prev is not None else td
+        m1 = joined[~joined.index.duplicated(keep="last")].sort_index()
+        m1 = m1[(m1.index>=at)&(m1.index<now)]
+        if m1.empty or m1.index[-1]<now-pd.Timedelta(minutes=2):
+            return None
+        ch["today"] = m1
+        fr = {"1M":m1.copy(),"3M":MW.complete(m1,3,now)}
+        for mins,key in ((5,"5M"),(15,"15M"),(60,"1H")):
+            past = hist if mins==5 else MW.complete(hist,mins,day,5)
+            fr[key]=pd.concat([past,MW.complete(m1,mins,now)]).sort_index()
+        if len(fr["5M"])<40 or fr["5M"].index[-1]+pd.Timedelta(minutes=5)!=now.floor("5min"):
+            return None
+        fr["5M"]["fvol"]=fr["5M"]["volume"]
+        fr["has_vol"]=float(fr["5M"]["volume"].sum())>0
+        fr["data_time"]=(m1.index[-1]+pd.Timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M")
+        ch.update(slot=now,frames=fr)
+        return fr
 
 
 def s_mcx_momentum(fr, cx):
@@ -115,9 +138,9 @@ def silver_grade(cx, side):
 
 
 def pick_option(ag, inst, name, side, fut_px, now):
-    """அதே commodity options (மினி இருந்தா மினி) — ATM ±1 · spread ≤5% · ≥2 நாள் expiry."""
+    """அதே commodity options (மினி இருந்தா மினி) — ATM ±1 · spread ≤3% · ≥2 நாள் expiry."""
     tname = CFG["trade_mini"].get(name, name)
-    for nm in (tname, name):
+    for nm in dict.fromkeys((tname, name)):
         rows = (inst.get("mcx_opt") or {}).get(nm) or []
         rows = [r for r in rows if r[4] == side and (dt.date.fromisoformat(r[2]) - now.date()).days >= 2]
         if not rows:
@@ -137,12 +160,15 @@ def pick_option(ag, inst, name, side, fut_px, now):
         qs = ag.quotes({"MCX": [r[0] for r in cand]}) or {}
         best = None
         for r in cand:
-            q = qs.get(r[0]) or {}
+            q = qs.get(str(r[0])) or {}
+            stamp=feed_time(q,clock())
+            if stamp is None or q.get("exchange") not in (None,"MCX") or str(q.get("symbolToken",r[0]))!=str(r[0]):
+                continue
             d = q.get("depth") or {}
             bid = float(((d.get("buy") or [{}])[0] or {}).get("price") or 0)
             ask = float(((d.get("sell") or [{}])[0] or {}).get("price") or 0)
             ltp = float(q.get("ltp") or 0)
-            if not ltp:
+            if not price(ltp) or not price(ask) or not (0<bid<=ask) or (ask-bid)/ask > .03+1e-10:
                 continue
             sp = round((ask - bid) / ask * 100, 2) if ask and bid else 99
             c = {"token": r[0], "contract": r[1], "expiry": r[2], "strike": r[3], "type": side, "exch": "MCX", "commodity": nm,
@@ -150,7 +176,7 @@ def pick_option(ag, inst, name, side, fut_px, now):
                  "oi": float(q.get("opnInterest") or 0), "moneyness": "ATM" if r[3] == atm else ("ITM" if (r[3] < atm) == (side == "CE") else "OTM")}
             if best is None or (c["spread_pct"], abs(r[3] - atm)) < (best["spread_pct"], abs(best["strike"] - atm)):
                 best = c
-        if best:
+        if best and best["spread_pct"]<=CFG["max_spread"]:
             return best
     return None
 
@@ -161,15 +187,13 @@ def plan(opt, fut_px, spot_sl):
     r = min(max(0.5 * srisk, e * 0.08), e * 0.40)            # delta ≈0.5 · 8%–40% premium
     sl = round(e - r, 2)
     return {"entry": round(e, 2), "sl": sl, "targets": [round(e + k * r, 2) for k in (1, 2, 3)],
-            "risk_rs": round(r * opt["mult"]), "t_rs": [round(k * r * opt["mult"]) for k in (1, 2, 3)]}
+            "risk_rs": round(max(r,round(e,2)-sl) * opt["mult"], 2), "t_rs": [round(k * r * opt["mult"]) for k in (1, 2, 3)]}
 
 
 def scan(ag, inst, now):
     S = dict(V.settings(), silver_windows=CFG["silver_windows"])
     out = []
     for i_, name in enumerate(CFG["watch"]):
-        if i_:
-            time.sleep(1.2)                                         # Angel rate-limit: commodities இடையே இடைவெளி
         try:
             out.append(_scan_one(ag, inst, name, now, S))
         except Exception as e:
@@ -192,12 +216,14 @@ def _scan_one(ag, inst, name, now, S):
         FR[name] = (now, fr)               # 👑 Mannan Commodity இதையே பயன்படுத்தும்
         cx = V.context(fr, None, None)
         reg = V.regime(cx)
-        res = {}
+        res,checks = {},{}
         for k_, fn in (("CQSMC", lambda: V.s_cqsmc(cx)), ("ORDERFLOW", lambda: V.s_orderflow(cx)), ("SILVER", lambda: V.s_silver(cx, now, S)),
                        ("VWAPMR", lambda: V.s_vwapmr(cx, reg)), ("MCXMOM", lambda: s_mcx_momentum(fr, cx))):
             try:
                 res[k_] = fn()
-            except Exception:
+                checks[k_] = (res[k_] or {}).get("stage") or "SCANNED"
+            except Exception as exc:
+                checks[k_] = "ERROR "+type(exc).__name__
                 res[k_] = None
         cands = []
         for k, r in res.items():
@@ -222,7 +248,7 @@ def _scan_one(ag, inst, name, now, S):
         rank = {"CONFIRMED": 3, "READY": 2, "FORMING": 1}
         cands.sort(key=lambda r: (rank.get(r["stage"], 0), r["preferred"], r["score"]), reverse=True)
         best = cands[0] if cands else None
-        row = {"name": name, "label": COMM[name][1], "status": "OK", "px": round(cx["px"], 2), "vwap": round(cx["vwap"], 2),
+        row = {"checks":checks, "name": name, "label": COMM[name][1], "status": "OK", "px": round(cx["px"], 2), "vwap": round(cx["vwap"], 2),
                "atr": round(cx["atr"], 2), "pdh": cx.get("pdh"), "pdl": cx.get("pdl"), "regime": reg, "htf": cx.get("htf"),
                "data_time": fr["data_time"], "cands": [{k: c.get(k) for k in ("strategy", "name", "side", "stage", "score", "notes")} for c in cands[:4]],
                "best": None}
@@ -242,9 +268,12 @@ def _scan_one(ag, inst, name, now, S):
                         b["why_not"].append(f"Score {b['score']} < {CFG['lite_score'] if b['lite'] else CFG['min_score']}")
                     if o["spread_pct"] > CFG["max_spread"]:
                         b["why_not"].append(f"Spread {o['spread_pct']}%")
-                    if b["plan"]["risk_rs"] > CFG["risk_cap"]:                   # v107: warning only — big MCX lots blocked every call
-                        b["risk_warn"] = f"⚠ risk ₹{b['plan']['risk_rs']:,}/lot (> ₹{CFG['risk_cap']:,}) — use the mini contract or smaller size"
+                    if b["plan"]["risk_rs"] > CFG["risk_cap"]:
+                        b["why_not"].append("Planned lot risk above ₹2,500")
                     b["ok"] = not b["why_not"]
+                else:
+                    b["why_not"] = ["Fresh liquid option pending"]
+                    b["ok"] = False
             row["best"] = b
         return row
 
@@ -306,6 +335,8 @@ def to_calls(rows, now):
             b = r.get("best") or {}
             if not (b.get("ok") and (b.get("stage") == "CONFIRMED" or b.get("lite"))):
                 continue
+            if (b.get("plan") or {}).get("risk_rs",float("inf"))>CFG["risk_cap"]:
+                continue
             if len(mine) >= CFG["max_day"]:
                 break
             if any(x["symbol"] == r["name"] and (now - pd.Timestamp(x["signal_time"])).total_seconds() < 7200 for x in mine):
@@ -363,8 +394,17 @@ def track(ag, now):
             CALLS_LOCK.acquire()
         hm = now.strftime("%H:%M")
         for c in op:
-            q = qs.get(c["token"]) or {}
-            ltp = float(q.get("ltp") or 0)
+            if c.get("status") not in OPEN or d["calls"].get(c["id"]) is not c:
+                continue
+            q = qs.get(str(c["token"])) or {}
+            stamp = feed_time(q,clock())
+            if stamp is None or q.get("exchange") not in (None,"MCX") or c.get("date") != str(stamp.date()):
+                continue
+            if c.get("kind")=="PICK":
+                if c.get("paper_tick") and str(stamp)<c["paper_tick"]:
+                    continue
+                c["paper_tick"]=str(stamp)
+            ltp = price(q.get("ltp"))
             if not ltp:
                 continue
             c["ltp"] = ltp
@@ -387,6 +427,7 @@ def track(ag, now):
 
 
 def run_once(ag, inst, now):
+    mcx_hours(now)
     with LK:
         STATE["beat"] = now.strftime("%H:%M:%S")
         errs = []

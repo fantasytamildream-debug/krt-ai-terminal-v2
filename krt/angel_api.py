@@ -98,6 +98,7 @@ LOGIN_LK = threading.Lock()      # முழு process-க்கும் ஒ�
 
 class Angel:
     def __init__(self):
+        self._recent_q = {}
         self.api, self.day = None, None
         self._lk = threading.Lock()
 
@@ -222,6 +223,9 @@ class Angel:
 
     def _slot(self, kind, gap=0, wait_probe=False):
         priority = self._priority()
+        if kind == "quote" and self.QUOTE_PER_HOUR == 4500 and self.quote_used(60) >= 70:
+            # After a startup burst, pace the shared lane to the hourly budget.
+            gap = max(gap, 0.84)
         return self._lane(kind).slot(priority, max(gap, self.GAPS.get(kind, 0.4)),
                                       self._caps(kind, priority), wait_probe)
 
@@ -386,6 +390,17 @@ class Angel:
         """{"NSE":[tok..],"NFO":[..]} → {token: quote}. 50 per call."""
         flat = list(dict.fromkeys((e, t) for e, toks in exch_tokens.items() for t in toks))
         out = {}
+        now = time.monotonic()
+        cache = self.__dict__.setdefault("_recent_q", {})
+        need = []
+        for e, t in flat:
+            key = (e, str(t))
+            hit = cache.get(key)
+            if hit and now - hit[0] < 1.5:
+                out[str(t)] = dict(hit[1])
+            else:
+                need.append((e, t))
+        flat = need
         for i in range(0, len(flat), 50):
             batch = {}
             for e, t in flat[i:i + 50]:
@@ -397,7 +412,13 @@ class Angel:
                     break
                 continue
             for q in (res.get("data") or {}).get("fetched") or []:
-                out[str(q.get("symbolToken"))] = q
+                token = str(q.get("symbolToken"))
+                out[token] = q
+                ex = q.get("exchange") or (next(iter(batch)) if len(batch) == 1 else None)
+                if ex and q.get("ltp") is not None:
+                    if len(cache) >= 3000:
+                        cache.clear()
+                    cache[ex, token] = time.monotonic(), dict(q)
         return out
 
     def oi_buildup(self, kind: str) -> list:

@@ -246,15 +246,15 @@ def confirmations(d5, d15, d60, side, extra=None):
     out, pts = [], 0
     up = side == "CE"
     try:
-        h = 1 if (len(d60) >= 22 and _ema(d60["close"], 20).diff().iloc[-1] > 0) else -1
-        m = 1 if (len(d15) >= 22 and d15["close"].iloc[-1] > _ema(d15["close"], 20).iloc[-1]) else -1
-        f = 1 if d5["close"].iloc[-1] > d5["close"].iloc[-4] else -1
+        h = np.sign(_ema(d60["close"],20).diff().iloc[-1]) if d60 is not None and len(d60)>=22 else 0
+        m = np.sign(d15["close"].iloc[-1]-_ema(d15["close"],20).iloc[-1]) if d15 is not None and len(d15)>=22 else 0
+        f = np.sign(d5["close"].iloc[-1]-d5["close"].iloc[-4]) if len(d5)>=4 else 0
         want = 1 if up else -1
         agree = sum(1 for x in (h, m, f) if x == want)
         if agree == 3:
             pts += 6
             out.append(("MTF 1h · 15m · 5m aligned", True))
-        elif h != want:
+        elif h == -want:
             pts -= 8
             out.append(("1h trend against", False))
         else:
@@ -470,6 +470,11 @@ def comm_eval(name, fr, roll=None, events=None):
     if not fr or fr.get("5M") is None or len(fr["5M"]) < 60:
         return {"market": name, "engine": "COMMODITY", "status": "NO TRADE", "why": "not enough MCX candles"}
     d5, d15, d60 = fr["5M"], fr.get("15M"), fr.get("1H")
+    if fr.get("data_time"):
+        now = pd.Timestamp(fr["data_time"])
+        for df,minutes in ((d5,5),(d15,15),(d60,60)):
+            if df is None or df.empty or df.index[-1]+pd.Timedelta(minutes=minutes)!=now.floor(f"{minutes}min"):
+                return {"market":name,"engine":"COMMODITY","status":"WATCHLIST","why":f"{minutes}m close pending"}
     reg, rwhy = regime_of(d5, d60)
     comps = {"trend": c_trend(d15), "momentum": c_momentum(d5), "channel": c_channel(d15), "meanrev": c_meanrev(d15), "sr": c_sr(d5),
              "events": None if events is None else events, "iv": None, "roll": roll}
@@ -501,6 +506,8 @@ def plan_option(opt, spot, inv, lot, delta=0.5):
     r = max(e * 0.08, min(e * 0.45, abs(delta) * dist))
     sl = round(e - r, 2)
     risk = r * (lot or 1)
+    if opt.get("exch")=="MCX":
+        risk = max(risk,round((round(e,2)-sl)*(lot or 1),2))
     T = [round(e + k * r, 2) for k in (1.5, 2.0, 3.0)]
     bid, ask = opt.get("bid"), opt.get("ask")
     spread = round((ask - bid) / ask * 100, 2) if ask and bid else None
@@ -687,7 +694,7 @@ def backtest_stocks(bars, nifty_d, sectors_of, hold=3, top=3, min_score=None):
 
 
 def backtest_comm(frames_hist):
-    """frames_hist: {name: 15-min OHLC of the current MCX future}. Same rules as live on 15-min closes; R after slippage."""
+    """Underlying 15m proxy. Does not reproduce the forward option or §10.4 filters."""
     out = {}
     for name, d15 in (frames_hist or {}).items():
         if d15 is None or len(d15) < 200:
