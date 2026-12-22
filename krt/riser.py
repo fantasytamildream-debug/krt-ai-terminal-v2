@@ -21,15 +21,23 @@ AI_CFG = {"min": 55, "top": 2, "jackpot": 70}
 
 
 def restore(saved, day):
-    """bring back today's alerts after a restart (saved = store["riser"])."""
-    if STATE.get("day") == day or not saved or saved.get("day") != day:
-        STATE["day"] = day if STATE.get("day") != day else STATE["day"]
+    """bring back today's alerts after a restart (saved = store["riser"]).
+    v223 fix: at a new day this used to only change STATE["day"] — yesterday's alerts stayed on screen all day AND yesterday's
+    LAST prices stayed, so a strike that alerted yesterday at ₹100 could not alert today until it passed ₹108 (missed calls).
+    Now a new day always starts empty; from a saved copy only rows stamped with today's date come back."""
+    if STATE.get("day") == day:
         return
-    STATE["alerts"] = list(saved.get("alerts") or [])[:50]
-    LAST.update({k: v for k, v in (saved.get("last") or {}).items()})
-    STATE["ai_alerts"] = list(saved.get("ai_alerts") or [])[:20]
-    AIP.update(day=day, seen=set(saved.get("ai_seen") or []))
-    STATE["day"] = day
+    STATE.update(day=day, alerts=[], live=[], ai=[], ai_alerts=[])
+    LAST.clear()
+    AIP.update(day=day, seen=set())
+    if not saved or saved.get("day") != day:
+        return
+    keep = [a for a in (saved.get("alerts") or []) if a.get("date") == day][:50]
+    STATE["alerts"] = keep
+    ids = {a.get("id") for a in keep}
+    LAST.update({k: v for k, v in (saved.get("last") or {}).items() if k in ids})
+    STATE["ai_alerts"] = [a for a in (saved.get("ai_alerts") or []) if a.get("date") == day][:20]
+    AIP["seen"] = {a.get("id") for a in STATE["ai_alerts"]}
 
 
 def snapshot():
@@ -154,7 +162,7 @@ def scan(calls, now, send=None, extra=None, ctx=None):
             act = f"Still near entry (₹{e:g}) — can enter up to ₹{round(e * 1.05, 2):g}, SL ₹{sl:g}."
         else:
             act = f"Up {fe:.0f}% — only enter on a dip to ≈₹{round(e * 1.03, 2):g}; in the trade? move SL to ₹{e:g}."
-        row = {"id": cid, "symbol": c["symbol"], "strike": c.get("strike"), "side": c.get("side"), "ltp": ltp, "entry": e, "chg3m": round(chg, 1),
+        row = {"id": cid, "date": day, "symbol": c["symbol"], "strike": c.get("strike"), "side": c.get("side"), "ltp": ltp, "entry": e, "chg3m": round(chg, 1),
                "from_entry": round((ltp / e - 1) * 100, 1), "t1": t1, "to_t1": round((t1 / ltp - 1) * 100, 1) if t1 else None, "state": state,
                "time": now.strftime("%H:%M:%S"), "source": c.get("source_label") or c.get("source"), "act": act,
                "hidden": bool(c.get("shadow")), "sl": sl, "burst": burst, "watch": str(cid).startswith("W|"),
