@@ -897,7 +897,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v233"
+APP_VERSION = "v234"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
