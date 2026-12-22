@@ -878,7 +878,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v221"
+APP_VERSION = "v222"
 EVC = {"t": 0, "d": None}
 
 
@@ -1798,12 +1798,6 @@ def _wt_terminal(sym, day, t, ccache):
     for r in BV.SCR.values():
         if r.get("date") == day and r.get("symbol") == sym and str(r.get("time")) >= t30:
             side_src["PE" if r["side"] == "CRASH" else "CE"].append(f"Big move: {r['side'].lower()}")
-    if "09:20" <= t.strftime("%H:%M") <= "15:00":
-        try:
-            for tk_, v_ in _mover_strikes(t).items():          # v206: Moneycontrol-style movers → Rising also watches their ATM strike
-                items.setdefault(tk_, v_)
-        except Exception:
-            traceback.print_exc()
     t60 = (t - pd.Timedelta(minutes=60)).strftime("%H:%M")
     for r in list(BV.FEED.values()) + list(BV.EARLY.values()):
         if r.get("date") == day and r.get("symbol") == sym and str(r.get("time") or r.get("end") or "") >= t60 and r.get("side") in side_src:
@@ -9309,6 +9303,14 @@ def _riser_watch(t):
             items.setdefault(str(o["token"]), {"symbol": r["symbol"], "strike": o.get("strike"), "side": o.get("side"), "token": o["token"],
                                                "exch": o.get("exch") or "NFO", "expiry": o.get("expiry"), "lot": o.get("lot"), "contract": o.get("contract"),
                                                "sl": None, "targets": [], "source": f"🐋 Big {'buyer' if r.get('side') == 'BUY' else 'seller'} strike"})
+    # v222: Moneycontrol-style movers (top gainers / losers / vol shockers / 52-wk) → Rising watches their ATM strike.
+    # (v206 put this in _wt_terminal by mistake — `items` did not exist there, so it failed silently and movers never reached Rising.)
+    if "09:20" <= t.strftime("%H:%M") <= "15:00":
+        try:
+            for tk_, v_ in _mover_strikes(t).items():
+                items.setdefault(tk_, v_)
+        except Exception:
+            traceback.print_exc()
     if not items:
         return []
     q = opt_quotes([(v.get("exch"), v["token"]) for v in list(items.values())[:60]])
