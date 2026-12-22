@@ -897,7 +897,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v230"
+APP_VERSION = "v232"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -2948,10 +2948,54 @@ def _fa_live_state(s, lp):
     return out
 
 
+FAQ = {}            # v232: sym → (monotonic, live row) — Angel LTP quotes for F&O Advanced when the live feeds have nothing
+
+
+def _fa_quote_fill(syms):
+    """v232 latest LTP straight from Angel (getMarketData FULL, 50 per call, quote lane — not the candle lane).
+    market hours: 20 s cache · after the close: 10 min (the LTP is then today's closing trade). Never raises."""
+    out, need, mono = {}, [], time.monotonic()
+    ttl = 20 if market_open(now_ist()) else 600
+    for k in syms:
+        h = FAQ.get(k)
+        if h and mono - h[0] < ttl:
+            out[k] = dict(h[1])
+        else:
+            need.append(k)
+    if not need or not angel_configured():
+        return out
+    try:
+        ag = get_angel()
+        if hasattr(ag, "paused") and ag.paused("quote"):
+            return out
+        from krt.instruments import load as load_inst
+        eq = (load_inst(ROOT / "data" / "cache").get("eq") or {})
+        tok = {str(eq[k]): k for k in need if eq.get(k)}
+        if not tok:
+            return out
+        qs = ag.quotes({"NSE": list(tok)[:150]}) or {}
+        live = market_open(now_ist())
+        for t, k in tok.items():
+            q = qs.get(t) or {}
+            if not q.get("ltp"):
+                continue
+            ft = str(q.get("exchFeedTime") or "")
+            row = {"ltp": float(q["ltp"]), "pct": q.get("percentChange"), "high": q.get("high"), "low": q.get("low"), "open": q.get("open"),
+                   "t": ft[-8:] if len(ft) >= 8 else now_ist().strftime("%H:%M:%S"), "live": bool(live), "src": "quote"}
+            FAQ[k] = (mono, row)
+            out[k] = dict(row)
+    except Exception:
+        pass
+    return out
+
+
 def fa_live_all(syms):
     out = {}
+    syms = list(syms)
+    miss = [k for k in syms if not _fa_live(k)]
+    qf = _fa_quote_fill(miss) if miss else {}
     for k in syms:
-        lp = _fa_live(k)
+        lp = _fa_live(k) or qf.get(k)
         if lp:
             s_ = (FA.get("R") or {}).get("stocks", {}).get(k)
             if s_:
@@ -3003,7 +3047,7 @@ def fa_stock(sym, R=None, df=None, option=True):
             raise StopIteration
         P = s["plan"]
         sd = "PE" if s["side"] == "BEAR" else "CE"
-        px_ = float((_fa_live(sym) or {}).get("ltp") or s["close"])          # v230: strike from the LIVE price, not yesterday's close
+        px_ = float((_fa_live(sym) or _fa_quote_fill([sym]).get(sym) or {}).get("ltp") or s["close"])          # v230: strike from the LIVE price, not yesterday's close
         pl = pat_option_plan(sym, sd, px_, float(P["stop"]), float(P["targets"][0]), near=False)
         o = (pl or {}).get("sel") or {}
         if o.get("strike"):
@@ -3016,7 +3060,7 @@ def fa_stock(sym, R=None, df=None, option=True):
         strike = {"err": f"{type(e).__name__}: {str(e)[:80]}"}
     st_ = FAm.story(d, s)
     sm_ = FAm.smc(d)
-    lp_ = _fa_live(sym)
+    lp_ = _fa_live(sym) or _fa_quote_fill([sym]).get(sym)
     if lp_:
         lp_["st"] = _fa_live_state(s, lp_)
     return {"ok": True, "live": lp_, "stock": _fa_row(s), "trend": FAm.trendlines(d), "strike": strike, "story": st_, "smc": sm_, "monitor": FAm.monitor(d, st_, sm_), "acc_parts": s["acc_parts"], "projection": FAm.projection(d),
@@ -5917,17 +5961,23 @@ def mcx_big_moves():
             if abs(m10) < MCXBM_CFG["m10"] or (fr.get("has_vol") and vx < MCXBM_CFG["vol"]):
                 continue
             side = "SURGE" if m10 > 0 else "CRASH"
+            # v231: day change vs yesterday's last 5-min close. A 10-min drop on a +2 % day is a DIP (pullback), not a crash;
+            # a 10-min jump on a −2 % day is a BOUNCE. Only a move WITH the day (or on a flat day) is a real CRASH / SURGE.
+            prev = m5[m5.index.date < m5.index[-1].date()]
+            day = round((c0 / float(prev["close"].iloc[-1]) - 1) * 100, 2) if len(prev) else None
+            real = day is None or (day <= MCXBM_CFG.get("against", 1.0) if side == "CRASH" else day >= -MCXBM_CFG.get("against", 1.0))
             bar = (m5.index[-1] + pd.Timedelta(minutes=5)).strftime("%H:%M")
             k = f"MCX|{name}|{side}|{td}"
             seg = m5.iloc[-3:]
             inv = float(seg["low"].min()) if side == "SURGE" else float(seg["high"].max())
             old = MCXBM.get(k)
             if old and old.get("bar") != bar and abs(m10) <= abs(old.get("m10", 0)):
-                old.update(price=c0)
+                old.update(price=c0, day=day)
                 continue
             MCXBM[k] = {"k": f"MCX|{name}|{old['time'] if old else bar}|{side}", "symbol": name, "side": side, "crash": True, "mcx": True,
                         "m10": round(m10, 2), "vol": round(vx, 1), "time": old["time"] if old else bar, "bar": bar, "price": c0, "sl": round(inv, 2),
-                        "date": td, "full": f"{td} {old['time'] if old else bar}"}
+                        "date": td, "full": f"{td} {old['time'] if old else bar}", "day": day, "real": bool(real),
+                        "kind": side if real else ("DIP" if side == "CRASH" else "BOUNCE")}
         except Exception:
             continue
     for k in [k for k, r in MCXBM.items() if r.get("date") != td]:

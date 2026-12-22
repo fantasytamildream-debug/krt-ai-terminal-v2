@@ -30,7 +30,7 @@ def test_fa_live_from_feed_and_state(monkeypatch):
 def test_fa_live_route_and_strike_uses_live():
     src = open(os.path.join(os.path.dirname(__file__), "..", "server.py"), encoding="utf-8").read()
     assert 'if qq.get("live"):' in src and '"live": fa_live_all(' in src
-    assert 'px_ = float((_fa_live(sym) or {}).get("ltp") or s["close"])' in src
+    assert 'px_ = float((_fa_live(sym) or _fa_quote_fill([sym]).get(sym) or {}).get("ltp") or s["close"])' in src
 
 
 def test_intel_never_suggests_expired_today_contract(monkeypatch):
