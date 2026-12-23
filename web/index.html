@@ -5757,7 +5757,7 @@ function rnCommodity(m){
 function rnContent(S){
   const D=RN_DATA||{}, down=!RN_TIME||Date.now()-RN_TIME>12000, F=down?{}:D.flow||{}, v=down?{}:D, H=D.health||{}, q=D.info||{}, g=H.gamma||{};
   const {A,W,B,G}=rnGroup(v), L=RNF==="BEST"?B:RNF==="GOOD"?G:A, RMT=typeof rmLive==="function"?rmLive(v.live):new Map();
-  const LOC=!down&&typeof rnLocal==="function"?rnLocal(v):[], nB=B.length+LOC.filter(x=>x.tier==="BEST").length, nG=G.length+LOC.filter(x=>x.tier!=="WATCH").length, nA=A.length+LOC.length;
+  const LOC=!down&&typeof rnAll==="function"?rnAll(v):[], nB=B.length+LOC.filter(x=>x.q>=8).length, nG=G.length+LOC.filter(x=>x.q>=6.5).length, nA=A.length+LOC.length;
   const chip=(k,lab,n)=>`<button type="button" class="pickbtn" aria-pressed="${RNF===k}" style="${RNF===k?"background:#15803d;color:#fff":""}" onclick="rnSelect('${k}')">${lab} (${n})</button>`;
   const record=t=>{const x=(F.grades||{})[t]||{};return x.closed?`${x.win}% (${x.wins}/${x.closed}) · ₹${n2(x.net)} · ${x.open||0} open`:"–";};
   const flags=[down?"Feed waiting":D.age==null||D.age>22?"Quote update pending":q.requested&&!q.received?"Fresh premiums pending":"",
@@ -5765,7 +5765,7 @@ function rnContent(S){
     !D.checked?"Spider checking":"",...(D.errors||[]).map(e=>e+" error")].filter(Boolean);
   const summary=Object.entries(H.v4||{}).map(([k,on])=>esc(k)+(on?" ✓":" OFF")).join(" · ");
   return `<div style="margin:6px 0;border:2px solid #22c55e;border-radius:14px;background:linear-gradient(115deg,#16a34a19,#0f172a33);padding:9px 10px">
-    <div class="rn-head"><b style="font-size:17px;color:#4ade80">🚀 RISING NOW · எல்லா fast calls</b><small class="hint">${nA} rated (Spider ${A.length} + live ${LOC.length}) · ${esc(q.stamp||"–")} IST</small></div>
+    <div class="rn-head"><b style="font-size:17px;color:#4ade80">🚀 RISING NOW · எல்லா fast calls</b><small class="hint">${nA} rated (Spider ${A.length} + strategies / institution / rising ${LOC.length}) · ${esc(q.stamp||"–")} IST</small></div>
     <div style="display:flex;gap:5px;flex-wrap:wrap;margin:5px 0">${chip("BEST","🏆 Best மட்டும்",nB)}${chip("GOOD","✅ Best + Good",nG)}${chip("ALL","எல்லாம்",nA)}</div>
     ${!down?SX("Alerts",()=>rnEventLine(v)):""}
     ${""/* v233: MCX · WATCH · premiums box removed on request (the MCX strikes are still watched for Rising alerts) */}
@@ -5820,11 +5820,33 @@ function rnLiveCard(r,V,J){ const ltp=+r.ltp, lot=+(r.lot||1); let sl=+(r.sl||0)
     hold:`intraday · 3:20 exit${gen?" · T = premium R-multiples (1.5R / 2R / 3R)":""} · ${V&&V.v==="TAKE"?"✅ எடு":V&&V.v==="NO"?"❌ வேண்டாம்":"⏳ confirm-க்கு காத்திரு"}`,
     contract:r.contract,token:r.token,exch:r.exch}; }
 function tierLabel(J){ return J.tier==="FIRE"?"🔥🔥🔥 STRONG JACKPOT":J.tier==="STRONG"?"✅ GOOD SETUP":"⚠ WEAK SETUP"; }
-function rnMoves(v,RMT){ const all=rnLocal(v), L=all.filter(x=>RNF==="BEST"?x.tier==="BEST":RNF==="GOOD"?x.tier!=="WATCH":true);
-  const n=(v.live||[]).length, D=(typeof niftyDir==="function"?niftyDir():{dir:null});
-  if(!L.length) return `<div class="hint" style="margin:4px 0">🚦 ${n} premiums ஏறுது — ${all.length?"இந்த filter-ல ஒண்ணும் இல்லை":"rating 5/10-க்கு மேல ஒண்ணும் இல்லை (எடுக்க வேண்டாம்)"} · NIFTY ${D.nf??"–"}% · 15m ${D.n??"–"}%</div>`;
-  return `<div style="margin:4px 0"><div class="hint">${L.length} calls · ${n} premiums checked · ${esc(istHM())} · 🎰 JACKPOT · NEW / STRENGTHENING / WEAKENING · light = rating (🔥 ≥ 8 · bright 6.5–8 · pale 5–6.5) · rating = setup quality, NOT win % · paper first</div>
-    ${L.slice(0,10).map(({r,V,J})=>{ const mv=rmMove(r,RMT,V); return `<div class="${mv.cls.trim()}" style="border-radius:12px;padding:${mv.cls?"4px":"0"};margin-top:6px">${mv.html}${bestCard(rnLiveCard(r,V,J))}</div>`; }).join("")}</div>`; }
+/* v240 🚀 top box = ALL rated calls: every strategy's open call (server top_calls: strategy's real win % + entry valid + fresh + momentum +
+   market + sector + stock) · 🐋 institution early entries · live rising premiums (jkRate). One list, highest rating first, old v201 cards. */
+function rnTopCard(x){ const ltp=+x.ltp, lot=+(x.lot||1); let sl=+(x.sl||0); if(!(sl>0&&sl<ltp)) sl=Math.max(ltp*0.75,ltp-2500/lot);
+  const R=Math.max(ltp-sl,0.05); let T=(x.targets||[]).map(Number).filter(t=>t>ltp).slice(0,3), gen=false;
+  if(T.length<3){ T=[ltp+1.5*R,ltp+2*R,ltp+3*R]; gen=true; } T=T.map(t=>Math.round(t*20)/20);
+  const part=n=>(x.parts||[]).find(p=>p[0]===n)||[n,0,"–",null], J={q:x.q,tier:x.tier,conf:x.conf};
+  return {symbol:x.symbol,side:x.side,strike:x.strike,ltp,state:x.mom?"STRENGTHENING":rnState({id:x.id,chg3m:x.mom||0}),q10:x.q,time:x.time,src:x.src,
+    checks:(x.parts||[]).map(p=>[p[0],p[3]===true,p[2]]),
+    ctx:{market_ok:part("Market")[3],market:part("Market")[2],sector:{ok:part("Sector")[3],text:part("Sector")[2]},history:null,
+      crowd:{ok:x.kind==="EARLY"?true:part("Strategy record")[3],text:x.kind==="EARLY"?part("Institution entry")[2]:`${x.src}: ${part("Strategy record")[2]}`},jackpot:x.tier==="FIRE",
+      tag:`${tierLabel(J)} · rating ${x.q}/10 · confidence ${x.conf}${x.warn?" · "+x.warn:""}${jkRec()?` · 📊 Rising paper: ${jkRec()}`:""}`},
+    zone:[ltp*0.99,ltp*1.02],expiry:x.expiry||"",sl:Math.round(sl*20)/20,max_loss:Math.round(R*lot),targets:T,profit:T.map(t=>Math.round((t-ltp)*lot)),
+    rr2:Math.round((T[1]-ltp)/R*10)/10,lot,capital:Math.round(ltp*lot),
+    hold:`intraday · 3:20 exit · call ${esc(x.time||"")} @ ₹${n2(x.entry)} (${x.fe>=0?"+":""}${x.fe}% now)${gen?" · T = premium R-multiples":""}`,contract:x.contract,token:x.token,exch:x.exch}; }
+function rnAll(v){ const out=[], seen=new Set();
+  for(const x of ((v.top||{}).rows||[])){ seen.add(String(x.token)); out.push({q:x.q,tier:x.tier,side:x.side,kind:x.kind,top:x}); }
+  if(typeof rnLocal==="function") for(const y of rnLocal(v)){ if(seen.has(String(y.r.token))) continue; seen.add(String(y.r.token)); out.push({q:y.J.q,tier:y.J.tier,side:y.r.side,kind:"RISING",loc:y}); }
+  return out.sort((a,b)=>b.q-a.q); }
+function rnMoves(v,RMT){ const all=rnAll(v), L=all.filter(x=>RNF==="BEST"?x.q>=8:RNF==="GOOD"?x.q>=6.5:true);
+  const n=(v.live||[]).length, ck=(v.top||{}).checked||0, D=(typeof niftyDir==="function"?niftyDir():{dir:null});
+  if(!L.length) return `<div class="hint" style="margin:4px 0">🚦 ${ck} strategy calls + ${n} rising premiums checked — ${all.length?"இந்த filter-ல ஒண்ணும் இல்லை":"rating 5/10-க்கு மேல ஒண்ணும் இல்லை (எடுக்க வேண்டாம்)"} · NIFTY ${D.nf??"–"}% · 15m ${D.n??"–"}%</div>`;
+  const fire=`<span class="firefx">🔥</span>`;
+  return `<div style="margin:4px 0"><div class="hint">${L.length} calls · ${ck} strategy / institution calls + ${n} rising premiums checked · ${esc(istHM())} · 🎰 JACKPOT · NEW / STRENGTHENING / WEAKENING · light = rating (🔥 ≥ 8 · bright 6.5–8 · pale 5–6.5) · rating = setup quality, NOT win % · paper first</div>
+    ${L.slice(0,12).map(o=>{ if(o.loc){ const {r,V,J}=o.loc, mv=rmMove(r,RMT,V); return `<div class="${mv.cls.trim()}" style="border-radius:12px;padding:${mv.cls?"4px":"0"};margin-top:6px">${mv.html}${bestCard(rnLiveCard(r,V,J))}</div>`; }
+      const x=o.top, up=x.side!=="PE", tc=x.tier==="FIRE"?" fire":x.tier==="WEAK"?" soft":"", cls="rmove"+(up?"":" dn")+tc+(x.tier==="FIRE"&&up?" jk":"");
+      const lab=`<span class="rmlab${up?(x.tier==="FIRE"?" jk":""):" dn"}">${x.tier==="FIRE"?fire+fire+fire+" ":""}${x.kind==="EARLY"?"🐋 INSTITUTION ENTRY":up?"🎰 JACKPOT SETUP":"🚨 CRASH SETUP"} · ${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)} · ${esc(String(x.src||"").slice(0,34))}${x.hw?" · 🏅 high-win":""} <b class="jkq">${x.q}/10 · ${x.conf}</b>${x.mom?` · moving +${x.mom}%/3m`:""}</span>${x.warn?`<span class="rmlab off">${esc(x.warn)}</span>`:""}`;
+      return `<div class="${cls}" style="border-radius:12px;padding:4px;margin-top:6px">${lab}${bestCard(rnTopCard(x))}</div>`; }).join("")}</div>`; }
 function rnGoki(G,RMT){
   return `<div style="margin:6px 0;border:2px solid #f59e0b;border-radius:12px;background:#1c140633;padding:6px 8px">
     <b style="color:#fbbf24;font-size:15px">👑 GOKI MANNAN ALERT</b> <small class="hint">உங்க Goki scanners-ல இன்னைக்கு வந்த நல்ல setups · ENTRY = எல்லா check-உம் pass · score ≠ win %</small>
@@ -7067,7 +7089,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v239";
+const APPV="v240";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

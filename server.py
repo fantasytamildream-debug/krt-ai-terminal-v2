@@ -897,7 +897,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v239"
+APP_VERSION = "v240"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -9994,6 +9994,203 @@ def _strategy_health(day):
                 rules=len(SP.WL_RULES), paused=[v["key"] for v in rules.values() if v.get("off")])
 
 
+TCC = {"t": 0.0, "d": None}
+TC_CFG = {"min_q": 5.0, "keep": 14, "early_min": 25}
+
+
+def _tc_dir(X):
+    """Same NIFTY direction rule as the page light (day + 15 + 30 min + distance from today's high / low)."""
+    nf, n, n30, fx = X.get("nifty"), X.get("n15"), X.get("n30"), X.get("nfx") or {}
+    if nf is None or n is None:
+        return None
+    if (n <= -0.15 and (nf <= -0.2 or (n30 is not None and n30 <= -0.25))) or n <= -0.30 or \
+            (fx.get("off_hi") is not None and fx["off_hi"] <= -0.40 and n <= -0.05 and (n30 is None or n30 <= -0.10)):
+        return "DOWN"
+    if (n >= 0.15 and (nf >= 0.2 or (n30 is not None and n30 >= 0.25))) or n >= 0.30 or \
+            (fx.get("off_lo") is not None and fx["off_lo"] >= 0.40 and n >= 0.05 and (n30 is None or n30 >= 0.10)):
+        return "UP"
+    return "down" if nf <= -0.1 and n <= 0 else "up" if nf >= 0.1 and n >= 0 else "flat"
+
+
+def _tc_rate(sym, up, mcx, X, D, tr, fe, age, mom, early=None):
+    """0–10 rating + the parts that made it (shown on the card). Setup quality from live facts — NOT a win %."""
+    P = []
+    if early:
+        e = 2.5 if early["mult"] >= 5 else 2.0 if early["mult"] >= 3 else 1.0
+        P.append(["Institution entry", e, f"stock volume {early['mult']}× in 2 min · price {early['move']:+.2f}% — big player early", True])
+    else:
+        w, n, net = tr.get("win"), tr.get("n") or 0, tr.get("net") or 0
+        e = 0.8 if (w is None or n < 10) else max(0.0, min(3.0, (w - 40) / 10))
+        if tr.get("tier") == "STAR":
+            e += 0.5
+        if n >= 10 and net < 0:
+            e -= 0.5
+        P.append(["Strategy record", round(e, 2), f"{w if w is not None else '–'}% win · last {n} calls · ₹{round(net):,}" + (" · 🏅 high-win" if tr.get("hw") else " · ⭐ star" if tr.get("tier") == "STAR" else ""),
+                  e >= 1.5])
+    v = 1.5 if -3 <= fe <= 5 else 0.5 if 5 < fe <= 10 else -1 if 10 < fe <= 20 else -2 if fe > 20 else -0.5
+    P.append(["Entry still valid", v, f"{fe:+.1f}% from entry", -3 <= fe <= 8])
+    v = 1.0 if age <= 15 else 0.5 if age <= 45 else 0 if age <= 120 else -0.5
+    P.append(["Fresh", v, f"{age} min old", age <= 45])
+    v = 1.5 if (mom or 0) >= 4 else 0.8 if (mom or 0) >= 2.5 else 0
+    P.append(["Momentum now", v, f"premium +{mom}% / 3 min" if mom else "not moving yet", (mom or 0) >= 2.5])
+    if mcx:
+        P.append(["Market", 0.5, "MCX — own trend", None])
+    else:
+        mk = 0 if D is None else (1.5 if D == ("UP" if up else "DOWN") else 0.8 if D == ("up" if up else "down") else -2 if D == ("DOWN" if up else "UP")
+                                  else -1 if D == ("down" if up else "up") else 0)
+        P.append(["Market", mk, f"NIFTY {X.get('nifty')}% · 15m {X.get('n15')}% · 30m {X.get('n30')}%", mk > 0 if mk else None])
+    idx = sym in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY") or mcx
+    sg = 1 if up else -1
+    sn = (X.get("symsec") or {}).get(sym)
+    S = (X.get("sec") or {}).get(sn) if sn else None
+    if idx:
+        P.append(["Sector", 0.5, "index / MCX", True])
+    elif S and S.get("pct") is not None:
+        sp = float(S["pct"]) * sg
+        v = 1.0 if sp >= 0.3 else 0.5 if sp >= 0.1 else -1.0 if sp <= -0.2 else 0
+        P.append(["Sector", v, f"{sn} {S['pct']:+.2f}% ({S.get('up', '–')}/{S.get('n', '–')} up)", sp >= 0.1])
+    else:
+        P.append(["Sector", 0, "sector data இல்லை", None])
+    stp = (X.get("pct") or {}).get(sym)
+    if stp is not None and not idx:
+        sp = float(stp) * sg
+        P.append(["Stock", 1.0 if sp >= 0.3 else -1.0 if sp <= -0.3 else 0, f"{sym} {stp:+.2f}%", sp >= 0.3])
+    hm = now_ist().strftime("%H:%M")
+    P.append(["Time", -0.5 if hm < "09:30" else -1 if (hm > "14:45" and not mcx) else 0, hm, not (hm > "14:45" and not mcx)])
+    q = max(0.0, min(10.0, round(sum(p[1] for p in P), 1)))
+    tier = "FIRE" if q >= 8 else "STRONG" if q >= 6.5 else "WEAK" if q >= 5 else "SKIP"
+    conf = {"FIRE": "HIGH", "STRONG": "MEDIUM", "WEAK": "LOW", "SKIP": "VERY LOW"}[tier]
+    return q, tier, conf, P
+
+
+def top_calls():
+    """v240 🚀 RISING NOW top box — calls keep coming from EVERY strategy, without waiting for Spider's chart check:
+    • today's OPEN calls of all strategies except ⚫ removed ones (hidden copies only from ⭐ star strategies) — Index Jackpot, Order Flow +
+      Profile, Gamma Unwind Classic, V4 ICT Silver Bullet, Big Player, Money Machine, Holding, Patterns, Dhasvanth, News, Goki …
+    • 🐋 institution early entries (stock volume burst 3×+ in 2 min with price moving — before the premium runs)
+    One batched live quote (5 s), no candle calls. Rated 0–10 by _tc_rate (strategy's real win % is the biggest part). Shows rating ≥ 5."""
+    if time.time() - TCC["t"] < 4 and TCC["d"] is not None:
+        return TCC["d"]
+    from krt.calls import STORE as _S, PROVEN, OPEN as _OP, _is_dup_shadow, proven_sources, high_win
+    from krt import bigvol as BV, riser as RS
+    t = now_ist()
+    day = str(t.date())
+    d = _S.load()
+    if not PROVEN.get("tiers"):
+        try:
+            proven_sources(d)
+        except Exception:
+            pass
+    T_ = PROVEN.get("tiers") or {}
+    cand = []
+    for c in (d.get("calls") or {}).values():
+        if c.get("date") != day or c.get("status") not in _OP or c.get("kind") == "PICK" or not c.get("token") or _is_dup_shadow(c):
+            continue
+        src_ = c.get("source")
+        hw = high_win(src_)
+        tr = dict(T_.get(src_) or {})
+        rf_ = (PROVEN.get("recent") or {}).get(src_) or {}
+        if rf_.get("n", 0) >= 5:                      # v240: rate on the LAST 30 calls (recent form), not all-time
+            tr.update(win=rf_.get("win"), n=rf_.get("n"), net=rf_.get("net"))
+        if tr.get("tier") in ("RETIRED", "REMOVED") and not hw:
+            continue
+        if c.get("shadow") and tr.get("tier") != "STAR" and not hw:
+            continue
+        tr["hw"] = hw
+        cand.append(("CALL", c, tr))
+    early = []
+    t_e = (t - pd.Timedelta(minutes=TC_CFG["early_min"])).strftime("%H:%M")
+    for r in list(getattr(BV, "EARLY", {}).values()):
+        if r.get("date") == day and str(r.get("time") or "") >= t_e and (r.get("opt") or {}).get("token"):
+            early.append(r)
+    mcx_on = t.strftime("%H:%M") >= "15:30"
+    toks = [(c.get("exch"), c.get("token")) for _, c, _ in cand] + [((r["opt"].get("exch") or "NFO"), r["opt"]["token"]) for r in early]
+    try:
+        lq = opt_quotes(toks, ttl=5) if toks else {}
+    except Exception:
+        lq = {}
+    syms = list({c["symbol"] for _, c, _ in cand} | {r["symbol"] for r in early})
+    try:
+        X = rise_ctx(syms)
+    except Exception:
+        X = {}
+    D = _tc_dir(X)
+    mom = {str(r.get("token")): r.get("chg3m") for r in (RS.STATE.get("live") or []) if r.get("state") in ("RISING", "STRONG") or r.get("burst")}
+    out, seen = [], set()
+    for _, c, tr in cand:
+        mcx = c.get("exch") == "MCX"
+        if mcx and not mcx_on:
+            continue
+        q_ = lq.get(str(c["token"])) or {}
+        ltp = float(q_.get("ltp") or c.get("ltp") or 0)
+        e = float(c.get("entry") or 0)
+        if not ltp or not e:
+            continue
+        sl = float(c.get("sl") or 0)
+        T = [float(x) for x in (c.get("targets") or []) if x]
+        if sl and ltp <= sl:
+            continue                                  # stop already broken
+        if T and ltp >= T[0] and c.get("status") == "OPEN":
+            continue                                  # T1 already reached before you could enter — don't chase
+        fe = (ltp / e - 1) * 100
+        try:
+            age = int(((t.tz_localize(None) if t.tzinfo else t) - pd.Timestamp(f"{day} {str(c.get('time'))[:5]}")).total_seconds() // 60) if c.get("time") else 999
+        except Exception:
+            age = 999
+        q, tier, conf, P = _tc_rate(c["symbol"], c.get("side") == "CE", mcx, X, D, tr, fe, int(age), mom.get(str(c["token"])))
+        warn = None
+        if tr.get("hw") and (tr.get("net") or 0) < 0:            # high win % but losing money → never a 🔥
+            q = min(q, 7.9)
+            tier, conf = ("STRONG", "MEDIUM") if q >= 6.5 else (tier, conf)
+            warn = f"⚠ {tr.get('win')}% win but ₹{tr.get('net'):,} in last {tr.get('n')} calls — wins small, losses big"
+        if q < TC_CFG["min_q"]:
+            continue
+        k = str(c["token"])
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append({"id": c.get("id"), "kind": "CALL", "symbol": c["symbol"], "strike": c.get("strike"), "side": c.get("side"), "entry": e, "ltp": ltp,
+                    "sl": sl or None, "targets": T[:3], "lot": c.get("lot"), "expiry": c.get("expiry"), "contract": c.get("contract"), "token": k,
+                    "exch": c.get("exch"), "time": str(c.get("time") or "")[:5], "src": c.get("source_label") or c.get("source"), "status": c.get("status"),
+                    "q": q, "tier": tier, "conf": conf, "parts": P, "fe": round(fe, 1), "age": int(age), "mom": mom.get(k),
+                    "hw": bool(tr.get("hw")), "warn": warn})
+    for r in early:
+        o = r["opt"]
+        k = str(o["token"])
+        if k in seen:
+            continue
+        ltp = float((lq.get(k) or {}).get("ltp") or 0)
+        if not ltp:
+            continue
+        up = r["side"] == "BUY"
+        try:
+            age = int(((t.tz_localize(None) if t.tzinfo else t) - pd.Timestamp(f"{day} {r['time']}")).total_seconds() // 60)
+        except Exception:
+            age = 0
+        q, tier, conf, P = _tc_rate(r["symbol"], up, False, X, D, {}, 0.0, age, mom.get(k), early=r)
+        if q < TC_CFG["min_q"]:
+            continue
+        seen.add(k)
+        lot = o.get("lot") or 1
+        sl = round(max(ltp * 0.75, ltp - 2500 / max(float(lot), 1)), 2)
+        out.append({"id": f"E|{r['symbol']}|{r['time']}", "kind": "EARLY", "symbol": r["symbol"], "strike": o.get("strike"), "side": "CE" if up else "PE",
+                    "entry": ltp, "ltp": ltp, "sl": sl, "targets": [], "lot": lot, "expiry": o.get("expiry"), "contract": o.get("contract"), "token": k,
+                    "exch": o.get("exch") or "NFO", "time": r["time"], "src": f"🐋 Institution early · vol {r['mult']}×", "status": "OPEN",
+                    "q": q, "tier": tier, "conf": conf, "parts": P, "fe": 0.0, "age": age, "mom": mom.get(k), "hw": False, "warn": None})
+    out.sort(key=lambda x: -x["q"])
+    res = {"rows": out[:TC_CFG["keep"]], "checked": len(cand) + len(early), "dir": D, "t": t.strftime("%H:%M:%S")}
+    TCC.update(t=time.time(), d=res)
+    return res
+
+
+def _top_safe():
+    try:
+        return top_calls()
+    except Exception:
+        traceback.print_exc()
+        return {"rows": [], "checked": 0}
+
+
 def _goki_safe(now):
     try:
         return goki_alerts(now)
@@ -10032,7 +10229,7 @@ def rising_live():
                 atm=watch if fresh else [], events=mv.get("events") or [],mcx=commodity,
                 movers={k:mv.get(k) for k in ("up", "dn", "crash", "surge", "n", "asof")},
                 flow=flow, checked=checked and st.get("flowset") is not None, health=FAST_HEALTH,
-                rjack=st.get("rjack") if checked else None, goki=_goki_safe(now),
+                rjack=st.get("rjack") if checked else None, goki=_goki_safe(now), top=_top_safe(),
                 adapt=AD.panel(day, fresh and "rising_quotes" not in LOOP_ERR, _observed),
                 errors=[k for k in ("spider","riser","rising_quotes","strategy_health","paper_stream","adaptive") if k in LOOP_ERR])
 

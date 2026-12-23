@@ -418,6 +418,16 @@ def strategy_tiers(d, rf=None):
     return out
 
 
+HIGHWIN = {"win": 60, "n": 5}
+
+
+def high_win(src):
+    """v240 (user): 🏅 HIGH-WIN strategies are ALWAYS ON — last-30-call win ≥ 60 % (5+ calls). Never removed / paused / hidden by the
+    quality filter. A high-win strategy that is still losing money overall keeps coming, but its call carries a warning (not a 🔥)."""
+    m = (PROVEN.get("recent") or {}).get(src) or {}
+    return bool(m.get("n", 0) >= HIGHWIN["n"] and (m.get("win") or 0) >= HIGHWIN["win"])
+
+
 def best_gate(c, d, now):
     """🏆 v110 BEST-SETUPS gate — quality only, NO count limit. A failing call becomes a shadow call (not shown in the main list,
     still tracked) so we can prove the filter. → None or (code, reason)."""
@@ -427,11 +437,17 @@ def best_gate(c, d, now):
     proven_sources(d)
     src = c.get("source") or c["kind"]
     tr = (PROVEN.get("tiers") or {}).get(src) or {}
+    if high_win(src):                            # v240: always on — skips removed / weak / low-volume / stock-PE / side checks
+        m_ = (PROVEN.get("recent") or {}).get(src) or {}
+        c["star"] = c["highwin"] = True
+        if (m_.get("net") or 0) < 0:
+            c.setdefault("risk_warn", []).append(f"⚠ {src}: {m_.get('win')}% win but ₹{m_.get('net'):,} over its last {m_.get('n')} calls — wins small, losses big. 1 lot, SL first")
+        tr = dict(tr, tier="STAR") if tr.get("tier") == "RETIRED" else tr
     if tr.get("tier") == "RETIRED" and "Q_RETIRED" in UNLOCK:     # v166: no strategy locked — warning, agents judge
         c.setdefault("risk_warn", []).append(f"⚠ {src}: {tr['win']}% win, ₹{tr['net']:,} over {tr['n']} calls (was removed — unlocked, small size)")
     elif tr.get("tier") == "RETIRED":            # v125: worst strategies removed (still tracked silently so they can come back)
         return ("Q_RETIRED", f"{src} removed — {tr['win']}% win, ₹{tr['net']:,} over {tr['n']} calls, still losing recently")
-    star = tr.get("tier") == "STAR"
+    star = tr.get("tier") == "STAR" or high_win(src)          # v240: high-win strategies are treated as star
     c["star"] = star
     m = (PROVEN.get("recent") or {}).get(src)      # v124: recent form (shown + hidden), not all-time
     pf_ = (m["w"] / m["l"]) if m and m["l"] else 9
@@ -1147,7 +1163,7 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
                                                         "hi": c["ul_price"], "lo": c["ul_price"], "pulled": False}
                 changed = True
                 return None
-        if d.get("edge", {}).get(c["source"]) == "NEGATIVE" and (load_settings().get("auto_pause_negative", False)):
+        if d.get("edge", {}).get(c["source"]) == "NEGATIVE" and (load_settings().get("auto_pause_negative", False)) and not high_win(c["source"]):
             c["shadow"] = True       # 20+ closed calls-ல் சராசரி நஷ்டம் → ⏸ PAUSED: paper-ல் மட்டும் track, main list-ல் இல்லை
             _reject(c["date"], c["kind"], c["source"], c, {"contract": c["contract"]}, "PAUSED_NEGATIVE_EDGE", now)
         if c["id"] not in calls:
