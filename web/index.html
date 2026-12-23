@@ -6455,7 +6455,9 @@ function niftyDir(){ const X=((typeof LAST_S!=="undefined"&&LAST_S&&LAST_S.riser
   if((n<=-0.20&&nf<=-0.25)||n<=-0.35) return {dir:"DOWN",nf,n};
   if((n>=0.20&&nf>=0.25)||n>=0.35) return {dir:"UP",nf,n};
   return {dir:(nf<=-0.1&&n<=0)?"down":(nf>=0.1&&n>=0)?"up":"flat",nf,n}; }
-/* v237 MOVE light (back to the earlier style, but direction-aware):
+/* v238 MOVE light = the earlier (v234) style, coloured by side: premium climbing + answer not ❌ → the WHOLE card blinks —
+   CE 🟢 green "🎰 JACKPOT MOVE" · PE 🔴 red "🚨 <stock> CRASH ALERT". (v237 text below kept for history)
+   v237 MOVE light (back to the earlier style, but direction-aware):
    premium climbing + the answer is not ❌ + the card's side matches the market direction → CE 🟢 green blink / PE 🔴 red blink.
    ❌ (sector / market / stock against, removed strategy, very late) or side against the market → no light, one line why.
    ✅ எடு cards get the strongest blink. MCX cards light only after 15:30. */
@@ -6463,12 +6465,12 @@ function rmMove(a,M,V){ const r=M.get("i:"+a.id)||(a.token?M.get("t:"+a.token+"|
   const up=a.side!=="PE", mcx=typeof RS_MCX!=="undefined"&&RS_MCX.includes(a.symbol), D=(typeof niftyDir==="function"?niftyDir():{dir:null}), d=String(D.dir||"").toUpperCase();
   if(r&&(r.state!=="BUILDING"||r.burst)){
     if(mcx&&istHM()<"15:30") return {cls:"",html:`<span class="rmlab off">🛢 MCX — 3:30-க்கு அப்புறம் தான் light</span>`};
-    const agree=mcx||(up?d==="UP":d==="DOWN"), no=V&&V.v==="NO";
-    if(no||!agree){ const why=no?(V.why||"check fail"):`NIFTY ${D.nf!=null?(D.nf>=0?"+":"")+D.nf+"%":"?"} · 15m ${D.n!=null?(D.n>=0?"+":"")+D.n+"%":"?"} — market ${up?"ஏறல":"விழல"}`;
+    const no=V&&V.v==="NO";                // v238: old style — every climbing card that is not ❌ lights up (CE green jackpot / PE red crash)
+    if(no){ const why=no?(V.why||"check fail"):`NIFTY ${D.nf!=null?(D.nf>=0?"+":"")+D.nf+"%":"?"} · 15m ${D.n!=null?(D.n>=0?"+":"")+D.n+"%":"?"} — market ${up?"ஏறல":"விழல"}`;
       return {cls:"",html:`<span class="rmlab off">${up?"ஏறுது":"premium ஏறுது"} +${r.chg3m}%/3m — light இல்லை: ${esc(String(why).replace(/<[^>]+>/g,"").slice(0,70))}</span>`}; }
     RM_SEEN[k]=now; const jk=!!(r.jackpot||a.jackpot||(V&&V.jack)||r.state==="STRONG"), sec=V&&V.sn&&V.S?` · ${esc(V.sn)} ${V.S.pct>=0?"+":""}${Number(V.S.pct).toFixed(2)}%`:"", take=V&&V.v==="TAKE"?" · ✅ எடு":" · ⏳ check";
-    if(up) return {cls:" rmove"+(jk?" jk":""),html:`<span class="rmlab${jk?" jk":""}">${jk?"🎰 JACKPOT MOVE":"🟢 MOVING"} +${r.chg3m}% / 3 min · ₹${n2(r.ltp)}${sec}${take} — light எரியுற வரை hold</span>`};
-    return {cls:" rmove dn",html:`<span class="rmlab dn">🔴 CRASH MOVE${jk?" 🎰":""} · PE +${r.chg3m}% / 3 min · ₹${n2(r.ltp)}${sec}${take} — light எரியுற வரை hold</span>`}; }
+    if(up) return {cls:" rmove"+(jk?" jk":""),html:`<span class="rmlab${jk?" jk":""}">🎰 JACKPOT MOVE · ${esc(a.symbol||r.symbol||"")} +${r.chg3m}% / 3 min · ₹${n2(r.ltp)}${sec}${take} — light எரியுற வரை hold</span>`};
+    return {cls:" rmove dn",html:`<span class="rmlab dn">🚨 ${esc(a.symbol||r.symbol||"")} CRASH ALERT · PE +${r.chg3m}% / 3 min · ₹${n2(r.ltp)}${sec}${take} — light எரியுற வரை hold</span>`}; }
   if(r&&RM_SEEN[k]) return {cls:"",html:`<span class="rmlab slow">🟡 வேகம் குறையுது (+${r.chg3m}%/3m) — SL tight பண்ணுங்க</span>`};
   if(RM_SEEN[k]&&now-RM_SEEN[k]<600000) return {cls:"",html:`<span class="rmlab slow">⚪ move slow ஆச்சு — exit / SL tight (${Math.round((now-RM_SEEN[k])/60000)} நிமிஷம் முன் நின்னது)</span>`};
   return {cls:"",html:""}; }
@@ -7001,7 +7003,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v237";
+const APPV="v238";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
