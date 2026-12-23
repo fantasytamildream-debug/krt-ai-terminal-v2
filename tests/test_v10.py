@@ -38,7 +38,7 @@ def test_rate_error_backoff_escalates(monkeypatch):
 
 
 def test_swing_off():
-    assert FS.SWING_ON is False
+    assert FS.SWING_ON is True          # v241: swing back on (14:30–15:25 window)
 
 
 def test_history_summary_has_new_kinds(monkeypatch):

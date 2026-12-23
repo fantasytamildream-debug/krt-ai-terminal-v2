@@ -903,7 +903,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v241"
+APP_VERSION = "v242"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -8050,8 +8050,10 @@ def rise_jackpot(d, day, hm, mo):
         if (r.get("exch") or "") != "MCX" and not mo:
             continue
         rid = f"{r.get('symbol')}|{r.get('side')}|{r.get('strike')}"
-        if _observed(r.get("exch"), r.get("token")) != r.get("ltp"):
+        _px = _observed(r.get("exch"), r.get("token"))
+        if not _px:                       # v242: fresh quote needed, exact old price not required
             continue
+        r = dict(r, ltp=_px)
         why = []
         fe = r.get("from_entry") or 0
         if fe > RJ_CFG["late"]:
@@ -10201,8 +10203,17 @@ def _top_safe():
     if not snap or TCC.get("day")!=str(t.date()) or time.time()-TCC["t"]>15:
         return {"rows":[],"checked":0,"pending":True}
     nse,mcx=market_open(t) and t.strftime("%H:%M")<"15:30",CM.mcx_open(t)
-    rows=[r for r in snap["rows"] if (mcx if r["exch"]=="MCX" else nse)
-          and _observed(r["exch"],r["token"])==r["ltp"]]
+    # v242: a moving premium must stay on screen — use the latest fresh quote, do not demand
+    # the exact price seen when the snapshot was built (that dropped every fast mover).
+    rows=[]
+    for r in snap["rows"]:
+        if not (mcx if r["exch"]=="MCX" else nse):
+            continue
+        p=_observed(r["exch"],r["token"])
+        if not p or not (p>(r.get("sl") or 0)) or (r.get("targets") and p>=r["targets"][0]):
+            continue
+        e=r.get("entry") or p
+        rows.append(dict(r,ltp=p,fe=round((p/e-1)*100,1)))
     return dict(snap,rows=rows)
 
 
@@ -10243,12 +10254,18 @@ def rising_live():
     mcx=bool(commodity["open"])
     moves,events=MW.tape(now) if mcx else ({},[])
     def current(r):
-        return bool((mcx if r.get("exch")=="MCX" else nse)
-                    and _observed(r.get("exch"),r.get("token"))==FF.price(r.get("ltp")))
+        return bool((mcx if r.get("exch")=="MCX" else nse) and _observed(r.get("exch"),r.get("token")))
+    def now_px(rows):
+        # v242: keep moving rows, show the latest fresh premium (was: exact-equal price → fast movers vanished)
+        out=[]
+        for r in rows:
+            if current(r):
+                out.append(dict(r,ltp=_observed(r.get("exch"),r.get("token"))))
+        return out
     for name in ("best","watch"):
-        flow[name]=[r for r in flow[name] if current(r)]
+        flow[name]=now_px(flow[name])
     return dict(version=APP_VERSION,configured=bool(angel_configured()),time=now.strftime("%H:%M:%S"),age=age,info=info,active=nse,
-                live=[r for r in R["live"] if current(r)] if fresh else [],alerts=len(R["alerts"]),radar=alert,
+                live=now_px(R["live"]) if fresh else [],alerts=len(R["alerts"]),radar=alert,
                 atm=watch if fresh else [],events=events+list(mv.get("events") or []),mcx=dict(commodity,moves=moves,eod=CM.CFG["eod"],last_entry=CM.CFG["last_entry"]),
                 movers={k:mv.get(k) for k in ("up", "dn", "crash", "surge", "n", "asof")},
                 flow=flow, checked=checked and st.get("flowset") is not None, health=FAST_HEALTH,

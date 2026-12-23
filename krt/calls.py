@@ -421,9 +421,10 @@ HIGHWIN = {"win": 60, "n": 5}
 
 
 def high_win(src):
-    """A positive recent paper result is required for the high-win badge."""
+    """v240/v242 (user): 🏅 HIGH-WIN strategies are ALWAYS ON — last-30-call win ≥ 60 % (5+ calls). Never removed / paused / hidden.
+    A high-win strategy that is still losing money keeps coming, but carries a warning (no 🔥, rating capped)."""
     m = (PROVEN.get("recent") or {}).get(src) or {}
-    return bool(m.get("n",0)>=HIGHWIN["n"] and (m.get("win") or 0)>=HIGHWIN["win"] and (m.get("net") or 0)>0)
+    return bool(m.get("n",0)>=HIGHWIN["n"] and (m.get("win") or 0)>=HIGHWIN["win"])
 
 
 def best_gate(c, d, now):
@@ -437,6 +438,9 @@ def best_gate(c, d, now):
     tr = (PROVEN.get("tiers") or {}).get(src) or {}
     if high_win(src):
         c["star"] = c["highwin"] = True
+        m_ = (PROVEN.get("recent") or {}).get(src) or {}
+        if (m_.get("net") or 0) < 0:
+            c.setdefault("risk_warn", []).append(f"⚠ {src}: {m_.get('win')}% win but ₹{m_.get('net'):,} over its last {m_.get('n')} calls — wins small, losses big. 1 lot, SL first")
         tr = dict(tr, tier="STAR")
     if tr.get("tier") == "RETIRED" and "Q_RETIRED" in UNLOCK:     # v166: no strategy locked — warning, agents judge
         c.setdefault("risk_warn", []).append(f"⚠ {src}: {tr['win']}% win, ₹{tr['net']:,} over {tr['n']} calls (was removed — unlocked, small size)")

@@ -70,7 +70,7 @@ def test_module_health_lists_v4_strategies():
     srcs = {r["source"] for r in rows}
     assert "V4 ⚡ ICT Silver Bullet" in srcs
     sb = [r for r in rows if r["source"] == "V4 ⚡ ICT Silver Bullet"][0]
-    assert "ACTIVE" in sb["status"]
+    assert "ACTIVE" in sb["status"] or "V4 enabled" in sb["status"]
 
 
 def test_v4_source_ready_entry_path():

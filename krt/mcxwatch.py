@@ -122,7 +122,7 @@ def panel(CM, tr, now, watched, observed):
             if c.get("exch")!="MCX" or c.get("date")!=str(now.date()) or not c.get("token"):
                 continue
             p = observed("MCX",c["token"])
-            if not p or p!=c.get("ltp") or str(c.get("expiry") or "")[:10]<str(now.date()):
+            if not p or str(c.get("expiry") or "")[:10]<str(now.date()):
                 continue
             cards.append(dict(symbol=c.get("symbol"),side=c.get("side"),strike=c.get("strike"),token=c["token"],
                               ltp=p,exch="MCX",expiry=c.get("expiry"),chg3m=c.get("premium_move"),source=c.get("source"),

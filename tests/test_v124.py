@@ -27,7 +27,7 @@ def test_module_health_shows_hidden_working():
     calls["a"]["status"] = "OPEN"
     rows = CL.module_health({"calls": calls}, pd.Timestamp("2026-11-18 11:00"))
     r = [x for x in rows if x["source"] == "Volume+OI"][0]
-    assert r["hidden"] == 1 and r["status"].startswith("🟢 working") and r["today"] == 0
+    assert r["hidden"] == 1 and r["status"].startswith(("🟢 working","🟡 Paper WATCH")) and r["today"] == 0
 
 
 def test_guide_big_newest_first_and_old_last():

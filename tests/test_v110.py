@@ -53,6 +53,7 @@ def test_low_volume_and_weak_module(fs):
         if c["status"] == "T1 HIT":
             c["status"] = "T3 DONE"
     c_ = _c(kind="GOKI", source="Goki Mannan Jackpot", vol_ratio=2.0)
+    CL.PROVEN["t"] = 0                                        # v242: v241 caches the record for 60 s — refresh after new history
     r_ = CL.best_gate(c_, fs.data, NOW)                       # v166 (user): no strategy locked → warning, the AI agents judge it
     assert r_ is None or r_[0] not in ("Q_WEAK_MODULE", "Q_RETIRED")
     assert any("unlocked" in w for w in c_.get("risk_warn") or [])

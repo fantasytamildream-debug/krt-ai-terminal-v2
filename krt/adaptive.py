@@ -283,7 +283,7 @@ def publish(report):
 def panel(day, fresh, observed):
     feed = FEED
     same = feed.get("day")==day and time.monotonic() - feed.get("published", -1000)<22
-    rows = [r for r in feed.get("rows",[]) if observed(r["exch"],r["token"]) == r["ltp"]] if fresh and same else []
+    rows = [dict(r,ltp=observed(r["exch"],r["token"])) for r in feed.get("rows",[]) if observed(r["exch"],r["token"])] if fresh and same else []
     return dict(summary=current().get("header"), day=day, paper=rows, guard=feed.get("guard") if same else None,
                 clock=feed.get("clock") if same else None)
 

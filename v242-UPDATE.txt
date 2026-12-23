@@ -1,0 +1,8 @@
+KRT v242 (built on v241)
+- FIX: Rising NOW top cards, live rising rows, Spider flow best/watch, MCX premium cards and adaptive rows were dropped
+  whenever the premium moved after the snapshot (exact-price filter). Moving premiums = the jackpot / crash cards, so
+  lights and calls vanished. Now: fresh quote (<=22 s) required, latest price shown; SL broken / T1 hit still dropped.
+- FIX: Rising jackpot -> Spider call had the same exact-price block (also in v240).
+- Page/server version mismatch no longer blanks Rising; it shows a warning line instead.
+- High-win (>=60% win, 5+ calls) strategies stay ALWAYS ON again (v241 hid them when net P/L < 0); they carry a warning.
+- Tests: test_v242.py + old tests updated to v241 rules. Paper first. No auto orders.

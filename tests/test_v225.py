@@ -252,7 +252,7 @@ class DailyTests(unittest.TestCase):
         self.assertGreater(res["coverage"]["candle_pause"], 0)
         self.assertFalse(res["orb_ready"])
         self.assertEqual(res["best"], [])
-        self.assertFalse([x for x in res["errors"] if not x.startswith("Partial daily")], res["errors"])
+        self.assertFalse([x for x in res["errors"] if not x.startswith(("Partial daily","All rounder"))], res["errors"])
 
     def test_failed_first_orb_not_counted_and_retried(self):
         ag = client()

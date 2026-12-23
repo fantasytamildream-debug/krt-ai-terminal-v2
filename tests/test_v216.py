@@ -58,8 +58,17 @@ def _R(price=100.0, live=True):
             "bear": {"zone": zb, "entry": [103.0, 104.0], "sl": 104.5, "targets": [100.0, 98.0, 96.0], "status": "WAITING", "why": "", "confirm": "MSS"}}
 
 
+def _live(monkeypatch):
+    """v242: v241 intel_live needs a fresh, stamped tick inside market hours."""
+    t0 = pd.Timestamp("2026-12-21 10:58:00")
+    monkeypatch.setattr(S.FF, "clock", lambda: t0)
+    monkeypatch.setattr(S, "market_open", lambda t: True)
+    return str(t0)
+
+
 def test_intel_live_wait_far_and_take_at_zone(monkeypatch):
-    monkeypatch.setitem(S.TICK, "items", {"NIFTY": {"ltp": 101.0}})
+    st = _live(monkeypatch)
+    monkeypatch.setitem(S.TICK, "items", {"NIFTY": {"ltp": 101.0, "stamp": st}})
     monkeypatch.setattr(S, "pat_option_plan", lambda *a, **k: {"expiry": "2026-12-30", "sel": {"ltp": 50.0, "delta": 0.5, "strike": 101, "lot": 75}})
     R = S.intel_live(_R(), "NIFTY", {"fno": []})
     bull = next(c for c in R["calls"] if c["side"] == "BULL")
@@ -69,7 +78,7 @@ def test_intel_live_wait_far_and_take_at_zone(monkeypatch):
     assert bear["verdict"].startswith("❌")                                       # against the HTF
     R2 = _R()
     R2["bull"]["status"] = "CONFIRMED"
-    monkeypatch.setitem(S.TICK, "items", {"NIFTY": {"ltp": 98.6}})
+    monkeypatch.setitem(S.TICK, "items", {"NIFTY": {"ltp": 98.6, "stamp": st}})
     c = next(c for c in S.intel_live(R2, "NIFTY", {"fno": []})["calls"] if c["side"] == "BULL")
     assert c["verdict"].startswith("✅") and c["option"]["entry"][0] <= 50 <= c["option"]["entry"][1] * 1.0001 + 1
     t = S.intel_telegram(S.intel_live(R2, "NIFTY", {"fno": []}))
@@ -77,7 +86,8 @@ def test_intel_live_wait_far_and_take_at_zone(monkeypatch):
 
 
 def test_intel_live_sl_broken(monkeypatch):
-    monkeypatch.setitem(S.TICK, "items", {"NIFTY": {"ltp": 97.0}})
+    st = _live(monkeypatch)
+    monkeypatch.setitem(S.TICK, "items", {"NIFTY": {"ltp": 97.0, "stamp": st}})
     monkeypatch.setattr(S, "pat_option_plan", lambda *a, **k: {})
     c = next(c for c in S.intel_live(_R(), "NIFTY", {"fno": []})["calls"] if c["side"] == "BULL")
     assert "DON'T" in c["verdict"]

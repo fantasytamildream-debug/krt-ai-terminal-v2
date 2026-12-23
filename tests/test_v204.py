@@ -5,7 +5,9 @@ def test_rise_ctx_sector_live(monkeypatch):
     from krt import fullscan as FSm
     monkeypatch.setitem(FSm.C, "live_q", {"SUNPHARMA": {"pct": 2.5}, "CIPLA": {"pct": 0.8}, "DRREDDY": {"pct": -0.2},
                                           "PGEL": {"pct": -1.2}, "DIXON": {"pct": -0.9}, "AMBER": {"pct": -0.5}})
-    monkeypatch.setitem(S.TICK, "items", {"NIFTY": {"pct": 0.28}})
+    monkeypatch.setattr(S, "market_open", lambda t: True)          # v242: v241 needs a fresh, stamped book
+    monkeypatch.setitem(FSm.C, "rising_spot", (S.FF.clock(), FSm.C["live_q"]))
+    monkeypatch.setitem(S.TICK, "items", {"NIFTY": {"pct": 0.28, "stamp": str(S.FF.clock())}})
     X = S.rise_ctx(["SUNPHARMA", "PGEL", "NIFTY"])
     assert X["symsec"]["PGEL"] == "Consumption" and X["sec"]["Consumption"]["pct"] < 0
     assert X["sec"]["Pharma"]["up"] == 2 and X["sec"]["Pharma"]["n"] == 3
@@ -59,6 +61,8 @@ def test_sector_surge(monkeypatch):
     S.SECH.update(day=None, h={}, seen={})
     q = {"SUNPHARMA": {"pct": 0.1}, "CIPLA": {"pct": 0.1}, "TCS": {"pct": 0.1}, "INFY": {"pct": 0.1}}
     monkeypatch.setitem(FSm.C, "live_q", q)
+    monkeypatch.setattr(S, "market_open", lambda t: True)
+    monkeypatch.setitem(FSm.C, "rising_spot", (S.FF.clock(), q))
     S.rise_ctx([])
     clock[0] += 600
     q["SUNPHARMA"]["pct"], q["CIPLA"]["pct"] = 0.9, 0.7

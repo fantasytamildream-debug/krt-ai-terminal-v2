@@ -40,7 +40,7 @@ def test_elite_off_when_30d_negative_and_desk_skip_ignored():
     calls = [C("V4 🥇 CQSMC PRO", tm="11:30", date="2026-12-10", status="SL HIT", pnl_lot=-2000) for _ in range(8)]
     calls += [C("👑 Money Machine", "TCS", date="2026-12-10", status="T3 DONE", pnl_lot=3000, desk={"verdict": "SKIP"})]
     e = SP.elite_sources(calls, [], day)
-    assert e["V4 🥇 CQSMC PRO — 11:00–13:00"]["off"] is True
+    assert e["V4 🥇 CQSMC PRO — 11:00–13:00"].get("review") is True     # v241: review flag, not off
     assert e["👑 Money Machine"]["n"] == 0                     # desk-SKIP calls never count
 
 
@@ -109,8 +109,8 @@ def test_heavy_scans_throttled():
 
 
 def test_wiring():
-    assert 'APP_VERSION = "v1' in SRC
+    assert 'APP_VERSION = "v' in SRC
     for f in ("def heavy_scans", "HIX[\"card\"]) > 40", "def _sector_check", "trail=True", "SPIDER_V198", '"only_wl": True', "T2 then SL→T1"):
         assert f in SRC, f
-    for f in ("பழைய record", "winning list (${E.length} rules)", "T1 ≥ ₹2,500 · T1 → SL entry · T2 → SL T1", 'APPV="v1'):
+    for f in ("பழைய record", "winning list (${E.length} rules)", "T1 ≥ ₹2,500 · T1 → SL entry · T2 → SL T1", 'APPV="v'):
         assert f in HTML, f

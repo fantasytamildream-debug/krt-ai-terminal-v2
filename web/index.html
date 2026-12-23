@@ -5952,7 +5952,7 @@ async function rnFetch(){
   try{
     const res=await fetch("/api/rising-live",{cache:"no-store",signal:ctl.signal});
     let j=await res.json(); if(!res.ok||!j||j.ok===false) throw Error("feed");
-    if(j.version!==APPV){ RN_TIME=0; RN_DATA=null; rnRefresh(); rnInfo(j); return; }
+    if(j.version!==APPV){ rnInfo(j); }   // v242: warn but keep showing Rising (blank screen hid every call)
     if(j.configured===false)j={version:j.version,configured:false,time:j.time,info:{},top:{rows:[]},active:false,checked:false};
     RN_DATA=j; RN_TIME=Date.now(); rnRefresh(); if($("rnNotice"))rnInfo({...j,built:true});rnAlert(j); rnPing(j.adapt);
     if(RN_PANEL==="review"&&j.adapt?.summary?.time!==RN_REPORT?.summary?.time) rnReview();
@@ -7156,7 +7156,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v241";
+const APPV="v242";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
