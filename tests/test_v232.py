@@ -20,6 +20,8 @@ class _Ag:
 
 def test_quote_fallback_when_live_feeds_are_empty(monkeypatch):
     S.FAQ.clear()
+    import pandas as pd
+    monkeypatch.setattr(S.FF,"clock",lambda:pd.Timestamp("2026-12-22 15:30:01"))
     _Ag.calls = 0
     monkeypatch.setattr(S, "_fa_live", lambda sym: None)
     monkeypatch.setattr(S, "angel_configured", lambda: True)

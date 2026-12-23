@@ -80,14 +80,12 @@ def settings():
                     s[k] = v
     except Exception:
         pass
-    # Bring existing index and scanner selections forward once. Future saves retain explicit choices.
-    if not s.get("monitor_v226"):
+    # Activate all scanners on upgrade. A later explicit settings save takes precedence.
+    if not s.get("monitor_v241"):
         for group in ("indices", "strategies"):
             s[group] = dict(DEFAULT[group])
-        s["monitor_v226"] = True
-    s["auto_trading"] = False          # இந்த app order போடாது — எப்போதும் OFF
-    s["strategies"]["SILVER"] = True   # v120: ⚡ ICT Silver Bullet always active (user request)
-    s["strategies"]["GAMMA"] = True
+        s["monitor_v226"] = s["monitor_v241"] = True
+    s["auto_trading"] = False
     return s
 
 

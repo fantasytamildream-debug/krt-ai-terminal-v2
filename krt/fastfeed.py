@@ -76,16 +76,26 @@ def atm(mv, options, day, cap=24):
 
 
 def batch(items, turn, limit=50):
-    """Keep MCX ATM pairs and leaders current, rotate remaining slots."""
-    if len(items) <= limit:
+    """Reserve capacity for open strategies, both MCX sides and index/mover strikes.
+    The final rotating slice covers the whole pool, even under sustained load.
+    """
+    if limit<=0:
+        return []
+    if len(items)<=limit:
         return list(items)
-    leaders = [k for k, v in items.items() if v.get("mover") or "Index ATM" in str(v.get("source"))][:limit//2]
-    mcx = [k for k,v in items.items() if v.get("mcx_watch")][:24]   # v233: ATM + OTM, 6 commodities × CE/PE
-    leaders = list(dict.fromkeys(mcx + leaders))[:limit-1]
-    rest = [k for k in items if k not in leaders]
-    count = limit - len(leaders)
-    pos = (turn * count) % len(rest)
-    return leaders + (rest[pos:] + rest[:pos])[:count]
+    keys=list(items)
+    def take(group, size):
+        if not group or not size:
+            return []
+        pos=(turn*size)%len(group)
+        return (group[pos:]+group[:pos])[:size]
+    live=[k for k,v in items.items() if v.get("priority") or v.get("quote_only")]
+    com=[k for k,v in items.items() if v.get("mcx_watch")]
+    leaders=[k for k,v in items.items() if v.get("mover") or "Index ATM" in str(v.get("source"))]
+    reserve=take(live,limit*3//10)+take(com,limit*3//10)+take(leaders,limit//5)
+    reserve=list(dict.fromkeys(reserve))
+    start=turn*max(1,limit-len(reserve))%len(keys)
+    return list(dict.fromkeys(reserve+keys[start:]+keys[:start]))[:limit]
 
 
 def closed(df, now):

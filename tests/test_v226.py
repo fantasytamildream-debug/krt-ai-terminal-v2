@@ -35,6 +35,7 @@ def unit(*funcs, **overrides):
                BS={"seen":set(),"day":None}, BSA={"seen":set(),"day":None}, FR={"day":None}, APC={}, PJ={},
                _track_prem=lambda *a,**kw:False, _agent_doc=lambda:[], best_context=lambda r:{},
                _observed=lambda ex,tk:100., _sector_check=lambda *a:(True,"yes"))
+    env.update(APP_VERSION="v241",goki_alerts=lambda t:[],_goki_safe=lambda t:[],_top_safe=lambda:{"rows":[]})
     env.update(overrides)
     exec(compile(code,"server.py","exec"),env)
     return SimpleNamespace(**env)

@@ -334,10 +334,9 @@ PROVEN = {"t": 0, "set": set(), "rows": {}}
 
 
 def proven_sources(d, now_ts=None):
-    """✅ நிரூபிச்ச modules (15+ முடிந்த calls · net லாபம் · profit factor ≥1.5) — 30 நிமிடம் cache. இவை weak modules-ஓட
-    day-max / duplicate gate-ல் block ஆகாது (சொந்த lane: அதே module-க்குள் dup + நாளைக்கு max 8)."""
+    """Refresh once a minute, including when no strategy currently qualifies."""
     import time as _t
-    if _t.time() - PROVEN["t"] < 1800 and PROVEN["set"]:
+    if _t.time() - PROVEN["t"] < 60 and PROVEN.get("recent") is not None:
         return PROVEN["set"]
     st = {}
     for x in (d.get("calls") or {}).values():
@@ -422,10 +421,9 @@ HIGHWIN = {"win": 60, "n": 5}
 
 
 def high_win(src):
-    """v240 (user): 🏅 HIGH-WIN strategies are ALWAYS ON — last-30-call win ≥ 60 % (5+ calls). Never removed / paused / hidden by the
-    quality filter. A high-win strategy that is still losing money overall keeps coming, but its call carries a warning (not a 🔥)."""
+    """A positive recent paper result is required for the high-win badge."""
     m = (PROVEN.get("recent") or {}).get(src) or {}
-    return bool(m.get("n", 0) >= HIGHWIN["n"] and (m.get("win") or 0) >= HIGHWIN["win"])
+    return bool(m.get("n",0)>=HIGHWIN["n"] and (m.get("win") or 0)>=HIGHWIN["win"] and (m.get("net") or 0)>0)
 
 
 def best_gate(c, d, now):
@@ -437,17 +435,15 @@ def best_gate(c, d, now):
     proven_sources(d)
     src = c.get("source") or c["kind"]
     tr = (PROVEN.get("tiers") or {}).get(src) or {}
-    if high_win(src):                            # v240: always on — skips removed / weak / low-volume / stock-PE / side checks
-        m_ = (PROVEN.get("recent") or {}).get(src) or {}
+    if high_win(src):
         c["star"] = c["highwin"] = True
-        if (m_.get("net") or 0) < 0:
-            c.setdefault("risk_warn", []).append(f"⚠ {src}: {m_.get('win')}% win but ₹{m_.get('net'):,} over its last {m_.get('n')} calls — wins small, losses big. 1 lot, SL first")
-        tr = dict(tr, tier="STAR") if tr.get("tier") == "RETIRED" else tr
+        tr = dict(tr, tier="STAR")
     if tr.get("tier") == "RETIRED" and "Q_RETIRED" in UNLOCK:     # v166: no strategy locked — warning, agents judge
         c.setdefault("risk_warn", []).append(f"⚠ {src}: {tr['win']}% win, ₹{tr['net']:,} over {tr['n']} calls (was removed — unlocked, small size)")
     elif tr.get("tier") == "RETIRED":            # v125: worst strategies removed (still tracked silently so they can come back)
         return ("Q_RETIRED", f"{src} removed — {tr['win']}% win, ₹{tr['net']:,} over {tr['n']} calls, still losing recently")
-    star = tr.get("tier") == "STAR" or high_win(src)          # v240: high-win strategies are treated as star
+    star = high_win(src) or (tr.get("tier") == "STAR" and
+                              ((PROVEN.get("recent") or {}).get(src,{}).get("net") or 0)>=0)
     c["star"] = star
     m = (PROVEN.get("recent") or {}).get(src)      # v124: recent form (shown + hidden), not all-time
     pf_ = (m["w"] / m["l"]) if m and m["l"] else 9
@@ -1103,7 +1099,13 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
             return None            # Market closed → புது live call இல்லை
         intra_ = not c.get("hold_until")
         for x in calls.values():   # ஒரே contract ஒரே நாள் வேறு setup-லும் வந்தா → புது call இல்லை, source சேர்த்து ஒரே call
-            if x["date"] == c["date"] and x["contract"] == c["contract"] and (not x.get("hold_until")) == intra_ and x["kind"] not in ("MACHINE", "PICK") and c["kind"] not in ("MACHINE", "PICK"):
+            if (x["date"] == c["date"] and x["contract"] == c["contract"]
+                    and (x.get("exch") or "NFO") == (c.get("exch") or "NFO")
+                    and (not x.get("hold_until")) == intra_
+                    and x["kind"] not in ("MACHINE","PICK") and c["kind"] not in ("MACHINE","PICK")):
+                # Keep an earlier filtered copy from swallowing a later valid signal.
+                if x.get("shadow") and not c.get("shadow") and x["id"]!=c["id"]:
+                    continue
                 srcs = x.setdefault("sources", [x.get("source") or x["kind"]])
                 if c["source"] not in srcs:
                     srcs.append(c["source"])
@@ -1146,8 +1148,8 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
         if bk_:      # v149 (user): never stop calls — the brake is now a warning + ranking penalty, the call still comes
             c["brake"] = bk_[1]
             c.setdefault("risk_warn", []).append("⚠ " + bk_[1])
-        if (not c.get("shadow") and c["grade"] == "A" and c["source"] in PULLBACK_SRC and not c.get("hold_until") and _qcfg()["pullback"] and c.get("ul_price")
-                and d.get("edge", {}).get(c["source"]) != "NEGATIVE"):
+        if (not c.get("shadow") and c["grade"] == "A" and c["source"] in PULLBACK_SRC
+                and not c.get("hold_until") and _qcfg()["pullback"] and c.get("ul_price")):
             try:
                 from .instruments import _MEM
                 ul_tok = ((_MEM.get("data") or {}).get("eq") or {}).get(c["symbol"])
@@ -1163,22 +1165,16 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
                                                         "hi": c["ul_price"], "lo": c["ul_price"], "pulled": False}
                 changed = True
                 return None
-        if d.get("edge", {}).get(c["source"]) == "NEGATIVE" and (load_settings().get("auto_pause_negative", False)) and not high_win(c["source"]):
-            c["shadow"] = True       # 20+ closed calls-ல் சராசரி நஷ்டம் → ⏸ PAUSED: paper-ல் மட்டும் track, main list-ல் இல்லை
-            _reject(c["date"], c["kind"], c["source"], c, {"contract": c["contract"]}, "PAUSED_NEGATIVE_EDGE", now)
+        if (d.get("edge") or {}).get(c["source"])=="NEGATIVE" and not high_win(c["source"]):
+            c.setdefault("risk_warn",[]).append("Negative past P/L · paper review")
+            c["review_negative"]=True
         if c["id"] not in calls:
             calls[c["id"]] = c
             changed = True
             return None if c.get("shadow") else c["id"]
 
-    if not load_settings().get("auto_pause_negative", False):     # V3.2: hide ஆன calls மீண்டும் main list-க்கு
-        for x in calls.values():
-            if x.get("shadow") and x.get("variant") != "IMMEDIATE":
-                codes_ = x.get("qcodes") or []
-                hard_ = {"TIME_OPEN_NOISE", "AFTER_2PM", "COUNTER_TREND", "RANGE_DAY"}
-                x.update(shadow=False, variant=None, grade=("A" if not codes_ else "C" if any(k in hard_ for k in codes_) else "B"),
-                         qtext=[QCODE_TXT.get(k, k) for k in codes_])
-                changed = True
+    # Never change historical, duplicate or risk-filtered rows on an ordinary scan.
+    # A loss record changes the review label of new signals, not scanner availability.
     # பழைய duplicate calls-ஐ ஒன்றாக்கு (ஒரே நாள் · ஒரே contract · intraday/holding ஒன்று)
     seen_ = {}
     for cid_ in sorted(calls, key=lambda k: (calls[k]["date"], calls[k]["time"])):
@@ -1225,10 +1221,9 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
             if flag.get(f"jackpot_{side}"):
                 continue
             c = [r for r in best if r["side"] == side and r.get("stars", 0) >= 4 and not r.get("low_rr")
-                 and ((r.get("option") or {}).get("plan") or {}).get("risk_ok")
-                 and d.get("edge", {}).get("Breakout/Breakdown") != "NEGATIVE"]
+                 and ((r.get("option") or {}).get("plan") or {}).get("risk_ok")]
             if c:
-                cid = add(_new("JACKPOT", "Breakout/Breakdown", c[0], c[0]["option"], now, day))
+                cid = add(_new("JACKPOT", "Best setup", c[0], c[0]["option"], now, day))
                 if cid:
                     flag[f"jackpot_{side}"] = cid
         for r in best:
@@ -1620,7 +1615,7 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
     pend_list = [{"symbol": v["call"]["symbol"], "side": v["call"]["side"], "contract": v["call"]["contract"], "source": v["call"]["source"],
                   "since": str(v["created"])[11:16], "pulled": v["pulled"], "sig_ul": v["sig_ul"]} for v in (d.get("pending") or {}).values()]
     return {"ab": ab, "pending": pend_list, "validation": valid, "rejected_today": list(reversed(SKIPPED["log"])) if SKIPPED["day"] == day else [],
-            "paused_today": paused_today, "paused_sources": sorted(k for k, v in (d.get("edge") or {}).items() if v == "NEGATIVE"),
+            "paused_today": paused_today, "paused_sources": [],
             "skipped_today": SKIPPED["n"] if SKIPPED["day"] == day else 0, "segments": segments, "best_setup": seg_rank[:3], "today": today, "rows": today, "jackpot": [c for c in allc if c["kind"] == "JACKPOT"][:40],
             "jackpot_today": [c for c in today if c["kind"] == "JACKPOT"],
             "swing_open": [c for c in allc if c.get("hold_until") and c["status"] in OPEN],
@@ -2011,11 +2006,15 @@ def add_gu_classic(c0, ev, now, K, lite=False):
 PAUSED_SRC = set()
 
 
-def module_health(d, now):
+def module_health(d, now, runs=None):
     """🩺 ஒவ்வொரு module-ம் வேலை செய்யுதா: கடைசி call · இன்று calls · இன்று reject ஆனது (எந்த gate) · நிலை."""
     import collections
+    from .rising241 import GAMMA
     day = str(now.date())
-    calls = [x for x in (d.get("calls") or {}).values() if x.get("kind") != "PICK"]
+    runs = runs or {}
+    calls = [x for x in (d.get("calls") or {}).values()
+             if x.get("kind")!="PICK" and x.get("status")!="VOID" and not _is_dup_shadow(x)]
+    joined = collections.Counter()
     last, today, hid, hid_pl, hid_why = {}, collections.Counter(), collections.Counter(), collections.Counter(), {}
     for x in calls:
         src = x.get("source") or x["kind"]
@@ -2030,10 +2029,11 @@ def module_health(d, now):
                     hid_why.setdefault(src, x.get("shadow_why"))
             else:
                 today[src] += 1
-    try:
-        from .ai import RETIRED as _RET
-    except Exception:
-        _RET = {}
+        for other in set(x.get("sources") or []) - {src}:
+            if other:
+                last[other] = max(k,last.get(other,""))
+                if x["date"] == day:
+                    joined[other] += 1
     recent = recent_form(d)
     tiers = strategy_tiers(d, recent)
     rej = collections.defaultdict(collections.Counter)
@@ -2041,26 +2041,31 @@ def module_health(d, now):
         for r in SKIPPED["log"]:
             rej[r.get("source") or r.get("kind")][r["code"]] += 1
     pv = proven_sources(d)
-    try:
-        from .ai import STATE as _AST
-        PAUSED_SRC.clear()
-        PAUSED_SRC.update(m for m, x in ((_AST.get("opt") or {}).get("mods") or {}).items() if x.get("paused"))
-    except Exception:
-        pass
     rows = []
-    for src in set(last) | set(rej):
+    for src in set(last) | set(rej) | set(runs) | set(GAMMA):
         lk = last.get(src, "")
         days = (pd.Timestamp(day) - pd.Timestamp(lk[:10])).days if lk else None
         rc = rej.get(src) or collections.Counter()
-        paused = src in PAUSED_SRC
         tr_ = tiers.get(src) or {}
-        st = (f"⚫ removed — {tr_['win']}% win, ₹{tr_['net']:,} over {tr_['n']} calls (tracked silently)" if tr_.get("tier") == "RETIRED" else
-              ("⭐ " if tr_.get("tier") == "STAR" else "") + "🟢 வேலை செய்யுது" if today[src] else
-              f"🟢 working — {hid[src]} signal(s) today, hidden ({(hid_why.get(src) or 'filter')[:70]}) · today ₹{hid_pl[src]:+,.0f}" if hid[src] else
-              f"⚫ retired — {_RET[src]}" if src in _RET else "⏸ Auto-paused (நஷ்டம் தரும் module — shadow-ல் test ஆகுது, லாபம் வந்தா தானா resume)" if paused else
-              "🟡 signal வருது, gate block" if rc else
-              "🔴 3+ நாள் call இல்லை" if days is not None and days >= 3 else "⚪ இன்று signal இல்லை")
         rf = recent.get(src) or {}
+        if today[src]:
+            st="🟢 இன்று call பதிவு"
+        elif hid[src]:
+            st=f"🟡 Paper WATCH · {hid_why.get(src) or 'quality filter'}"
+        elif joined[src]:
+            st="🟢 மற்றொரு signal உடன் இணைந்தது"
+        elif rc:
+            st="🟡 Filter · "+rc.most_common(1)[0][0]
+        else:
+            st="⚪ இன்று தனி signal இல்லை"
+        if joined[src]:
+            st+=f" · merged {joined[src]}"
+        if runs.get(src):
+            st+=" · "+runs[src]
+        if rf.get("n",0)>=5 and (rf.get("win") or 0)>=60 and rf.get("net",0)>0:
+            st+=" · 🏅 high-win"
+        elif rf.get("net",0)<0 or (tr_.get("tier")=="RETIRED" and not rf):
+            st+=" · ⚠ negative P/L"
         rows.append({"source": src, "last": lk, "days": days, "today": today[src], "hidden": hid[src], "hidden_pl": round(hid_pl[src]),
                      "recent": f"last {rf['n']}: {rf['win']}% win · ₹{rf['net']:+,}" if rf else None, "rejects": sum(rc.values()),
                      "top": [f"{k} ×{v}" for k, v in rc.most_common(2)], "status": st, "proven": src in pv})
@@ -2080,9 +2085,10 @@ def module_health(d, now):
                 for r in rows:
                     if r["source"] == src:
                         r["v4"] = info
+                        r["status"] += " · V4 OFF" if not on else " · "+info
                 continue
             rows.append({"source": src, "last": last.get(src, ""), "days": None, "today": today[src], "rejects": 0, "top": [],
-                         "status": ("⚪ ACTIVE · watching — " if on else "⛔ OFF in V4 settings — ") + info, "proven": src in pv, "v4": info})
+                         "status": ("⚪ V4 enabled · " if on else "⛔ OFF in V4 settings · ") + info, "proven": src in pv, "v4": info})
     except Exception:
         pass
     rows.sort(key=lambda r: ({"🔴": 0, "🟡": 1, "⏸": 2, "⚪": 3, "🟢": 4}.get(r["status"][:1], 5), r["source"]))

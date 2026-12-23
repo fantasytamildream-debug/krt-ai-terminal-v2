@@ -15,7 +15,7 @@ CFG = {
     "max_contracts": 20,
     "max_entries_day": 3,
     "stock_cooldown_min": 60,
-    "sl_pause_after": 2,         # இன்று 2 SL ஆனால் புது ENTRY நிறுத்து
+    "sl_pause_after": None,   # monitor continuously
     "max_spread_pct": 5.0,
     "min_value": 1e5,            # ₹ traded value
     "risk_cap": 2500,
@@ -64,7 +64,7 @@ def _f(x):
 
 
 def _fresh(q, now):
-    raw = (q or {}).get("exchFeedTime")
+    raw = (q or {}).get("exchFeedTime") or (q or {}).get("exchTradeTime")
     try:
         t = pd.to_datetime(raw, dayfirst=not str(raw)[:4].isdigit(), errors="coerce")
         if pd.isna(t):
@@ -522,7 +522,7 @@ def run(ag, inst, C, ltp_of, now, regime, sl_today=0):
         ST.update(day=day, sel={}, zones=[], contracts=[], signals={}, armed={}, entries=0, cool={}, sel_try=0)   # v136: sel_try reset daily
     ST["regime"] = regime
     slot = "13:15" if mins >= 13 * 60 + 15 else "09:20" if mins >= 9 * 60 + 20 else None
-    health = {"api_fail": 0, "stale": 0, "checked": 0}
+    health = {"api_fail": 0, "stale": 0, "checked": 0, "sl_today":sl_today}
     t_start = pd.Timestamp.now()
     if slot and needs_selection(now, len(C.get("bars") or {})):
         try:
@@ -595,8 +595,8 @@ def run(ag, inst, C, ltp_of, now, regime, sl_today=0):
                     block = "Duplicate exposure (மற்ற engine-ல் ஏற்கனவே ENTRY)"
                 elif ST["entries"] >= CFG["max_entries_day"]:
                     block = "இன்றைய max ENTRY (3) அடைந்தது"
-                elif sl_today >= CFG["sl_pause_after"]:
-                    block = "இன்று SL அதிகம் — cooldown"
+                # Keep evaluating after losing signals. Position, stop, cooldown and
+                # duplicate checks remain in force. Loss count is visible in diagnostics.
                 elif any(s_["side"] != c["side"] for s_ in same):
                     block = "முரண்பாடான CE/PE"
                 elif last and (now - pd.Timestamp(f"{day} {last}")).total_seconds() / 60 < CFG["stock_cooldown_min"]:

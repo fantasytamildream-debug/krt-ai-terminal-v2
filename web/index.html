@@ -275,7 +275,13 @@ body.pg-jackpot::before{box-shadow:inset 0 0 0 6px #22c55e,inset 0 0 140px rgba(
 .rmlab.off{background:#334155;font-weight:700;color:#cbd5e1}
 @keyframes rmvj{0%,100%{box-shadow:0 0 0 2px #14532d inset,0 0 0 4px #b45309,0 0 10px #14532d;background-color:rgba(20,83,45,.30)}50%{box-shadow:0 0 0 4px #16a34a inset,0 0 0 4px #facc15,0 0 30px #15803d;background-color:rgba(21,128,61,.62)}}
 .rmlab{display:block;margin:3px 0;padding:3px 8px;border-radius:8px;font-weight:900;font-size:13px;color:#fff;background:#15803d}
-.rmlab.jk{background:linear-gradient(90deg,#15803d,#b45309)}
+.rmlab.jk{background:#15803d}
+.rn226 .rmove .rmlab.dn{background:#b91c1c;color:white}
+.rn226 .rmove{color:#f1f5f9;overflow-wrap:anywhere}
+.rn226 .rmove .rmlab{line-height:1.55}
+.rn226 .rn-crash{color:#fff;background:#991b1b;border:1px solid #f87171;padding:6px 10px;border-radius:7px}
+.rn226 .rn-surge{color:#fff;background:#166534;border:1px solid #4ade80;padding:6px 10px;border-radius:7px}
+@media(prefers-reduced-motion:reduce){.rmove,.rmove *,.firefx{animation:none!important}}
 .rmlab.slow{background:#475569;font-weight:800}
 .rmlab.no{background:#14532d;opacity:.85;font-weight:700}
 #pgBanner{position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:9999;padding:8px 18px;border-radius:12px;font-weight:900;font-size:17px;color:#fff;box-shadow:0 6px 30px rgba(0,0,0,.6);display:none;cursor:pointer;max-width:94vw;text-align:center}
@@ -1407,7 +1413,7 @@ function renderFull(s){
       const rows=Object.entries(SG).map(([k,v])=>{const a=v.periods.all||{};return {k,calls:a.calls,closed:a.closed,win:a.win_rate,net:a.net,avg:a.closed?Math.round(a.net/a.calls):0,st:PS.includes(k)?"PAUSED":(a.closed>=20?(a.net>=0?"ACTIVE ✓":"LOSS"):"DATA "+a.closed+"/20")}}).sort((a,b)=>b.net-a.net);
       return `<h2 class="sec">🩺 Strategy health — எந்த setup வேலை செய்யுது</h2><div class="hint">எந்த setup-ம் pause ஆகாது — எல்லா calls-ம் வரும். 20+ closed calls-ல் சராசரி நஷ்டம் உள்ள setup-க்கு <b class="dn">⚠ நஷ்ட setup</b> label மட்டும்.</div>`+
        simpleTbl(rows,[["Setup",x=>`<b>${esc(x.k)}</b>`],["Calls",x=>x.calls],["Closed",x=>x.closed],["Win %",x=>x.win==null?"–":x.win+"%"],["Avg / call",x=>`<b class="${x.avg>=0?'up':'dn'}">₹${n2(x.avg)}</b>`],["Net",x=>`<b class="${x.net>=0?'up':'dn'}">₹${n2(x.net)}</b>`],["Status",x=>x.st==="LOSS"?'<b class="dn">⚠ நஷ்ட setup — calls வரும், கவனம்</b>':x.st==="PAUSED"?'<b class="dn">⏸ PAUSED</b>':x.st.startsWith("ACTIVE")?'<b class="up">ACTIVE ✓</b>':`<span class="hint">${x.st}</span>`]], x=>(x.st==="PAUSED"||x.st==="LOSS")?"slrow":x.st.startsWith("ACTIVE")?"uprow":"")+
-       (PT.length?`<h3 class="sec">⏸ Paused setup calls இன்று (paper மட்டும் — எடுக்க வேண்டாம்)</h3>${callsTbl(PT,true)}`:"")})()}
+       (PT.length?`<h3 class="sec">🟡 Filtered signals இன்று (paper மட்டும் — எடுக்க வேண்டாம்)</h3>${callsTbl(PT,true)}`:"")})()}
     `;
   $("p-ix").innerHTML = `${segBlock(TR,["Index OI"],"Index OI")}<div class="idxgrid">${(f.index||[]).map(idxCard).join("")}</div>${(f.index||[]).map(chainTbl).join("")}
     <div class="hint">OI chg = இன்று server முதலில் பார்த்த OI-லிருந்து மாற்றம். Max OI = support/resistance என்பது ஒரு பார்வை மட்டும்.</div>`;
@@ -4264,7 +4270,13 @@ async function faLoad(build){ try{ const r=await fetch(FAURL()+(build?"?build=1"
 async function faOpen(sym){ FAD={loading:sym}; $(FAP()).innerHTML=faHTML(FAS); try{ const r=await fetch(FAURL()+"?sym="+encodeURIComponent(sym)); FAD=await r.json(); }catch(e){ FAD={ok:false,msg:String(e)}; }
   $(FAP()).innerHTML=faHTML(FAS); const d=$("faDet"); if(d) d.scrollIntoView({behavior:"smooth",block:"start"}); setTimeout(faLiveTick,300); }
 const FA_STG={0:"#64748b",1:"#84cc16",2:"#22c55e",3:"#f59e0b",4:"#16a34a",5:"#0ea5e9",6:"#3b82f6",7:"#dc2626"};
-function faLP(sym){ return (FA_LIVE&&FA_LIVE[sym])||(FAD&&FAD.ok&&FAD.stock&&FAD.stock.symbol===sym&&FAD.live)||((FAS||{}).live||{})[sym]||null; }
+function faLP(sym){
+  const lp=Object.hasOwn(FA_LIVE,sym)?FA_LIVE[sym]:(FAD?.stock?.symbol===sym&&FAD.live)||FAS?.live?.[sym];
+  if(!lp?.ltp) return null;
+  if(!lp.live) return lp;
+  const ts=Date.parse(lp.asof+"T"+lp.t+"+05:30"), age=Date.now()-ts;
+  return Number.isFinite(age)&&age>=-2500&&age<40000?lp:{...lp,live:false,st:null};
+}
 function faPxLine(s){ const lp=faLP(s.symbol);
   if(!lp||!lp.ltp) return `₹${n2(s.close)} <span class="${s.chg>=0?"up":"dn"}">${s.chg>=0?"+":""}${s.chg}%</span> <span class="hint">· daily close</span>`;
   const pc=lp.pct!=null?+lp.pct:null;
@@ -4285,19 +4297,24 @@ function faHoldBits(s){ const b=s.base||{};
    ${s.multi?'<div class="seclight jack" style="font-size:12px;margin-top:3px">🎰 MULTIBAGGER WATCH — 6/6 checks</div>':`<div class="hint" style="font-size:11px">checks ${(s.hold_checks||[]).filter(x=>x[1]).length}/6 · hold score ${s.hold_score??"–"}</div>`}`; }
 let FAOV={ema:false,trend:true,tgt:true,vol:true,zone:true,smc:true,sig:true}, FACH=null, FACS=null, FA_LIVE={};
 /* v230: live price for F&O Advanced — today's candle on the chart + cards + setup monitor, every 10 s (no chart reset) */
-function faLiveBar(){ if(!FACS||!FAD||!FAD.ok||!(FAD.bars||[]).length) return; const lp=faLP(FAD.stock.symbol)||FAD.live; if(!lp||!lp.ltp) return;
+function faLiveBar(){ if(!FACS||!FAD||!FAD.ok||!(FAD.bars||[]).length) return; const lp=faLP(FAD.stock.symbol); if(!lp||!lp.ltp) return;
   const today=new Date(Date.now()+330*60000).toISOString().slice(0,10), B=FAD.bars, last=B[B.length-1];
-  if(last[0]>today) return;
+  if(last[0]>today||lp.asof!==today||!lp.live||last[0]!==today&&!(lp.open>0&&lp.high>0&&lp.low>0)) return;
   const prev=last[0]===today?last:null, o=prev?prev[1]:(lp.open||last[4]);
   const hi=Math.max(prev?prev[2]:o, lp.high||lp.ltp, lp.ltp), lo=Math.min(prev?prev[3]:o, lp.low||lp.ltp, lp.ltp);
   FACS.update({time:today,open:o,high:hi,low:lo,close:lp.ltp}); try{ faLiveBarI(); }catch(e){} }
 async function faLiveTick(){ const p=$("p-fa"); if(!p||p.hidden||FAM!=="fa"||!FAS||!FAS.lists) return;
   const vis=[...document.querySelectorAll("#p-fa [data-fa-sym]")].map(e=>e.getAttribute("data-fa-sym")); if(FAD&&FAD.ok&&FAD.stock) vis.push(FAD.stock.symbol);
   const q=[...new Set(vis)].slice(0,80).join(",");
-  try{ const j=await (await fetch(FAURL()+"?live=1"+(q?"&syms="+encodeURIComponent(q):""),{cache:"no-store"})).json(); if(!j.ok) return; FA_LIVE={...FA_LIVE,...(j.live||{})};
+  try{ const j=await (await fetch(FAURL()+"?live=1"+(q?"&syms="+encodeURIComponent(q):""),{cache:"no-store",signal:AbortSignal.timeout(8500)})).json();
+    if(!j.ok) throw Error("quote");
+    for(const sym of q.split(",")) FA_LIVE[sym]=j.live?.[sym]||null;
+  }catch(e){for(const sym of q.split(",")) FA_LIVE[sym]=null;}
+  try{
     document.querySelectorAll("#p-fa [data-fa-sym]").forEach(el=>{ const s=(FAS.stocks||{})[el.getAttribute("data-fa-sym")]; if(s) el.outerHTML=faCard(s); });
     const m=$("faMon"); if(m&&FAD&&FAD.ok) m.outerHTML=faMonitor(FAD);
-    const cu=$("faCur"); if(cu&&FAD&&FAD.ok){ const lp=faLP(FAD.stock.symbol); if(lp&&lp.ltp) cu.textContent=n2(lp.ltp); }
+    const cu=$("faCur"); if(cu&&FAD&&FAD.ok){ const lp=faLP(FAD.stock.symbol); cu.textContent=n2(lp?.ltp||FAD.stock.close);
+      if(cu.previousElementSibling)cu.previousElementSibling.textContent=lp?.live?"CURRENT PRICE · ● LIVE "+lp.t:lp?"LAST QUOTE · "+lp.t:"DAILY CLOSE · quote pending"; }
     if(FATF==="D") faLiveBar(); else faLiveBarI(); if(FATF!=="D"&&Date.now()-FAI_T>30000) faDrawI(); }catch(e){} }
 setInterval(faLiveTick,10000);
 function lwcLoad(){ if(window.LightweightCharts) return Promise.resolve(true); if(window._lwcP) return window._lwcP;
@@ -4427,7 +4444,7 @@ function faDraw(){ if(FATF!=="D") return faDrawI(); const el=$("faLC"); if(!el||
   const n=D.bars.length; ch.timeScale().setVisibleLogicalRange({from:Math.max(0,n-130),to:n+6});
   new ResizeObserver(()=>{ try{ ch.applyOptions({width:el2.clientWidth}); }catch(e){} }).observe(el2); }); }
 function faMonitor(D){ const M=D.monitor, ST=D.story, s=D.stock; if(!M||!ST) return "";
-  const lp=faLP(s.symbol)||D.live, px=(lp&&lp.ltp)||s.close, ls=(lp||{}).st||null, rng=Math.max(ST.bull.trigger-ST.bear.trigger,1e-9), pos=Math.max(0,Math.min(100,(px-ST.bear.trigger)/rng*100));
+  const lp=faLP(s.symbol), px=(lp&&lp.ltp)||s.close, ls=(lp||{}).st||null, rng=Math.max(ST.bull.trigger-ST.bear.trigger,1e-9), pos=Math.max(0,Math.min(100,(px-ST.bear.trigger)/rng*100));
   return `<div id="faMon" style="border:3px solid #22d3ee;border-radius:14px;padding:10px 12px;background:#0b1220;min-width:230px">
    <div style="font-size:20px;font-weight:900">SETUP MONITOR</div><div class="hint">DAILY plan · last closed candle${lp&&lp.ltp?` · price ${lp.live?"● LIVE":"last"} ${esc(lp.t||"")}`:""}</div>
    ${ls&&ls.text?`<div style="margin:6px 0;padding:6px;border-radius:8px;border:2px solid ${ls.state==="CROSSED"?"#facc15":ls.state==="STOP"?"#ef4444":"#334155"};font-weight:800;font-size:13px;text-align:center">${esc(ls.jackpot||ls.text)}</div>`:""}
@@ -4666,8 +4683,8 @@ async function ocLoad(){ if(!OCS) return; const o=OCS.o, tf=OCS.tf, p=o.plan||{}
   if(!OCS.d){ const o_=o; setTimeout(()=>{ if(OCS&&OCS.o===o_&&!OCS.d){ OCS.slow=1; ocDraw(); } },8000); }
   /* ⚡ v161 progressive: plain candles first (one quick broker call, shared cache) → chart on screen in ~1 s; the AI engine fills in after */
   if(!OCS.d){ try{ const j0=await (await fetch(`/api/optchart?token=${encodeURIComponent(o.token)}&exch=${encodeURIComponent(o.exch||"NFO")}&tf=${tf==="60"?"5":tf}`,{cache:"no-store"})).json();
-      if(OCS&&OCS.o===o&&OCS.tf===tf&&!(OCS.d&&OCS.d.an)&&j0&&j0.ok){ OCS.d=Object.assign({},j0,{an:{},quick:1,market_open:true}); ocDraw(); } }catch(e){} }
-  try{ const j=await (await fetch("/api/optchart?"+q.toString(),{cache:"no-store"})).json(); if(OCS&&OCS.o===o&&OCS.tf===tf){ OCS.d=j; ocDraw(); ocAlert(j); } }
+      if(OCS&&OCS.o===o&&OCS.tf===tf&&!(OCS.d&&OCS.d.an)&&j0&&j0.ok){ OCS.d=Object.assign({},j0,{an:{},quick:1}); ocDraw(); } }catch(e){} }
+  try{ const j=await (await fetch("/api/optchart?"+q.toString(),{cache:"no-store"})).json(); if(OCS&&OCS.o===o&&OCS.tf===tf){ if(j.ok||!OCS.d?.ok)OCS.d=j; ocDraw(); if(j.ok)ocAlert(j); } }
   catch(e){ if(OCS&&!(OCS.d&&OCS.d.ok)){ OCS.d={ok:false,msg:String(e)}; ocDraw(); } }
   finally{ if(OCS) OCS.busy=0; } }
 function ocAlert(j){ const A=(j||{}).an||{}; if(!A.ok||!OCS) return; const k=[A.status,(A.jackpot||{}).ladder,(A.traps||[]).join("|")].join("·");
@@ -4677,7 +4694,9 @@ function ocAlert(j){ const A=(j||{}).an||{}; if(!A.ok||!OCS) return; const k=[A.
 setInterval(()=>{ if(OCS&&!document.hidden) ocLoad(); },15000);
 setInterval(async()=>{ if(!OCS||document.hidden||!OCS.d||!OCS.d.ok||!OCS.d.market_open) return; const o=OCS.o;
   try{ const q=await (await fetch(`/api/optq?token=${encodeURIComponent(o.token)}&exch=${encodeURIComponent(o.exch||"NFO")}`,{cache:"no-store"})).json(); if(!OCS||OCS.o!==o||!q.ltp) return;
-    const K=OCS.d.candles, k=K[K.length-1]; if(k){ k[4]=+q.ltp; k[2]=Math.max(k[2],+q.ltp); k[3]=Math.min(k[3],+q.ltp); } OCS.d.ltp=q.ltp; OCS.d.bid=q.bid; OCS.d.ask=q.ask;
+    const K=OCS.d.candles||[], k=K[K.length-1];
+    const delta=k&&q.stamp?(Date.parse(q.stamp.replace(" ","T")+"+05:30")-Date.parse(String(k[0]).replace(" ","T")+"+05:30"))/60000:NaN;
+    if(k&&delta>=0&&delta<Number(OCS.tf)){ k[4]=+q.ltp; k[2]=Math.max(k[2],+q.ltp); k[3]=Math.min(k[3],+q.ltp); } OCS.d.ltp=q.ltp; OCS.d.bid=q.bid; OCS.d.ask=q.ask;
     const px=$("ocPx"); if(px) px.textContent="₹"+n2(q.ltp); if(OCS.view&&OCS.view.live) ocRedraw(); }catch(e){} },3000);
 function ocTf(tf){ if(!OCS) return; OCS.tf=tf; OCS.d=null; OCS.view=null; OCS.busy=0; ocDraw(); ocLoad(); }
 const OCST={"JACKPOT DETECTED":"#f59e0b","BREAKOUT CONFIRMED":"#22c55e","SUPPORT REVERSAL CONFIRMED":"#22c55e","RESISTANCE TESTING":"#38bdf8","SUPPORT TESTING":"#38bdf8",
@@ -5579,7 +5598,7 @@ function bestCtx(x){ if(!x) return ""; const ok=v=>v===true?"✅":v===false?"❌
 function bestCard(r){ const bull=r.side==="CE", c=bull?"#16a34a":"#dc2626", T=r.targets||[], P=r.profit||[]; if(r.ctx) r.ctx._sym=r.symbol;
   const stc={NEW:"#7c3aed",STRENGTHENING:"#16a34a",STEADY:"#475569",WEAKENING:"#d97706",INVALID:"#6b7280"}[r.state]||"#475569";
   return `<div style="margin-top:7px;border:2px solid ${c};border-radius:12px;background:#0b1220;overflow:hidden" class="${r.state==="NEW"||r.state==="STRENGTHENING"?(bull?"blinkbuy":"blinksell"):""}">
-   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px;padding:6px 9px;background:${c};color:#fff"><b style="font-size:16px">${(r.ctx||{}).jackpot?"🎰 JACKPOT · ":""}${bull?"▲":"▼"} ACTION: BUY ${esc(r.symbol)} ${r.strike!=null?n2(r.strike):""} ${esc(r.side)} @ ₹${n2(r.ltp)}</b>
+   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px;padding:6px 9px;background:${c};color:#fff"><b style="font-size:16px">${(r.ctx||{}).jackpot?"🎰 JACKPOT · ":""}${bull?"▲":"▼"} ${r.watchOnly?"WATCH · PAPER":"ACTION: BUY"} ${esc(r.symbol)} ${r.strike!=null?n2(r.strike):""} ${esc(r.side)} @ ₹${n2(r.ltp)}</b>
     <span><b style="background:${stc};border:1px solid #fff;border-radius:7px;padding:1px 8px">${esc(r.state)}</b> <b style="background:#0f172a;border-radius:7px;padding:1px 8px">🏆 ${r.q10}/10</b></span></div>
    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px;padding:7px 9px;font-size:12.5px">
     <div><b style="color:#c4b5fd">🕸 Spider AI analysis</b>${(r.checks||[]).map(k=>`<div>${k[1]?"✅":"⬜"} ${esc(k[0])} <small class="hint">${esc(k[2])}</small></div>`).join("")}
@@ -5589,7 +5608,7 @@ function bestCard(r){ const bull=r.side==="CE", c=bull?"#16a34a":"#dc2626", T=r.
      <div>✅ Entry zone <b>₹${n2(r.zone[0])}–₹${n2(r.zone[1])}</b> · expiry ${esc(r.expiry)}</div><div>🛑 SL <b class="dn">₹${n2(r.sl)}</b> · max loss <b class="dn">₹${n2(r.max_loss)}</b></div>
      ${T.map((t,i)=>`<div>🎯 T${i+1} <b class="up">₹${n2(t)}</b> → profit <b class="up">+₹${n2(P[i])}</b></div>`).join("")}
      <div>⚖ R:R 1 : ${r.rr2} · lot ${r.lot} · capital ₹${n2(r.capital)}</div><div>⏳ ${esc(r.hold)}</div>
-     ${paperOpt({symbol:r.symbol,side:r.side,strike:r.strike,expiry:r.expiry,contract:r.contract,token:r.token,exch:r.exch,lot:r.lot,ltp:r.ltp,sl:r.sl,from_src:"🕸 Spider best",src_modules:["Spider best"]})}</div></div></div>`; }
+     ${paperOpt({symbol:r.symbol,side:r.side,strike:r.strike,expiry:r.expiry,contract:r.contract,token:r.token,exch:r.exch,lot:r.lot,ltp:r.ltp,entry:r.ltp,sl:r.sl,time:r.time,from_src:r.src||"🕸 Spider best",src_modules:[r.src||"Spider best"],targets:T})}</div></div></div>`; }
 /* v201 🚀 RISING NOW — தனி bar, Spider-க்கு மேல: every rising card (🎰 JACKPOT setup · strength · weakness · entry advice · paper) exactly as v197
    showed it. Separate from the Spider record (that stays v198/v200 strict). */
 let RNF="ALL", RN_DATA=null, RN_TIME=0, RN_BUSY=false;
@@ -5601,7 +5620,7 @@ function rnSelect(k){
 }
 function rnGroup(D){
   const F=D.flow||{}, key=r=>[r.exch||"NFO",r.token||[r.symbol,r.expiry,r.strike].join("-"),r.side].join("|");
-  const A=(F.best||[]).slice().sort((a,b)=>({BEST:0,GOOD:1}[a.tier]??2)-({BEST:0,GOOD:1}[b.tier]??2));
+  const A=(F.best||[]).filter(r=>r.tier!=="RISKY"||!D.top?.rows?.some(x=>key(x)===key(r))).sort((a,b)=>({BEST:0,GOOD:1}[a.tier]??2)-({BEST:0,GOOD:1}[b.tier]??2));
   const used=new Set(A.map(key)), watch=new Map();
   for(const r of [...(D.atm||[]),...(D.mcx?.watch||[]),...(F.watch||[]),...(D.live||[])]){
     const id=key(r);
@@ -5724,16 +5743,22 @@ function rnAlert(D){
     if(r.token&&r.exch==="MCX"&&r.chg3m>=3) add("M"+r.token,r.symbol+" "+r.side+" premium WATCH");
   }
   if(D.radar?.level==="ALERT") add("IDX"+D.radar.side,"Index "+D.radar.side+" WATCH");
-  if(!batch.length||!RN_MARKET_BELL||document.hidden) return;
-  try{ if(soundOn()&&SPV.on&&SPV.mode!=="silent"){bellSound(1);spSpeak(batch.slice(0,2).join(". "))} }catch(e){}
+  const danger=batch.some(msg=>msg.includes(" CRASH "));
+  for(const x of D.top?.rows||[]){
+    if(x.watch||x.q<6.5)continue;
+    add("setup|"+rnKey(x),x.symbol+" "+x.side+" paper setup");
+  }
+  if(!batch.length||!RN_MARKET_BELL||document.hidden||!soundOn()||(typeof SPV!=="undefined"&&SPV.mode==="silent")) return;
+  try{ if(danger&&typeof sirenSound==="function") sirenSound(3); else bellSound(1); }catch(e){}
+  try{ if(SPV.on&&SPV.mode!=="silent")spSpeak(batch.slice(0,2).join(". ")); }catch(e){}
 }
 function rnEventLine(D){
   const events=D.events||[];
   return `<div class="rn-head"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
     <button type="button" class="pickbtn" aria-pressed="${RN_MARKET_BELL}" onclick="rnSoundToggle()">Crash / Surge / MCX 🔔 ${RN_MARKET_BELL?"ON":"OFF"}</button>
-    <small class="hint">WATCH · ${events.length} new · sound needs terminal + Spider audio</small></div>
+    <small class="hint">WATCH · ${events.length} · ${typeof soundOn==="function"&&soundOn()&&!(typeof SPV!=="undefined"&&SPV.mode==="silent")?"terminal 🔔 ON":"terminal 🔕 OFF"} · voice via Spider</small></div>
     <small class="hint">Chart queue ${D.info?.charts??0} · Daily queued ${D.info?.warm?.queued??0} · ready ${D.info?.warm?.ready??0}</small></div>
-    ${events.length?`<div class="rn-row" role="status">${events.slice(0,10).map(e=>`<span class="${e.kind==="CRASH"?"dn":"up"}"><b>${esc(e.kind)} · ${esc(e.symbol)}</b> ${n2(e.pct)}% day · ${n2(e.kind==="CRASH"?e.drop:e.jump)}% / ≤3m · ${esc(e.stamp)}</span>`).join("")}</div>`:""}`;
+    ${events.length?`<div class="rn-row" role="status">${events.slice(0,10).map(e=>`<span class="${e.kind==="CRASH"?"rn-crash":"rn-surge"}"><b>${esc(e.kind)} · ${esc(e.symbol)} ${e.exch==="MCX"?"MCX":""}</b> ${e.pct==null?"":n2(e.pct)+"% day · "}${n2(e.kind==="CRASH"?e.drop:e.jump)}% / ≤3m · ${esc(e.stamp)} · WATCH</span>`).join("")}</div>`:""}`;
 }
 function rnCommodity(m){
   if(!m) return "";
@@ -5757,10 +5782,12 @@ function rnCommodity(m){
 function rnContent(S){
   const D=RN_DATA||{}, down=!RN_TIME||Date.now()-RN_TIME>12000, F=down?{}:D.flow||{}, v=down?{}:D, H=D.health||{}, q=D.info||{}, g=H.gamma||{};
   const {A,W,B,G}=rnGroup(v), L=RNF==="BEST"?B:RNF==="GOOD"?G:A, RMT=typeof rmLive==="function"?rmLive(v.live):new Map();
-  const LOC=!down&&typeof rnAll==="function"?rnAll(v):[], nB=B.length+LOC.filter(x=>x.q>=8).length, nG=G.length+LOC.filter(x=>x.q>=6.5).length, nA=A.length+LOC.length;
+  const LOC=down?[]:rnAll(v), nB=B.length+LOC.filter(x=>x.q>=8).length,nG=G.length+LOC.filter(x=>x.q>=6.5).length,nA=A.length+LOC.length;
   const chip=(k,lab,n)=>`<button type="button" class="pickbtn" aria-pressed="${RNF===k}" style="${RNF===k?"background:#15803d;color:#fff":""}" onclick="rnSelect('${k}')">${lab} (${n})</button>`;
   const record=t=>{const x=(F.grades||{})[t]||{};return x.closed?`${x.win}% (${x.wins}/${x.closed}) · ₹${n2(x.net)} · ${x.open||0} open`:"–";};
-  const flags=[down?"Feed waiting":D.age==null||D.age>22?"Quote update pending":q.requested&&!q.received?"Fresh premiums pending":"",
+  const flags=[down?"Feed waiting":D.configured===false?"Angel One settings தேவை":!D.active&&D.mcx?.open===false?"Market closed":D.age==null||D.age>22?"Quote update pending":q.requested&&!q.received?"Fresh premiums pending":"",
+    D.version&&D.version!==APPV?"Page / server version mismatch":"",
+    D.top?.pending?"Strategy snapshot pending":"",
     q.candle?"Angel candles paused "+q.candle+"s":"",q.quote?"Angel quotes paused "+q.quote+"s":"",
     !D.checked?"Spider checking":"",...(D.errors||[]).map(e=>e+" error")].filter(Boolean);
   const summary=Object.entries(H.v4||{}).map(([k,on])=>esc(k)+(on?" ✓":" OFF")).join(" · ");
@@ -5770,11 +5797,11 @@ function rnContent(S){
     ${!down?SX("Alerts",()=>rnEventLine(v)):""}
     ${""/* v233: MCX · WATCH · premiums box removed on request (the MCX strikes are still watched for Rising alerts) */}
     ${!down&&(v.goki||[]).length?SX("Goki",()=>rnGoki(v.goki,RMT)):""}
-    ${!down?SX("Moves",()=>rnMoves(v,RMT)):""}
+    ${!down?SX("Moves",()=>rnMoves(v,RMT,LOC)):""}
     ${flags.length?`<div style="color:#fbbf24;font-size:13px">${esc(flags.join(" · "))}</div>`:""}
-    ${L.length?`<div class="rn-scroll">${L.map(r=>{ const RR_=(typeof LAST_S!=="undefined"&&LAST_S&&LAST_S.riser)||null, mv=typeof rmMove==="function"?rmMove(r,RMT,RR_&&RR_.ctx&&typeof rsVerdict==="function"?rsVerdict(r,RR_,r.from_entry):null):{cls:"",html:""}; return `<div class="${mv.cls.trim()}" style="border-radius:12px;padding:${mv.cls?"4px":"0"}">${mv.html}${rnTier(r)}${SX("Setup",()=>r.tier==="RISKY"?rnPending({...r,why:["WATCH · rating checks pending"]}):bestCard(r))}</div>`; }).join("")}</div>`:`<div class="hint">${RNF==="ALL"?"இப்போ confirmed setup இல்லை.":"இந்த filter-ல் qualified call இல்லை."}</div>`}
+    ${L.length?`<div class="rn-scroll">${L.map(r=>{ const RR_=(typeof LAST_S!=="undefined"&&LAST_S&&LAST_S.riser)||null, mv=typeof rmMove==="function"?rmMove(r,RMT,RR_&&RR_.ctx&&typeof rsVerdict==="function"?rsVerdict(r,RR_,r.from_entry):null):{cls:"",html:""}; return `<div class="${mv.cls.trim()}" style="border-radius:12px;padding:${mv.cls?"4px":"0"}">${mv.html}${rnTier(r)}${SX("Setup",()=>r.tier==="RISKY"?rnPending({...r,why:["WATCH · rating checks pending"]}):bestCard(r))}</div>`; }).join("")}</div>`:LOC.length?"":`<div class="hint">இப்போ confirmed setup இல்லை.</div>`}
     ${""/* v230: old style — WATCH list + Watch paper / Strategy review / Paper bell panel removed on request; only rated calls show */}
-    ${""/* v237: gainers / losers rows removed from the top box (old style) */}
+    <div class="hint">${Object.entries(v.top?.reasons||{}).map(([k,n])=>esc(k)+" "+n).join(" · ")}</div>
     <div class="hint" style="margin-top:6px">Paper · after estimated costs · 🏆 BEST ${record("BEST")} &nbsp; | &nbsp; ✅ GOOD ${record("GOOD")}</div>
     <details class="hint"><summary style="cursor:pointer">Scanner status · ${q.received||0}/${q.requested||0} quotes · pool ${q.pool||0} · Gamma ${g.checked||0}/${g.contracts||0} ${g.error?"⚠":""}</summary>
       <div>Gamma Unwind · ${esc(g.last||"waiting")} · ${g.stale||0} stale ${g.error?"· data pending / error":""}</div>
@@ -5800,15 +5827,30 @@ function rnState(r){ const k=r.id||(r.token+"|"+r.side), p=RN_ST[k], ch=+(r.chg3
   if(!p){ RN_ST[k]={first:now,ch,t:now,st:"NEW"}; return "NEW"; }
   if(now-p.t>4000){ p.st=now-p.first<120000?"NEW":ch>p.ch+0.5?"STRENGTHENING":ch<p.ch-0.5?"WEAKENING":"STEADY"; p.ch=ch; p.t=now; }
   return p.st; }
-function rnLocal(v){ const RR=(typeof LAST_S!=="undefined"&&LAST_S&&LAST_S.riser)||null; if(!RR||!RR.ctx||typeof rsVerdict!=="function") return [];
-  return (v.live||[]).filter(r=>r.state==="RISING"||r.state==="STRONG"||r.burst).filter(r=>!(typeof RS_MCX!=="undefined"&&RS_MCX.includes(r.symbol)&&istHM()<"15:30"))
-    .map(r=>{ const V=rsVerdict(r,RR,r.from_entry), J=jkRate(r,r,V); return {r,V,J,tier:J.q>=8?"BEST":J.q>=6.5?"GOOD":J.q>=5?"WATCH":null}; })
-    .filter(x=>x.tier).sort((a,b)=>b.J.q-a.J.q); }
-function rnLiveCard(r,V,J){ const ltp=+r.ltp, lot=+(r.lot||1); let sl=+(r.sl||0); if(!(sl>0&&sl<ltp)) sl=ltp*0.85;
-  if((ltp-sl)*lot>2500) sl=Math.max(ltp*0.7,ltp-2500/lot);
-  const R=ltp-sl; let T=(r.targets||[]).map(Number).filter(t=>t>ltp).slice(0,3), gen=false;
-  if(T.length<3){ T=[ltp+1.5*R,ltp+2*R,ltp+3*R]; gen=true; }
-  T=T.map(t=>Math.round(t*20)/20); sl=Math.round(sl*20)/20;
+function rnKey(r){ return [r.exch||"NFO",r.token||[r.symbol,r.strike,r.expiry].join("/"),r.side].join("|"); }
+function rnLocal(v){
+  const saved=(typeof LAST_S!=="undefined"&&LAST_S&&LAST_S.riser)||{};
+  const X=v.top?.ctx||saved.ctx||{}, pct={...(X.pct||{})};
+  for(const [sym,m] of Object.entries(v.mcx?.moves||{})) pct[sym]=m.n>1&&Math.abs(m.drift)>=.1?m.drift:m.pct;
+  const RR={...saved,ctx:{...X,pct}},out=[];
+  for(const r of v.live||[]){
+    if(!r||!r.token||!["CE","PE"].includes(r.side)||!(+r.lot>0&&+r.ltp>0&&+r.strike>0)||!r.expiry||r.hidden) continue;
+    if(!(r.state==="RISING"||r.state==="STRONG"||r.burst)||r.t1&&+r.ltp>=+r.t1) continue;
+    if(r.exch==="MCX"?v.mcx?.open!==true:v.active===false) continue;
+    try{
+      const V=rsVerdict(r,RR,r.from_entry),J=jkRate(r,r,V,RR.ctx);
+      if(J.q<5||V.v==="NO")continue;
+      const watch=V.v!=="TAKE"||r.preview||r.watch||!(r.sl>0&&r.sl<r.ltp)||!(r.targets?.[0]>r.ltp)||(r.ltp*1.02-r.sl)*r.lot>2500||J.q<6.5||r.exch==="MCX"&&istHM()>v.mcx.last_entry;
+      if(watch&&J.q>=8)Object.assign(J,{q:7.9,tier:"STRONG",conf:"MEDIUM"});
+      out.push({r,V,J,watch:!!watch});
+    }catch(e){console.warn("Rising row",e);}
+  }
+  return out.sort((a,b)=>b.J.q-a.J.q);
+}
+function rnLiveCard(r,V,J){ const ltp=+r.ltp, lot=+r.lot; let sl=+r.sl;
+  const model=!(sl>0&&sl<ltp); if(model)sl=+(ltp*.85).toFixed(2);
+  const R=ltp-sl; let T=(r.targets||[]).map(Number).filter(t=>t>ltp).slice(0,3),gen=!T.length;
+  if(gen)T=[1.5,2,3].map(k=>+(ltp+k*R).toFixed(2));
   const P=T.map(t=>Math.round((t-ltp)*lot)), part=n=>J.parts.find(p=>p[0]===n)||[n,0,"–",null];
   const tierL=J.tier==="FIRE"?"🔥🔥🔥 STRONG JACKPOT":J.tier==="STRONG"?"✅ GOOD SETUP":"⚠ WEAK — small size / wait";
   return {symbol:r.symbol,side:r.side,strike:r.strike,ltp,state:rnState(r),q10:J.q,time:String(r.time||"").slice(0,5),src:r.source||"Rising",
@@ -5816,37 +5858,50 @@ function rnLiveCard(r,V,J){ const ltp=+r.ltp, lot=+(r.lot||1); let sl=+(r.sl||0)
     ctx:{market_ok:part("Market")[3],market:part("Market")[2],sector:{ok:part("Sector")[3],text:part("Sector")[2]},history:null,
       crowd:{ok:part("OI")[3],text:`${part("OI")[2]} · ${part("Real size")[2]}`},jackpot:J.tier==="FIRE",
       tag:`${tierLabel(J)} · rating ${J.q}/10 · confidence ${J.conf}${jkRec()?` · 📊 past paper: ${jkRec()}`:""}`},
-    zone:[ltp*0.99,ltp*1.02],expiry:r.expiry||"",sl,max_loss:Math.round(R*lot),targets:T,profit:P,rr2:(Math.round((T[1]-ltp)/R*10)/10),lot,capital:Math.round(ltp*lot),
-    hold:`intraday · 3:20 exit${gen?" · T = premium R-multiples (1.5R / 2R / 3R)":""} · ${V&&V.v==="TAKE"?"✅ எடு":V&&V.v==="NO"?"❌ வேண்டாம்":"⏳ confirm-க்கு காத்திரு"}`,
+    zone:[ltp*.99,ltp*1.02],expiry:r.expiry||"",sl,max_loss:Math.ceil((ltp*1.02-sl)*lot-1e-8),targets:T,profit:P,rr2:T.length>1?Math.round((T[1]-ltp)/R*10)/10:"–",lot,capital:Math.round(ltp*lot),
+    hold:`${r.exch==="MCX"?"MCX · "+(RN_DATA?.mcx?.eod||"session"):"intraday · 15:20"} exit${gen?" · model targets":""} · ${V?.why||"paper"}`,
     contract:r.contract,token:r.token,exch:r.exch}; }
 function tierLabel(J){ return J.tier==="FIRE"?"🔥🔥🔥 STRONG JACKPOT":J.tier==="STRONG"?"✅ GOOD SETUP":"⚠ WEAK SETUP"; }
-/* v240 🚀 top box = ALL rated calls: every strategy's open call (server top_calls: strategy's real win % + entry valid + fresh + momentum +
-   market + sector + stock) · 🐋 institution early entries · live rising premiums (jkRate). One list, highest rating first, old v201 cards. */
-function rnTopCard(x){ const ltp=+x.ltp, lot=+(x.lot||1); let sl=+(x.sl||0); if(!(sl>0&&sl<ltp)) sl=Math.max(ltp*0.75,ltp-2500/lot);
-  const R=Math.max(ltp-sl,0.05); let T=(x.targets||[]).map(Number).filter(t=>t>ltp).slice(0,3), gen=false;
-  if(T.length<3){ T=[ltp+1.5*R,ltp+2*R,ltp+3*R]; gen=true; } T=T.map(t=>Math.round(t*20)/20);
+/* All venues use the same card. Keep actual strategy targets, including 1- and 2-target plans. */
+function rnTopCard(x){ const ltp=+x.ltp,lot=+x.lot,sl=+x.sl;
+  const R=ltp-sl; let T=(x.targets||[]).map(Number).slice(0,3),gen=!T.length;
+  if(gen)T=[1.5,2,3].map(k=>+(ltp+k*R).toFixed(2));
   const part=n=>(x.parts||[]).find(p=>p[0]===n)||[n,0,"–",null], J={q:x.q,tier:x.tier,conf:x.conf};
-  return {symbol:x.symbol,side:x.side,strike:x.strike,ltp,state:x.mom?"STRENGTHENING":rnState({id:x.id,chg3m:x.mom||0}),q10:x.q,time:x.time,src:x.src,
+  return {symbol:x.symbol,side:x.side,strike:x.strike,ltp,state:rnState({id:rnKey(x),chg3m:x.mom||0}),q10:x.q,time:x.time,src:x.src,watchOnly:!!x.watch,
     checks:(x.parts||[]).map(p=>[p[0],p[3]===true,p[2]]),
     ctx:{market_ok:part("Market")[3],market:part("Market")[2],sector:{ok:part("Sector")[3],text:part("Sector")[2]},history:null,
       crowd:{ok:x.kind==="EARLY"?true:part("Strategy record")[3],text:x.kind==="EARLY"?part("Institution entry")[2]:`${x.src}: ${part("Strategy record")[2]}`},jackpot:x.tier==="FIRE",
       tag:`${tierLabel(J)} · rating ${x.q}/10 · confidence ${x.conf}${x.warn?" · "+x.warn:""}${jkRec()?` · 📊 Rising paper: ${jkRec()}`:""}`},
-    zone:[ltp*0.99,ltp*1.02],expiry:x.expiry||"",sl:Math.round(sl*20)/20,max_loss:Math.round(R*lot),targets:T,profit:T.map(t=>Math.round((t-ltp)*lot)),
-    rr2:Math.round((T[1]-ltp)/R*10)/10,lot,capital:Math.round(ltp*lot),
-    hold:`intraday · 3:20 exit · call ${esc(x.time||"")} @ ₹${n2(x.entry)} (${x.fe>=0?"+":""}${x.fe}% now)${gen?" · T = premium R-multiples":""}`,contract:x.contract,token:x.token,exch:x.exch}; }
-function rnAll(v){ const out=[], seen=new Set();
-  for(const x of ((v.top||{}).rows||[])){ seen.add(String(x.token)); out.push({q:x.q,tier:x.tier,side:x.side,kind:x.kind,top:x}); }
-  if(typeof rnLocal==="function") for(const y of rnLocal(v)){ if(seen.has(String(y.r.token))) continue; seen.add(String(y.r.token)); out.push({q:y.J.q,tier:y.J.tier,side:y.r.side,kind:"RISING",loc:y}); }
-  return out.sort((a,b)=>b.q-a.q); }
-function rnMoves(v,RMT){ const all=rnAll(v), L=all.filter(x=>RNF==="BEST"?x.q>=8:RNF==="GOOD"?x.q>=6.5:true);
-  const n=(v.live||[]).length, ck=(v.top||{}).checked||0, D=(typeof niftyDir==="function"?niftyDir():{dir:null});
-  if(!L.length) return `<div class="hint" style="margin:4px 0">🚦 ${ck} strategy calls + ${n} rising premiums checked — ${all.length?"இந்த filter-ல ஒண்ணும் இல்லை":"rating 5/10-க்கு மேல ஒண்ணும் இல்லை (எடுக்க வேண்டாம்)"} · NIFTY ${D.nf??"–"}% · 15m ${D.n??"–"}%</div>`;
+    zone:[Math.max(ltp*.99,sl),Math.min(ltp*1.02,T[0])],expiry:x.expiry||"",sl,max_loss:Math.ceil((ltp*1.02-sl)*lot-1e-8),targets:T,profit:T.map(t=>Math.round((t-ltp)*lot)),
+    rr2:T.length>1?Math.round((T[1]-ltp)/R*10)/10:"–",lot,capital:Math.round(ltp*lot),
+    hold:`${x.hold?"hold · "+x.hold:(x.segment||"intraday")+" · "+x.exit+" exit"} · call ${x.time||""} @ ₹${n2(x.entry)} (${x.fe>=0?"+":""}${x.fe}% now)${gen?" · model targets":""}`,contract:x.contract,token:x.token,exch:x.exch}; }
+function rnAll(v){
+  const out=[],seen=new Set((v.flow?.best||[]).filter(r=>r.tier!=="RISKY"||!v.top?.rows?.some(x=>rnKey(x)===rnKey(r))).map(rnKey));
+  for(const x of v.top?.rows||[]){
+    if(!x||!["CE","PE"].includes(x.side)||!x.token||!(x.q>=5&&x.ltp>0&&x.lot>0&&x.sl>0&&x.ltp>x.sl)||seen.has(rnKey(x)))continue;
+    if(x.exch==="MCX"?v.mcx?.open!==true:v.active===false)continue;
+    seen.add(rnKey(x));out.push({q:x.q,tier:x.tier,side:x.side,kind:x.kind,top:x});
+  }
+  for(const y of rnLocal(v)){
+    if(seen.has(rnKey(y.r)))continue;
+    seen.add(rnKey(y.r));out.push({q:y.J.q,tier:y.J.tier,side:y.r.side,kind:"RISING",loc:y});
+  }
+  return out.sort((a,b)=>b.q-a.q);
+}
+function rnMoves(v,RMT,all=rnAll(v)){
+  const L=all.filter(x=>RNF==="BEST"?x.q>=8:RNF==="GOOD"?x.q>=6.5:true);
+  const n=(v.live||[]).length,ck=v.top?.checked||0;
+  if(!L.length)return `<div class="hint">${ck} strategy calls + ${n} rising premiums checked · ${all.length?"filter-ல் match இல்லை":"fresh rated setup pending"}</div>`;
   const fire=`<span class="firefx">🔥</span>`;
-  return `<div style="margin:4px 0"><div class="hint">${L.length} calls · ${ck} strategy / institution calls + ${n} rising premiums checked · ${esc(istHM())} · 🎰 JACKPOT · NEW / STRENGTHENING / WEAKENING · light = rating (🔥 ≥ 8 · bright 6.5–8 · pale 5–6.5) · rating = setup quality, NOT win % · paper first</div>
-    ${L.slice(0,12).map(o=>{ if(o.loc){ const {r,V,J}=o.loc, mv=rmMove(r,RMT,V); return `<div class="${mv.cls.trim()}" style="border-radius:12px;padding:${mv.cls?"4px":"0"};margin-top:6px">${mv.html}${bestCard(rnLiveCard(r,V,J))}</div>`; }
+  return `<div style="margin:4px 0"><div class="hint">${L.length} cards · ${ck} strategy / institution calls + ${n} rising premiums checked · ${esc(v.top?.t||v.time||"–")} IST · BEST ≥8 · GOOD ≥6.5 · WATCH ≥5 · rating = setup quality · paper</div>
+    ${L.map(o=>SX("Rising card",()=>{ if(o.loc){
+        const {r,V,J,watch}=o.loc,up=r.side==="CE",card=rnLiveCard(r,V,J);
+        card.watchOnly=watch;
+        return `<div class="rmove${up?"":" dn"}${J.q>=8?" fire":J.q<6.5?" soft":""}" style="border-radius:12px;padding:4px;margin-top:6px"><span class="rmlab${up?"":" dn"}">${up?"🎰 JACKPOT MOVE":"🚨 CRASH SETUP"} · ${esc(r.symbol)} ${n2(r.strike)} ${esc(r.side)} · ${esc(r.exch||"NFO")} · ${J.q}/10 · +${n2(r.chg3m)}%/3m</span>${bestCard(card)}</div>`;
+      }
       const x=o.top, up=x.side!=="PE", tc=x.tier==="FIRE"?" fire":x.tier==="WEAK"?" soft":"", cls="rmove"+(up?"":" dn")+tc+(x.tier==="FIRE"&&up?" jk":"");
-      const lab=`<span class="rmlab${up?(x.tier==="FIRE"?" jk":""):" dn"}">${x.tier==="FIRE"?fire+fire+fire+" ":""}${x.kind==="EARLY"?"🐋 INSTITUTION ENTRY":up?"🎰 JACKPOT SETUP":"🚨 CRASH SETUP"} · ${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)} · ${esc(String(x.src||"").slice(0,34))}${x.hw?" · 🏅 high-win":""} <b class="jkq">${x.q}/10 · ${x.conf}</b>${x.mom?` · moving +${x.mom}%/3m`:""}</span>${x.warn?`<span class="rmlab off">${esc(x.warn)}</span>`:""}`;
-      return `<div class="${cls}" style="border-radius:12px;padding:4px;margin-top:6px">${lab}${bestCard(rnTopCard(x))}</div>`; }).join("")}</div>`; }
+      const lab=`<span class="rmlab${up?(x.tier==="FIRE"?" jk":""):" dn"}">${x.tier==="FIRE"?fire+fire+fire+" ":""}${x.kind==="EARLY"?"🐋 INSTITUTION ENTRY":up?"🎰 JACKPOT SETUP":"🚨 CRASH SETUP"} · ${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)} · ${esc(x.segment||x.exch)} · ${esc(String(x.src||"").slice(0,60))}${x.hw?" · 🏅 high-win":""} <b class="jkq">${x.q}/10 · ${x.conf}</b>${x.mom?` · moving +${x.mom}%/3m`:""}</span>${x.warn?`<span class="rmlab off">${esc(x.warn)}</span>`:""}`;
+      return `<div class="${cls}" style="border-radius:12px;padding:4px;margin-top:6px">${lab}${bestCard(rnTopCard(x))}</div>`; })).join("")}</div>`; }
 function rnGoki(G,RMT){
   return `<div style="margin:6px 0;border:2px solid #f59e0b;border-radius:12px;background:#1c140633;padding:6px 8px">
     <b style="color:#fbbf24;font-size:15px">👑 GOKI MANNAN ALERT</b> <small class="hint">உங்க Goki scanners-ல இன்னைக்கு வந்த நல்ல setups · ENTRY = எல்லா check-உம் pass · score ≠ win %</small>
@@ -5881,16 +5936,27 @@ function rnRefresh(){
   document.querySelectorAll(".rn-jack").forEach(el=>{el.innerHTML=Date.now()-RN_TIME>12000?"":SX("Jackpot",()=>rjBlock(RN_DATA?.rjack))});
   rnRestore(prev);
 }
+function rnInfo(j){
+  const el=$("risingTop"); if(!el)return;
+  let note=$("rnNotice");
+  if(!note){note=document.createElement("div");note.id="rnNotice";note.className="hint";el.before(note);}
+  note.textContent=!j?.version?"Server version pending · retrying":j.version!==APPV?"Version mismatch · page "+APPV+" · server "+j.version+" · install matching server.py / web / krt and refresh":j.configured===false?"Angel One settings தேவை":!j.built?"Server "+j.version+" · status loading":"";
+}
+async function rnInfoFetch(){
+  try{const r=await fetch("/api/terminal-info",{cache:"no-store",signal:AbortSignal.timeout(4000)});rnInfo(r.ok?await r.json():null);}catch(e){rnInfo(null);}
+}
 async function rnFetch(){
   if(RN_BUSY||document.hidden) return;
   RN_BUSY=true;
   const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),4500);
   try{
     const res=await fetch("/api/rising-live",{cache:"no-store",signal:ctl.signal});
-    const j=await res.json(); if(!res.ok||!j||j.ok===false) throw Error("feed");
-    RN_DATA=j; RN_TIME=Date.now(); rnRefresh(); rnAlert(j); rnPing(j.adapt);
+    let j=await res.json(); if(!res.ok||!j||j.ok===false) throw Error("feed");
+    if(j.version!==APPV){ RN_TIME=0; RN_DATA=null; rnRefresh(); rnInfo(j); return; }
+    if(j.configured===false)j={version:j.version,configured:false,time:j.time,info:{},top:{rows:[]},active:false,checked:false};
+    RN_DATA=j; RN_TIME=Date.now(); rnRefresh(); if($("rnNotice"))rnInfo({...j,built:true});rnAlert(j); rnPing(j.adapt);
     if(RN_PANEL==="review"&&j.adapt?.summary?.time!==RN_REPORT?.summary?.time) rnReview();
-  }catch(e){ if(Date.now()-RN_TIME>12000) rnRefresh(); }
+  }catch(e){ if(Date.now()-RN_TIME>12000){rnRefresh();rnInfoFetch();} }
   finally{ clearTimeout(timer); RN_BUSY=false; }
 }
 setTimeout(()=>{rnRefresh();rnFetch()},350); setInterval(rnFetch,3000);
@@ -6412,7 +6478,7 @@ function rsPaper(r){ return r.watch||String(r.id||"").startsWith("W|")?(r.token?
    a 15-minute dip inside an up day is NOT a PE reason (it was counted as ✓ in v204 → POWERINDIA / SRF / SIEMENS / CONCOR PE lost). */
 const RS_IDX=["NIFTY","BANKNIFTY","FINNIFTY","SENSEX","MIDCPNIFTY"], RS_MCX=["GOLD","SILVER","CRUDEOIL","NATURALGAS","COPPER","ZINC","ALUMINIUM","LEAD","NICKEL","GOLDM","SILVERM","CRUDEOILM","NATGASMINI"];
 let RSV="ALL";
-function rsVerdict(r,R,fe){ const X=(R||{}).ctx||{}, up=r.side!=="PE", sg=up?1:-1, sym=r.symbol, idx=RS_IDX.includes(sym), mcx=RS_MCX.includes(sym);
+function rsVerdict(r,R,fe){ const X=(R||{}).ctx||{}, up=r.side!=="PE", sg=up?1:-1, sym=r.symbol, idx=RS_IDX.includes(sym), mcx=r.exch==="MCX"||RS_MCX.includes(sym);
   const sn=X.symsec&&X.symsec[sym], S=sn&&X.sec?X.sec[sn]:null, st=X.pct?X.pct[sym]:null, nf=X.nifty, n15=X.n15, sp=v=>(v>=0?"+":"")+Number(v).toFixed(2)+"%";
   const hm=new Date(Date.now()+(330+new Date().getTimezoneOffset())*60000).toTimeString().slice(0,5);
   const C=[], no=[], wait=[]; const ok=(t)=>C.push([true,t]), bad=(t,hard)=>{ C.push([false,t]); (hard?no:wait).push(t); };
@@ -6426,7 +6492,7 @@ function rsVerdict(r,R,fe){ const X=(R||{}).ctx||{}, up=r.side!=="PE", sg=up?1:-
   if(mcx){ const pb=typeof pgBlock==="function"?pgBlock(sym,up):null; if(pb) bad(pb[1],pb[0]); }
   if(!mcx&&CRASHST&&CRASHST.level==="ALERT"&&CRASHST.side===(up?"DOWN":"UP")) bad(up?"🚨 market crash alert — இப்போ CE வேண்டாம்":"🎰 market வேகமா ஏறுது — இப்போ PE வேண்டாம்",true);
   if(mcx){ st!=null?(sg*st>=0.2?ok(`🛢 ${sym} futures ${sp(st)}`):sg*st<=-0.2?bad(`🛢 ${sym} futures ${sp(st)} — எதிர்`,true):bad(`🛢 ${sym} futures ${sp(st)} — flat`,false)):bad("🛢 MCX direction data இல்லை",false); }
-  const lz=typeof srcLoser==="function"?srcLoser(r.source):null; if(lz) bad(`⚫ ${esc(String(r.source||"").slice(0,24))} — removed strategy (${lz.win}% win, ₹${n2(lz.net)})`,true);
+  const lz=typeof srcLoser==="function"?srcLoser(r.source):null; if(lz) bad(`Paper review · ${lz.win}% win, ₹${n2(lz.net)}`,false);
   if(fe!=null&&fe<-3) bad(`📉 entry-க்கு கீழ விழுந்துடுச்சு (${Number(fe).toFixed(0)}%) — காத்திரு`,false);
   else if(fe!=null) fe<=3?ok(`🎯 entry அருகில் (+${Number(fe).toFixed(0)}%) — ₹${n2((r.entry||0)*1.03)} வரை மட்டும்`):fe>12?bad(`🏃 ஏற்கனவே +${Number(fe).toFixed(0)}% — late, துரத்த வேண்டாம்`,true):bad(`🏃 +${Number(fe).toFixed(0)}% ஏறிடுச்சு — dip-க்கு காத்திரு`,false);
   if(!mcx&&hm<"09:45") bad("⏰ 9:45 முன் — record: காலை calls பெரும்பாலும் SL",false);
@@ -6498,7 +6564,7 @@ const RM_SEEN={};
 function rmLive(list){ const m=new Map(); (list||[]).forEach(r=>{ if(r.state==="RISING"||r.state==="STRONG"||r.state==="BUILDING"||r.burst){ if(r.id) m.set("i:"+r.id,r); if(r.token) m.set("t:"+r.token+"|"+r.side,r); } }); return m; }
 /* v236 MOVE light — ONLY when the full answer is ✅ எடு (NIFTY + SECTOR + stock + time + not late all agree):
    CE → 🟢 green blink (sector going up) · PE → 🔴 red blink (sector crashing). Sector flat / against, market against, late → NO light,
-   just one grey line saying why. MCX cards light only after 15:30 (before that the screen is for stocks / NIFTY / stock options). */
+   just one grey line saying why. MCX cards follow MCX sessions. */
 function istHM(){ const n=new Date(Date.now()+330*60000); return String(n.getUTCHours()).padStart(2,"0")+":"+String(n.getUTCMinutes()).padStart(2,"0"); }
 /* v237 market direction from the server's NIFTY numbers (day % + last 15 min on closed 5-min candles) */
 function niftyDir(){ const X=((typeof LAST_S!=="undefined"&&LAST_S&&LAST_S.riser)||{}).ctx||{}, nf=X.nifty, n=X.n15, n30=X.n30, fx=X.nfx||{};
@@ -6514,7 +6580,7 @@ function niftyDir(){ const X=((typeof LAST_S!=="undefined"&&LAST_S&&LAST_S.riser
    Rating is setup quality, NOT a win %: the line under it shows the real paper record. */
 const OI_CE={"Long Built Up":[1.5,"Long build-up — fresh buyers"],"Short Covering":[0.4,"Short covering — sellers exiting (often short-lived)"],"Short Built Up":[-1,"Short build-up — sellers adding"],"Long Unwinding":[-0.6,"Long unwinding — buyers exiting"]};
 const OI_PE={"Short Built Up":[1.5,"Short build-up — fresh sellers"],"Long Unwinding":[0.4,"Long unwinding — buyers exiting"],"Long Built Up":[-1,"Long build-up — buyers adding"],"Short Covering":[-0.6,"Short covering — price lifting"]};
-function jkRate(a,r,V){ const X=((typeof LAST_S!=="undefined"&&LAST_S&&LAST_S.riser)||{}).ctx||{}, up=(a.side||r.side)!=="PE", sg=up?1:-1, P=[];
+function jkRate(a,r,V,ctx){ const X=ctx||((typeof LAST_S!=="undefined"&&LAST_S&&LAST_S.riser)||{}).ctx||{}, up=(a.side||r.side)!=="PE", sg=up?1:-1, P=[];
   const add=(n,v,t,ok)=>{ P.push([n,v,t,ok]); return v; };
   let s=0; const ch=+(r.chg3m||0);
   s+=add("Momentum",Math.min(2,(ch>=10?2:ch>=6?1.5:ch>=4?1:0.5)+(r.burst?0.3:0)),`+${ch}% / 3 min${r.burst?" · burst":""}`,ch>=4);
@@ -6524,16 +6590,19 @@ function jkRate(a,r,V){ const X=((typeof LAST_S!=="undefined"&&LAST_S&&LAST_S.ri
   s+=add("Stock volume",idx?0.8:vr==null?0.3:vr>=2?1.5:vr>=1.2?1:vr>=0.8?0.4:-0.5,idx?"index":vr==null?"–":`${vr}× normal${vr<0.8?" — weak":""}`,idx||(vr!=null&&vr>=1.2));
   const oiK=Object.keys(OI_CE).find(k=>String(r.oi||"").includes(k)), oiv=oiK?(up?OI_CE:OI_PE)[oiK]:null;
   s+=add("OI",oiv?oiv[0]:0,oiv?oiv[1]:"OI data இல்லை",oiv?oiv[0]>=1:null);
-  const D=typeof niftyDir==="function"?niftyDir():{dir:null}, d=D.dir;
-  const mk=d==null?0:(up?(d==="UP"?1.5:d==="up"?0.8:d==="DOWN"?-2:d==="down"?-1:0):(d==="DOWN"?1.5:d==="down"?0.8:d==="UP"?-2:d==="up"?-1:0));
-  s+=add("Market",mk,`NIFTY ${D.nf!=null?(D.nf>=0?"+":"")+D.nf+"%":"–"} · 15m ${D.n!=null?(D.n>=0?"+":"")+D.n+"%":"–"}${X.n30!=null?` · 30m ${X.n30>=0?"+":""}${X.n30}%`:""}`,mk>0?true:mk<0?false:null);
+  const mcx=r.exch==="MCX"||RS_MCX.includes(r.symbol),D=typeof niftyDir==="function"?niftyDir():{dir:null},d=D.dir;
+  const trend=X.pct?.[r.symbol],move=sg*(trend||0);
+  const mk=mcx?(move>=.3?1.5:move>=.1?1:move<=-.1?-1.5:0):d==null?0:(up?(d==="UP"?1.5:d==="up"?.8:d==="DOWN"?-2:d==="down"?-1:0):(d==="DOWN"?1.5:d==="down"?.8:d==="UP"?-2:d==="up"?-1:0));
+  s+=add("Market",mk,mcx?`MCX FUT · ${trend??"–"}%`:`NIFTY ${D.nf??"–"}% · 15m ${D.n??"–"}%`,mk>0?true:mk<0?false:null);
   const S=V&&V.S, sp=S?+S.pct*sg:null;
   s+=add("Sector",idx?0.5:sp==null?0:sp>=0.3?1.5:sp>=0.1?0.7:sp<=-0.2?-1.5:0,idx?"index":S?`${V.sn} ${S.pct>=0?"+":""}${Number(S.pct).toFixed(2)}%${S.up!=null?` (${S.up}/${S.n} up)`:""}`:"sector data இல்லை",idx?true:sp==null?null:sp>=0.1);
   const stp=(X.pct||{})[r.symbol||a.symbol], spp=stp!=null&&!idx?stp*sg:null;
-  s+=add("Stock",spp==null?0:spp>=0.3?1:spp<=-0.3?-1:0,stp!=null&&!idx?`${r.symbol||a.symbol} ${stp>=0?"+":""}${Number(stp).toFixed(2)}%`:"–",spp==null?null:spp>=0.3);
+  if(!mcx)s+=add("Stock",spp==null?0:spp>=.3?1:spp<=-.3?-1:0,stp!=null&&!idx?`${r.symbol||a.symbol} ${Number(stp).toFixed(2)}%`:"–",spp==null?null:spp>=.3);
+  else s+=add("Premium steps",r.state==="STRONG"?1:r.burst?.7:.3,r.state,r.state==="STRONG"||r.burst);
   const fe=+(r.from_entry||0);
   s+=add("Not late",fe<=3?0.5:fe<=8?0:fe<=15?-1:-2,`+${fe}% from entry`,fe<=8);
-  const hm=istHM(); s+=add("Time",hm<"09:45"?-0.5:hm>"14:30"?-1:0,hm,hm>="09:45"&&hm<="14:30");
+  const hm=istHM(),cutoff=(typeof RN_DATA!=="undefined"&&RN_DATA?.mcx?.last_entry)||"23:30";
+  s+=add("Time",mcx?0:hm<"09:45"?-.5:hm>"14:30"?-1:0,hm,mcx?hm<=cutoff:hm>="09:45"&&hm<="14:30");
   let q=Math.max(0,Math.min(10,Math.round(s*10)/10));
   if(V&&V.v==="NO") q=Math.min(q,4);
   const tier=q>=8?"FIRE":q>=6.5?"STRONG":q>=5?"WEAK":"SKIP", conf=q>=8?"HIGH":q>=6.5?"MEDIUM":q>=5?"LOW":"VERY LOW";
@@ -6544,11 +6613,10 @@ function jkRec(){ try{ const g=(((typeof RN_DATA!=="undefined"&&RN_DATA)||{}).fl
    v237 MOVE light (back to the earlier style, but direction-aware):
    premium climbing + the answer is not ❌ + the card's side matches the market direction → CE 🟢 green blink / PE 🔴 red blink.
    ❌ (sector / market / stock against, removed strategy, very late) or side against the market → no light, one line why.
-   ✅ எடு cards get the strongest blink. MCX cards light only after 15:30. */
+   ✅ எடு cards get the strongest blink. MCX cards follow MCX sessions. */
 function rmMove(a,M,V){ const r=M.get("i:"+a.id)||(a.token?M.get("t:"+a.token+"|"+a.side):null), k=a.id||(a.token+"|"+a.side), now=Date.now();
   const up=a.side!=="PE", mcx=typeof RS_MCX!=="undefined"&&RS_MCX.includes(a.symbol), D=(typeof niftyDir==="function"?niftyDir():{dir:null}), d=String(D.dir||"").toUpperCase();
   if(r&&(r.state!=="BUILDING"||r.burst)){
-    if(mcx&&istHM()<"15:30") return {cls:"",html:`<span class="rmlab off">🛢 MCX — 3:30-க்கு அப்புறம் தான் light</span>`};
     const no=V&&V.v==="NO";                // v238: old style — every climbing card that is not ❌ lights up (CE green jackpot / PE red crash)
     if(no){ const why=no?(V.why||"check fail"):`NIFTY ${D.nf!=null?(D.nf>=0?"+":"")+D.nf+"%":"?"} · 15m ${D.n!=null?(D.n>=0?"+":"")+D.n+"%":"?"} — market ${up?"ஏறல":"விழல"}`;
       return {cls:"",html:`<span class="rmlab off">${up?"ஏறுது":"premium ஏறுது"} +${r.chg3m}%/3m — light இல்லை: ${esc(String(why).replace(/<[^>]+>/g,"").slice(0,70))}</span>`}; }
@@ -6593,11 +6661,11 @@ function bestModeHTML(s){ const F=s.filtered||{}; if(!F.on) return ""; const H=F
   const rs=v=>(v>=0?"+":"−")+"₹"+n2(Math.abs(Math.round(v||0)));
   return `<div class="labbox" style="border:2px solid #22c55e;font-size:12.5px"><b>🏆 BEST MODE ON</b> <small class="hint">no count limit — only quality. NIFTY ${F.nifty!=null?(F.nifty>=0?"+":"")+F.nifty+"%":"–"} ${F.live?"(live)":"(scan)"} · breadth ${b?`${b[0]} up / ${b[1]} down`:"–"}</small>
    <div class="hint">Shown today: <b>${S.n||0}</b> calls · ${S.closed||0} closed · ${S.win||0} won · <b class="${(S.net||0)>=0?"up":"dn"}">${rs(S.net)}</b> &nbsp;|&nbsp; Hidden by the filter: <b>${H.n||0}</b> · ${H.closed||0} closed · ${H.win||0} won · <b class="${(H.net||0)>=0?"up":"dn"}">${rs(H.net)}</b> ${H.closed?((H.net||0)<0?"→ filter saved you money ✅":"→ filter cost money today ⚠"):""}</div>
-   <div class="hint">Hidden = weak module · stock CE when most stocks fall · stock PE unless a clear down day · volume &lt;1.5× · 3 SL in a row on a side · MCX after 1:30 PM. <b>⭐ Star strategies skip the volume / stock-PE / side-brake checks.</b> Not counted above: ${(F.dups||{}).n||0} duplicate copies of calls already shown, ${(F.retired_today||{}).n||0} signals from removed strategies.</div>
+   <div class="hint">Hidden signals · quality, risk and duplicate checks. A negative paper record is flagged for review.</div>
    ${((F.tiers||{}).star||[]).length?`<div style="margin-top:4px"><b class="up">⭐ Star strategies</b> <small class="hint">made money over 10+ calls (all calls counted) — their calls come through daily</small><div class="hint">${F.tiers.star.map(t=>`<b>${esc(t.source)}</b> ${t.win}% · ${rs(t.net)} (${t.n})`).join(" · ")}</div></div>`:""}
-   ${((F.tiers||{}).retired||[]).length?`<div style="margin-top:3px"><b class="dn">⚫ Removed strategies</b> <small class="hint">big losers still losing — no calls, tracked silently, come back by themselves if their last 30 calls turn profitable</small><div class="hint">${F.tiers.retired.map(t=>`<b>${esc(t.source)}</b> ${t.win}% · ${rs(t.net)} (${t.n})`).join(" · ")}</div></div>`:""}
+   ${((F.tiers||{}).retired||[]).length?`<div style="margin-top:3px"><b class="dn">⚠ Negative history · paper review</b> <small class="hint">Signal status is shown in Strategy health</small><div class="hint">${F.tiers.retired.map(t=>`<b>${esc(t.source)}</b> ${t.win}% · ${rs(t.net)} (${t.n})`).join(" · ")}</div></div>`:""}
    ${(F.by_module||[]).length?`<div class="hint" style="margin-top:3px">Hidden by module today: ${F.by_module.map(m=>`<b>${esc(m.source)}</b> ${m.n} (${rs(m.net)})`).join(" · ")}</div>`:""}
-   ${(F.rows||[]).length?`<details><summary class="hint">🚫 Hidden calls today (${F.rows.length}) — tracked, not shown · duplicates & removed strategies left out</summary>${simpleTbl(F.rows,[["Time",c=>esc(ampm(c.time))],["Call",c=>`<b class="${c.side==='CE'?'up':'dn'}">${esc(c.symbol)} ${c.strike!=null?n2(c.strike):""} ${c.side}</b><div class="hint">${esc(c.source||"")}</div>`],["Why hidden",c=>`<span class="hint">${esc(c.shadow_why||"")}</span>`],["P/L lot",c=>`<b class="${(c.pnl_lot||0)>=0?'up':'dn'}">${rs(c.pnl_lot)}</b>`],["Status",c=>esc(c.status||"")]])}</details>`:""}</div>`; }
+   ${(F.rows||[]).length?`<details><summary class="hint">🚫 Hidden calls today (${F.rows.length}) — tracked, not shown · duplicate copies excluded</summary>${simpleTbl(F.rows,[["Time",c=>esc(ampm(c.time))],["Call",c=>`<b class="${c.side==='CE'?'up':'dn'}">${esc(c.symbol)} ${c.strike!=null?n2(c.strike):""} ${c.side}</b><div class="hint">${esc(c.source||"")}</div>`],["Why hidden",c=>`<span class="hint">${esc(c.shadow_why||"")}</span>`],["P/L lot",c=>`<b class="${(c.pnl_lot||0)>=0?'up':'dn'}">${rs(c.pnl_lot)}</b>`],["Status",c=>esc(c.status||"")]])}</details>`:""}</div>`; }
 /* 🏹 V109 DHASVANTH — 9.5 checklist for the 5 best strategies (index · stock · commodity) */
 let DHM="All";
 const DHGC={"9.5 PRO":"#22c55e","TAKE":"#38bdf8","CAUTION":"#f59e0b","SKIP":"#ef4444","NO DATA":"#94a3b8"};
@@ -6808,8 +6876,7 @@ function stratHTML(s){
         ${L.map(m=>`<div style="margin-top:3px">${m.level?`<b style="color:#fbbf24">LEVEL ${m.level}</b>`:'<b class="up">NORMAL</b>'} · <b>${esc(m.name)}</b> <span class="hint">last call ${esc(m.last_call||"never")}${m.days_without?` · ${m.days_without} trading day(s) without`:""} · now: ${esc(m.rule)}${m.relaxed_record?` · ${esc(m.relaxed_record)}`:""}${m.note?` · ⚠ ${esc(m.note)}`:""}</span></div>`).join("")}</div>`; })()}
      <div class="hint">✅ proven = 15+ முடிந்த calls · லாபம் · PF ≥1.5 → weak modules-ஓட day-max / duplicate gate-ல் block ஆகாது (தனி lane). இப்போ: <b>${(S.proven||[]).map(esc).join(", ")||"–"}</b></div>
      ${H.length?simpleTbl(H,[["நிலை",r=>`<b>${esc(r.status)}</b>`],["Module",r=>`${r.proven?"✅ ":""}<b>${esc(r.source)}</b>`],["கடைசி call",r=>r.last?`${esc(r.last)}${r.days?` <small class="hint">(${r.days} நாள் முன்)</small>`:""}`:"–"],["Today shown",r=>r.today],["Today hidden",r=>r.hidden?`${r.hidden} <div class="hint">₹${r.hidden_pl>=0?"+":""}${n2(r.hidden_pl)}</div>`:"–"],["Recent form",r=>`<span class="hint">${esc(r.recent||"–")}</span>`],["Today block",r=>r.rejects?`${r.rejects} <div class="hint">${r.top.map(esc).join(" · ")}</div>`:"–"]],r=>r.status.startsWith("🔴")?"slrow":r.status.startsWith("🟢")?"uprow":""):'<div class="hint">Data வந்ததும் வரும்.</div>'}
-     <div class="hint">🟢 <b>working — hidden</b> = the strategy IS giving signals today, but its recent calls lost money, so they are tracked in Paper (hidden list in Calls) instead of shown. As soon as its last 30 calls make money again it comes back to the main list automatically. ⚫ = retired module.</div>
-     <div class="hint"><b>🔴 "3+ days no call"</b> = that scanner found <b>no setup that passed its own rules</b> — nothing was blocked. These strategies (Gamma Unwind Classic, Silver Bullet, Order Flow, Mannan Index, Strong Break) are strict by design; forcing a call when the setup hasn't formed would mean worse trades. <b>🟡 "gate block"</b> = a signal came but a rule stopped it — reasons below.</div>
+     <div class="hint">இன்று தனி call இல்லை என்றால் scanner OFF என்று அர்த்தமில்லை. Merged = அதே contract-ல் இன்னொரு signal. Paper WATCH = filter காரணம் பாருங்கள். Gamma Blast expiry விதிகள் பொருந்தும்போது மட்டும். High-win = சமீபத்திய 5–30 முடிந்த calls-ல் ≥60% வெற்றி, மொத்த லாபம் positive.</div>
      <div class="hint">Gate codes: Q_LATE / AFTER_2PM = after the 2:00–2:30 PM entry cutoff (late entries had too little time to reach targets) · Q_DUP / Q_DUP_ANY = same stock + side already called · Q_SL_TIGHT / SL_TIGHT = SL too close to entry (&lt;15%) · Q_OPEN_NOISE = before 9:45 AM · Q_COUNTER / Q_COUNTER_LIVE = against NIFTY · Q_BREADTH = most stocks moving the other way · Q_STOCK_PE = stock PE on a non-down day · Q_LOW_VOL = volume &lt;1.5× · Q_WEAK_MODULE = module with a losing record · Q_SIDE_BRAKE = 3 SL in a row on that side · PAUSED_NEGATIVE_EDGE = module losing after charges</div></div>
    <div class="labbox" style="border:2px solid #f59e0b"><h2>👑 Mannan Gamma Unwind (Index) <small class="hint">${st(S.mgu_calls||[])}</small></h2>
      <div class="hint">Gamma Unwind Classic-ன் (PF 18.97) core-ஐ NIFTY / BANKNIFTY chain-க்கு: spot-க்கு 1.2%-க்குள் பெரிய CE (அல்லது PE) wall-ல் <b>OI இன்றைய peak-ல் இருந்து ≥8% unwind</b> (writers cover) + அந்த premium ≥15% jump + spot momentum ≥0.12% → ATM option. Index-க்கு நாளைக்கு ஒன்று · 9:45–2:30.</div>
@@ -7089,7 +7156,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v240";
+const APPV="v241";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -7538,7 +7605,7 @@ function pgLtp(T,sym){ const x=((T||{}).items||{})[sym]; return x&&x.ltp?+x.ltp:
 /* still running? crash: price below the half-way point between the crash bar price and the pre-crash high (b.sl) */
 function pgRunning(T,b){ if(pgAge(b)>60) return false; const p=pgLtp(T,b.symbol); if(p==null||!b.price||!b.sl) return pgFresh(b);
   const half=b.price+(b.sl-b.price)/2; return b.side==="CRASH"?p<half:p>half; }
-function pageAlert(T){ const C=T.crash||{}, mcxOn=istHM()>="15:30"||istHM()<"09:00", all=(T.big||[]).filter(b=>b.mcx&&b.crash&&pgAge(b)<=60&&mcxOn);   // v236: MCX light / sound only after 15:30
+function pageAlert(T){ const C=T.crash||{}, mcxOn=RN_DATA?.mcx?.open===true, all=(T.big||[]).filter(b=>b.mcx&&b.crash&&pgAge(b)<=60&&mcxOn);   // Open MCX session
   MCXBLOCK={}; all.forEach(b=>{ if(!MCXBLOCK[b.symbol]&&(pgFresh(b)||(pgReal(b)&&pgRunning(T,b)))) MCXBLOCK[b.symbol]=b; });
   const ev=[];   // [id, kind ("danger" | "jackpot" | ""), banner text, sound fn, running?]
   all.forEach(b=>{ const real=pgReal(b), dn=b.side==="CRASH", pc=`${b.m10>0?"+":""}${b.m10}% / 10 min`, run=real&&pgRunning(T,b), p=pgLtp(T,b.symbol), now=p?` · இப்போ ₹${n2(p)}`:"";
@@ -7620,13 +7687,15 @@ function predHTML(s){
 }
 function rateTxt(e){ return /access rate|exceeding access|rate limit/i.test(String(e||""))?"⏳ Angel One API rate limit (நிமிடத்துக்கு அதிக request) — server தானா காத்திருந்து மறுபடி try பண்ணும். Data சில நிமிடம் பழையதா இருக்கலாம்.":e; }
 function render(s){
+  if(!s||!s.version||typeof s.configured!=="boolean")throw Error("Status incomplete");
+  if($("rnNotice"))rnInfo({...s,built:true});
   mergeMcx(s);
   try{ const vb=$("verWarn")||(()=>{ const d=document.createElement("div"); d.id="verWarn"; const h=document.querySelector("header")||document.body.firstElementChild; h.parentNode.insertBefore(d,h.nextSibling); return d; })();
     const ST=s.store||{};
     vb.className=s.version===APPV&&!ST.load_failed?"":"verwarn";
     if(ST.load_failed){ vb.innerHTML=`⚠ <b>பழைய calls history load ஆகல</b> — ${esc(ST.error||"GitHub load பிழை")}. உங்க பழைய data GitHub-ல் பத்திரமா இருக்கு (overwrite ஆகாது). சரி பண்ண: GitHub → Settings → Developer settings → Personal access tokens → புது token (data repo · Contents: Read and write) → Render → Environment → <b>GITHUB_TOKEN</b> மாத்தி Save. Token சரியானதும் 1 நிமிடத்தில் தானா history வரும் + இப்போ வந்த calls merge ஆகும்.`; }
     else
-    vb.innerHTML=s.version===APPV?`<span class="hint">✅ ${APPV} · server ${esc(s.version)}${ST.remote?` · 💾 ${ST.calls} calls saved`:""}${(s.sys||{}).up_min!=null?` · ⏱ up ${s.sys.up_min<120?Math.round(s.sys.up_min)+"m":Math.round(s.sys.up_min/60)+"h"}`:""}${(s.sys||{}).rss_mb?` · RAM ${s.sys.rss_mb} MB${(s.sys.mem||{}).peak?` (peak ${s.sys.mem.peak})`:""}${s.sys.mem_limit?` / ${s.sys.mem_limit} MB`:""}${s.sys.rss_mb>(s.sys.mem_high||430)?` ⚠ near the ${s.sys.mem_limit||512} MB limit`:""}${(s.status_build||{}).last_ms>3000?` · ⏳ page data took ${(s.status_build.last_ms/1000).toFixed(1)} s${(s.status_build.slow||[]).length?" ("+esc(s.status_build.slow.join(", "))+")":""}`:""}${(s.sys.mem||{}).skipped?` · ${s.sys.mem.skipped}× AI layers paused for memory`:""}`:""}</span>${(()=>{ const H=(s.sys||{}).heal||{}; const a=[]; Object.entries(H.moved||{}).forEach(([m,p])=>a.push(`${m}.py was in the wrong place (${p}) — loaded it anyway; please move it into krt/`)); (H.embedded||[]).forEach(m=>a.push(`krt/${m}.py was missing — restored from the built-in copy`)); (H.missing||[]).forEach(m=>a.push(`krt/${m}.py is missing — upload it into the krt folder`)); return a.length?`<div class="hint" style="color:#f59e0b">🩹 ${a.map(esc).join(" · ")}</div>`:""; })()}${Object.keys((s.sys||{}).loop_err||{}).length?`<div class="hint dn">⚠ failing steps: ${Object.entries(s.sys.loop_err).map(([k,v])=>`${esc(k)} (${esc(v.time)}: ${esc(v.err)})`).join(" · ")}</div>`:""}`:`⚠ Version mismatch — page ${APPV}, server ${esc(s.version||"பழையது (v82-க்கு முன்)")}. GitHub-ல் server.py / krt / web எல்லாம் upload ஆச்சா பாருங்க, Render redeploy முடிஞ்சதும் Ctrl+F5.`; }catch(e){}
+    vb.innerHTML=s.version===APPV?`<span class="hint">✅ ${APPV} · server ${esc(s.version)}${ST.remote?` · 💾 ${ST.calls} calls saved`:""}${(s.sys||{}).up_min!=null?` · ⏱ up ${s.sys.up_min<120?Math.round(s.sys.up_min)+"m":Math.round(s.sys.up_min/60)+"h"}`:""}${(s.sys||{}).rss_mb?` · RAM ${s.sys.rss_mb} MB${(s.sys.mem||{}).peak?` (peak ${s.sys.mem.peak})`:""}${s.sys.mem_limit?` / ${s.sys.mem_limit} MB`:""}${s.sys.rss_mb>(s.sys.mem_high||430)?` ⚠ near the ${s.sys.mem_limit||512} MB limit`:""}${(s.status_build||{}).last_ms>3000?` · ⏳ page data took ${(s.status_build.last_ms/1000).toFixed(1)} s${(s.status_build.slow||[]).length?" ("+esc(s.status_build.slow.join(", "))+")":""}`:""}${(s.sys.mem||{}).skipped?` · ${s.sys.mem.skipped}× AI layers paused for memory`:""}`:""}</span>${(()=>{ const H=(s.sys||{}).heal||{}; const a=[]; Object.entries(H.moved||{}).forEach(([m,p])=>a.push(`${m}.py was in the wrong place (${p}) — loaded it anyway; please move it into krt/`)); (H.embedded||[]).forEach(m=>a.push(`krt/${m}.py was missing — restored from the built-in copy`)); (H.missing||[]).forEach(m=>a.push(`krt/${m}.py is missing — upload it into the krt folder`)); return a.length?`<div class="hint" style="color:#f59e0b">🩹 ${a.map(esc).join(" · ")}</div>`:""; })()}${Object.keys((s.sys||{}).loop_err||{}).length?`<div class="hint dn">⚠ failing steps: ${Object.entries(s.sys.loop_err).map(([k,v])=>`${esc(k)} (${esc(v.time)}: ${esc(v.err)})`).join(" · ")}</div>`:""}`:`⚠ Version mismatch — page ${APPV}, server ${esc(s.version||"version pending")}. GitHub-ல் server.py / krt / web எல்லாம் upload ஆச்சா பாருங்க, Render redeploy முடிஞ்சதும் Ctrl+F5.`; }catch(e){}
     try{ const vb=$("verWarn"), sp=(s.sys||{}).speed||{}; if(vb&&(sp.cpu_limit!=null||sp.angel_min!=null)){ const bad=(sp.tips||[]).length; vb.innerHTML+=`<div style="font-size:12px;margin-top:2px;color:${bad?"#fbbf24":"#94a3b8"}">⚡ Speed: CPU ${sp.cpu_pct??"…"}% of ${sp.cpu_limit??"?"} core${sp.throttled_pct!=null?` · throttled ${sp.throttled_pct}%`:""} · Candles ${sp.angel_min??0}/${sp.angel_cap??100} per min${sp.angel_hour!=null?` · ${sp.angel_hour}/${sp.angel_hour_cap??4500} per hour (${sp.angel_reserve??300} reserved)`:""}${sp.quote_min!=null?` · Quotes ${sp.quote_min}/${sp.quote_cap??420} per min · ${sp.quote_hour}/${sp.quote_hour_cap??4500} per hour`:""}${sp.endpoints?` · Candle cache ${sp.endpoints.cache_hits} · merged ${sp.endpoints.merged} · queued ${sp.endpoints.candle.queued}`:""}${sp.angel_blocks?` · Angel blocks ${sp.angel_blocks}${Object.keys(sp.blocks_by||{}).length?" ("+Object.entries(sp.blocks_by).map(([k,v])=>esc(k)+" "+v).join(", ")+")":""}${sp.angel_last_block?" · last "+esc(sp.angel_last_block)+" "+esc(sp.last_block_kind||""):""}`:""} · ${sp.threads} threads${(sp.busy||[]).length?" · busy: "+esc(sp.busy.join(", ")):""}${bad?" — ⚠ "+esc(sp.tips.join(" · ")):""}</div>`; } }catch(e){}
   try{ if(s.error) s.error=rateTxt(s.error); if(s.full&&s.full.errors) s.full.errors=s.full.errors.map(rateTxt); }catch(e){}
   try{ PINKMODS=(((s.full||{}).ai||{}).opt||{}).mods||{}; }catch(e){ PINKMODS={}; }
@@ -7685,8 +7754,12 @@ async function load(){
   let data=null;
   const ac=window.AbortController?new AbortController():null, to=setTimeout(()=>{ try{ ac&&ac.abort(); }catch(e){} },30000);   /* v132: never wait forever */
   try { const r = await fetch("/api/status",{cache:"no-store",signal:ac?ac.signal:undefined}); if(r.status===503) throw new Error("server is preparing data"); if(!r.ok) throw new Error("HTTP "+r.status); data = await r.json(); }
-  catch(e){ clearTimeout(to); const ab=String(e&&e.name)==="AbortError"; $("subline").textContent=(String(e&&e.name)==="SyntaxError"?"Data பிழை (server JSON) — ":ab?"⏳ Server slow (no reply in 30 s) — ":"Server-ஐ அடைய முடியவில்லை (Render restart / sleep) — ")+(ab?"":(e.message||""))+" · retrying in 5 sec"; clearTimeout(pollT); pollT=setTimeout(load,5000); return; }
+  catch(e){ rnInfoFetch();clearTimeout(to); const ab=String(e&&e.name)==="AbortError"; $("subline").textContent=(String(e&&e.name)==="SyntaxError"?"Data பிழை (server JSON) — ":ab?"⏳ Server slow (no reply in 30 s) — ":"Server-ஐ அடைய முடியவில்லை (Render restart / sleep) — ")+(ab?"":(e.message||""))+" · retrying in 5 sec"; clearTimeout(pollT); pollT=setTimeout(load,5000); return; }
   clearTimeout(to);
+  if(!data||!data.version||typeof data.configured!=="boolean"){
+    rnInfoFetch(); $("subline").textContent="Server status முழுமையாக வரவில்லை · retrying";
+    clearTimeout(pollT);pollT=setTimeout(load,4000);return;
+  }
   try { render(data); } catch(e){ console.error("render",e); $("subline").textContent="⚠ Page பிழை: "+(e.message||e)+" — screenshot அனுப்புங்க (server சரியா ஓடுது)"; clearTimeout(pollT); pollT=setTimeout(load,15000); }
   try { loadV4(); } catch(e){}
 }

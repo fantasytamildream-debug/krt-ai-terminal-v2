@@ -906,8 +906,7 @@ def is_pinned(kind, key, exact=False):
 
 
 def elite_sources(calls, tri_log, day, cfg=ELITE_CFG):
-    """v198: live 30-day record per RULE (only calls inside the rule's slice count). A rule whose last 30 days turn negative
-    (≥ 8 calls and net ≤ 0 or PF < 1) is marked OFF and stops feeding the Spider until it recovers."""
+    """Continue scanning through drawdowns. Separate paper review from the winning list."""
     import datetime as _dt
     d0 = str(_dt.date.fromisoformat(str(day)[:10]) - _dt.timedelta(days=cfg["days"]))
     by = defaultdict(list)
@@ -931,10 +930,10 @@ def elite_sources(calls, tri_log, day, cfg=ELITE_CFG):
         a = _agg(pn) if pn else {"n": 0, "win": None, "net": 0}
         pos, neg = sum(x for x in pn if x > 0), -sum(x for x in pn if x < 0)
         a["pf"] = round(pos / neg, 2) if neg > 0 else None
-        off = a["n"] >= 8 and (a["net"] <= 0 or (a["pf"] is not None and a["pf"] < 1))
-        out[r["label"]] = {"kind": "rule", "key": r["label"], **a, "pinned": True, "auto": not off, "off": off, "drop": off,
+        review = a["n"] >= 8 and (a["net"] <= 0 or (a["pf"] is not None and a["pf"] < 1))
+        out[r["label"]] = {"kind": "rule", "key": r["label"], **a, "pinned": True, "auto": not review, "off": False, "review": review, "drop": review,
                            "why": (f"30 நாள்: {a['n']} closed · win {a['win'] if a['win'] is not None else '–'}% · PF {a['pf'] or '–'} · net ₹{a['net']:,}"
-                                   + f" · (முழு record {r['rec']})" + (" · ⛔ கடைசி 30 நாள் நஷ்டம் → OFF" if off else ""))}
+                                   + f" · (முழு record {r['rec']})" + (" · 30-day loss · paper review" if review else ""))}
     return out
 
 
@@ -983,8 +982,8 @@ def silver_calls(calls, tri_log, elite, day, now_hm, cfg=ELITE_CFG):
             risk = c.get("risk") or round((float(c["entry"]) - float(c["sl"])) * float(c.get("lot") or 1))
         except Exception:
             risk = None
-        if rec.get("off") or c.get("shadow"):
-            s, txt = "MONITOR", ("WATCH · 30-day record paused · " + rec["why"]) if rec.get("off") else "WATCH · quality gate"
+        if rec.get("review") or rec.get("off") or c.get("shadow"):
+            s, txt = "MONITOR", ("WATCH · paper review · " + rec["why"]) if rec.get("review") or rec.get("off") else "WATCH · quality gate"
         if s in ("OK", "ENTRY"):
             from .fastfeed import price
             p, sl, lot, e = (price(c.get(k)) for k in ("ltp", "sl", "lot", "entry"))

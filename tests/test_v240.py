@@ -14,7 +14,8 @@ def _setup(monkeypatch, calls, tiers, recent):
     monkeypatch.setattr(CL.STORE, "load", lambda: {"calls": calls})
     monkeypatch.setattr(CL, "PROVEN", {"t": 9e18, "set": {"x"}, "rows": {}, "tiers": tiers, "recent": recent})
     BV.EARLY.clear()
-    monkeypatch.setattr(S, "opt_quotes", lambda items, ttl=5: {"11": {"ltp": 104}, "12": {"ltp": 24.8}, "13": {"ltp": 41}, "14": {"ltp": 3.1}, "15": {"ltp": 79}})
+    monkeypatch.setattr(S.FF, "clock", lambda: pd.Timestamp(f"{DAY} 11:10"))
+    monkeypatch.setattr(S,"_observed",lambda ex,tk: {"11": {"ltp": 104}, "12": {"ltp": 24.8}, "13": {"ltp": 41}, "14": {"ltp": 3.1}, "15": {"ltp": 79}}.get(tk,{}).get("ltp"))
     monkeypatch.setattr(S, "rise_ctx", lambda syms: {"nifty": -0.5, "n15": -0.25, "n30": -0.35, "nfx": {"off_hi": -0.55},
                                                     "symsec": {"TCS": "IT"}, "sec": {"IT": {"pct": -0.8, "up": 2, "n": 10}}, "pct": {"TCS": -1.1}})
     RS.STATE["live"] = [{"token": "11", "state": "STRONG", "chg3m": 6}]
@@ -22,23 +23,23 @@ def _setup(monkeypatch, calls, tiers, recent):
 
 
 def test_top_calls_all_strategies(monkeypatch):
-    c = lambda i, sym, side, e, sl, T, tok, src, **k: {"id": i, "date": DAY, "status": "OPEN", "symbol": sym, "strike": 1, "side": side, "entry": e, "sl": sl,
+    c = lambda i, sym, side, e, sl, T, tok, src, **k: {"id": i, "date": DAY, "status": "OPEN", "symbol": sym, "strike": 1, "side": side, "entry": e, "sl": sl, "expiry": "2026-12-29",
                                                         "targets": T, "token": tok, "exch": "NFO", "time": "11:02", "source": src, "lot": 65, **k}
     calls = {"a": c("a", "NIFTY", "PE", 101.3, 80, [130, 150], "11", "Index Jackpot"),
-             "b": c("b", "PIIND", "CE", 23.0, 19.5, [32], "12", "Chart pattern"),                  # removed strategy → never
-             "c": c("c", "TCS", "PE", 40, 30, [45, 55], "13", "MCXOF", shadow=True),              # hidden but 🏅 high-win → shown, warned
+             "b": c("b", "PIIND", "CE", 23.0, 19.5, [32], "12", "Chart pattern"),                  # against direction and outside entry window
+             "c": c("c", "TCS", "PE", 40, 30, [45, 55], "13", "MCXOF", shadow=True),              # negative P/L → paper review
              "d": c("d", "NIFTY", "PE", 60, 50, [75], "15", "Index Jackpot")}                     # T1 already hit → not chased
     tiers = {"Index Jackpot": {"win": 90, "n": 10, "net": 37610, "tier": "STAR"}, "Chart pattern": {"win": 42, "n": 130, "net": -176369, "tier": "RETIRED"},
              "MCXOF": {"win": 70, "n": 30, "net": -20590, "tier": None}}
     recent = {"Index Jackpot": {"n": 10, "win": 90, "net": 37610}, "Chart pattern": {"n": 25, "win": 40, "net": -23960}, "MCXOF": {"n": 30, "win": 70, "net": -20590}}
     _setup(monkeypatch, calls, tiers, recent)
     BV.EARLY["X|11:05"] = {"symbol": "TATASTEEL", "date": DAY, "time": "11:05", "full": f"{DAY} 11:05", "side": "SELL", "mult": 4.2, "move": -0.6,
-                           "price": 150, "opt": {"token": "14", "strike": 150, "lot": 5500, "exch": "NFO"}, "early": True}
-    R = S.top_calls()
+                           "price": 150, "opt": {"token": "14", "expiry":"2026-12-29", "strike": 150, "lot": 5500, "exch": "NFO"}, "early": True}
+    R = S.top_calls(list(calls.values()))
     got = {r["symbol"]: r for r in R["rows"]}
     assert "PIIND" not in got
     assert got["NIFTY"]["q"] >= 9 and got["NIFTY"]["tier"] == "FIRE" and got["NIFTY"]["token"] == "11"
-    assert got["TCS"]["hw"] and got["TCS"]["q"] <= 7.9 and "losses big" in got["TCS"]["warn"]
+    assert not got["TCS"]["hw"] and got["TCS"]["watch"] and got["TCS"]["q"] <= 7.9 and "negative P/L" in got["TCS"]["warn"]
     assert got["TATASTEEL"]["kind"] == "EARLY" and got["TATASTEEL"]["side"] == "PE"
     assert [r["q"] for r in R["rows"]] == sorted([r["q"] for r in R["rows"]], reverse=True)
 

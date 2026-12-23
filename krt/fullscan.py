@@ -914,10 +914,14 @@ def run_full(ag, prog=lambda m: None, daily_sources=()) -> dict:
         try:     # ⚡ Gamma Blast V3 — index GEX (estimated, completed 5-min candles confirm)
             from .v3 import gex_index
             for x_ in idx:
-                if x_.get("chain"):
+                if not x_.get("chain"):
+                    continue
+                try:
                     ex_, tk_ = INDEX_SPOT[x_["index"]]
                     cdl = ag.candles(ex_, tk_, "FIVE_MINUTE", pd.Timestamp(session) + pd.Timedelta(hours=9, minutes=15), now)
                     gex.append(gex_index(x_, now, cdl))
+                except Exception as e:
+                    errors.append(f"Gamma V3 {x_.get('index')}: {e}")
         except Exception as e:
             errors.append(f"Gamma V3: {e}")
     except Exception as e:
@@ -926,14 +930,17 @@ def run_full(ag, prog=lambda m: None, daily_sources=()) -> dict:
     footprint = build_footprint(idx, universe, bu_tag, now)
     prog("Gamma blast")
     from .gamma import index_gamma, stock_gamma
+    gamma = {"index": [], "stocks": [], "calendar": []}
+    cap_ = (load_settings().get("risk") or {}).get("max_risk_per_trade", 2500)
     try:
-        cap_ = load_settings().get("risk", {}).get("max_risk_per_trade", 2500)
-        g_idx, g_cal = index_gamma(idx, now, cap_)
-        g_stk = stock_gamma(ag, inst, universe, now, contracts, cap_) if live else []
-        gamma = {"index": g_idx, "stocks": g_stk, "calendar": g_cal}
+        gamma["index"], gamma["calendar"] = index_gamma(idx, now, cap_)
     except Exception as e:
-        gamma = {"index": [], "stocks": [], "calendar": []}
-        errors.append(f"Gamma: {e}")
+        errors.append(f"Gamma index: {e}")
+    if live:
+        try:
+            gamma["stocks"] = stock_gamma(ag, inst, universe, now, contracts, cap_)
+        except Exception as e:
+            errors.append(f"Gamma stocks: {e}")
     hv = sorted(universe, key=lambda u: -u["vol_ratio"])[:20]
     for u in hv:
         u["oi_tag"] = bu_tag.get(u["symbol"], "")
@@ -956,10 +963,10 @@ def run_full(ag, prog=lambda m: None, daily_sources=()) -> dict:
         summary.append("இப்போ rules எல்லாம் pass ஆன setup இல்லை → WAIT.")
 
     swing = {"5": [], "10": []}
-    if SWING_ON:                 # V10: Swing 5D/10D நிறுத்தம் (win 0% / 14%) — API calls-உம் மிச்சம். பழைய open swing calls exit வரை track ஆகும்.
+    if SWING_ON and (not live or "14:30" <= now.strftime("%H:%M") <= "15:25"):
         prog("Swing picks")
-        from .swing import swing_picks
         try:
+            from .swing import swing_picks
             swing = swing_picks(ag, inst, universe, C, idx, trend, now, session)
         except Exception as e:
             errors.append(f"Swing: {e}")
@@ -1324,8 +1331,8 @@ def fast_tick(ag, res):
         tr = update_calls(ag, session, now, live, [], [], [], [], {"10": [], "5": []}, add=False,
                           gamma=[x for x in g_items if x["status"] == "TRIGGERED"])
         res["tracking"] = tr
-    except Exception:
-        pass
+    except Exception as exc:
+        res.setdefault("errors", []).append(f"Gamma tick / calls: {exc}")
     res["tick_time"] = str(now if not live else pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None).floor("s"))
     return res
 
@@ -1492,7 +1499,7 @@ def run_breakouts(ag, inst, res, universe, now, live):
     return {"time": now.strftime("%H:%M"), "CE": out["CE"], "PE": out["PE"]}
 
 
-SWING_ON = False
+SWING_ON = True
 
 STRONG = {"start": 9 * 60 + 30, "end": 14 * 60 + 30, "max_dist": 1.2, "vol_x": 2.0, "day_vr": 1.5, "fresh_bars": 3,
           "max_check": 12, "max_day": 10 ** 6, "retest_pct": 0.25}
@@ -2577,8 +2584,8 @@ def compute_all_rounder(res):
         from .calls import add_all_rounder
         if res.get("live"):
             add_all_rounder(out, _now())
-    except Exception:
-        pass
+    except Exception as exc:
+        res.setdefault("errors", []).append(f"All rounder: {exc}")
     return out
 
 

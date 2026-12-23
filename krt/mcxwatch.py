@@ -21,17 +21,57 @@ def complete(m1, minutes, now, step=1):
     return bars.loc[good & (bars.index+pd.Timedelta(minutes=minutes)<=now)].dropna()
 
 
+# One producer (tick_loop). Readers only see immutable snapshots per symbol.
+_TAPE = {}
+
+
 def update(names, quotes, now, universe):
+    from .pulse import pct
     for tk,sym in names.items():
         if sym not in universe:
             continue
-        q = quotes.get(tk) or {}
-        ts = feed_time(q,now,30)
-        if ts is None or not price(q.get("ltp")) or q.get("exchange") not in (None,"MCX"):
+        q = quotes.get(str(tk)) or quotes.get(tk) or {}
+        ts, p = feed_time(q,now,30), price(q.get("ltp"))
+        if (ts is None or not p or q.get("exchange") not in (None,"MCX")
+                or str(q.get("symbolToken",tk))!=str(tk)):
             continue
-        if sym in FUTURES and FUTURES[sym][0]>=ts:
+        prev = _TAPE.get(sym) or {}
+        same = prev.get("token")==str(tk) and prev["ts"].date()==ts.date()
+        if same and prev["ts"]>=ts:
             continue
-        FUTURES[sym] = ts,price(q["ltp"])
+        if not same or (ts-prev["ts"]).total_seconds()>60:
+            prev = {}
+        hist = [(t,v) for t,v in prev.get("hist",[]) if 0<(ts-t).total_seconds()<=180]
+        hist.append((ts,p))
+        drop = (p/max(v for _,v in hist)-1)*100
+        jump = (p/min(v for _,v in hist)-1)*100
+        change = pct(q,p)
+        drift = (p/hist[0][1]-1)*100
+        kind = ("CRASH" if drop<=-1 and drift<0 else "SURGE" if jump>=1 and drift>0
+                else "CRASH" if change is not None and change<=-3 and drift<=0
+                else "SURGE" if change is not None and change>=3 and drift>=0 else None)
+        last = dict(prev.get("last",{}))
+        event = prev.get("event") if kind==prev.get("kind") else None
+        if (kind and kind!=prev.get("kind") and
+                (kind not in last or (ts-last[kind]).total_seconds()>=180)):
+            last[kind] = ts
+            event = dict(id=f"MCX|{sym}|{tk}|{kind}|{ts}",symbol=sym,kind=kind,exch="MCX",
+                         pct=round(change,2) if change is not None else None,
+                         stamp=ts.strftime("%H:%M:%S"),drop=round(drop,2),jump=round(jump,2))
+        FUTURES[sym] = ts,p
+        _TAPE[sym] = dict(ts=ts,token=str(tk),hist=hist,kind=kind,event=event,last=last,
+                          move=dict(pct=change,drift=round(drift,3),n=len(hist),stamp=str(ts)))
+
+
+def tape(now):
+    moves, events = {}, []
+    for sym, r in _TAPE.copy().items():
+        if not recent(r["ts"],now+pd.Timedelta(seconds=2),32):
+            continue
+        moves[sym] = r["move"]
+        if r.get("event") and recent(r["last"][r["kind"]],now+pd.Timedelta(seconds=2),47):
+            events.append(r["event"])
+    return moves, events
 
 
 def contracts(inst, CM, now):

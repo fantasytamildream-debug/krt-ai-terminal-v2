@@ -24,5 +24,5 @@ r=run(`rmMove({id:"S",side:"PE"},rmLive([]),null)`); assert.equal(r.cls,""); ass
 r=run(`rmMove({id:"C",side:"CE",symbol:"CRUDEOIL"},M,{v:"TAKE"})`); assert.equal(r.cls,"");                 // MCX before 15:30 → none
 // slow grind: 0.45 % off the day's low, 15m +0.10, 30m +0.20 → UP
 run(`LAST_S.riser.ctx={nifty:-0.11,n15:0.10,n30:0.20,nfx:{off_lo:0.46,off_hi:-0.12,ltp:25440,lo:25320,hi:25470}}`); assert.equal(run("niftyDir().dir"),"UP");
-assert.ok(html.includes("@keyframes rmvf{")&&html.includes("function rnLiveCard(r,V,J)")&&html.includes("bestCard(rnLiveCard(r,V,J))"));
+assert.ok(html.includes("@keyframes rmvf{")&&html.includes("function rnLiveCard(r,V,J)")&&html.includes("bestCard(card)"));
 console.log("v239 rating + light UI passed.", strong.q, weak.q);
