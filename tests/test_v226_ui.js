@@ -20,10 +20,11 @@ box.querySelectorAll=()=>[];
 function run(s){return vm.runInContext(s,ctx)}
 run(js.slice(js.indexOf("let RNF="),js.indexOf("/* v189 🚀🎰 RISING JACKPOT")));
 run("RN_DATA=data; RN_TIME=Date.now(); rnRefresh()");
-for(const needle of ["BEST SETUP","GOOD","RISKY","எல்லாம் (",
-    "CRASH","Gainers","Losers","DN1","UP1","53s","Gamma 2/12"]){
+for(const needle of ["BEST SETUP","GOOD","RISKY","எல்லாம் (","53s","Gamma 2/12"]){
   assert.ok(box.innerHTML.includes(needle),needle);
 }
+// v237: the Gainers / Losers rows are removed from the top box on request (old style)
+for(const gone of ["Gainers","Losers"]) assert.ok(!box.innerHTML.includes(gone),gone);
 assert.ok(box.innerHTML.indexOf("high")<box.innerHTML.indexOf("mid"));
 run("rnSelect('BEST')");
 assert.ok(box.innerHTML.includes("high")&&!box.innerHTML.includes("mid")&&!box.innerHTML.includes("Momentum 72/100"));

@@ -297,11 +297,16 @@ def sessions(d5, now, mcx=False):
         out["prev_q"], out["cur_q"], out["q_sweep"] = p, c_, sw
     # observation-window history on the sessions we have (small sample — shown as such)
     stats = []
-    days = sorted(set(d5.index.normalize()))
+    # v237: time-of-day strings + day keys computed ONCE (was re-formatting every candle ~1,450 times → 40 s on 120 days of 5-min data)
+    hmv = np.asarray(d5.index.strftime("%H:%M"))
+    dkey = np.asarray(d5.index.normalize())
     for w in model["windows"]:
         mv = []
-        for dd in days:
-            x = d5[(d5.index.normalize() == dd) & (d5.index.strftime("%H:%M") >= w[0]) & (d5.index.strftime("%H:%M") < w[1])]
+        m_ = (hmv >= w[0]) & (hmv < w[1])
+        if not m_.any():
+            continue
+        x_ = d5[m_]
+        for _, x in x_.groupby(dkey[m_], sort=True):
             if len(x) >= 2:
                 mv.append((float(x["close"].iloc[-1]) / float(x["open"].iloc[0]) - 1) * 100)
         if mv:

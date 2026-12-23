@@ -897,7 +897,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v236"
+APP_VERSION = "v237"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -10665,16 +10665,20 @@ def intel_loop():
     symbol per 90 s) and checks the live price for the two 'approaching' alerts. Market hours only; never places an order."""
     from krt import intel as IN
     while True:
-        time.sleep(30)
+        time.sleep(45)
         try:
             t = now_ist()
             if t.weekday() >= 5 or not angel_configured():
                 continue
             hm = t.strftime("%H:%M")
-            syms = list(dict.fromkeys(ICT_WATCH + INTEL["recent"][:2]))
+            # v237: background = indexes (+ an MCX symbol you opened, after 15:30) only, and only when the Angel budget is free —
+            # stock symbols are analysed when you open them, never in the background (saves candle calls for the live scans)
+            syms = list(dict.fromkeys(ICT_WATCH + [x for x in INTEL["recent"][:2] if x in IN.IDX or x in IN.MCX or x in WT_MCX]))
+            if not _bg_heavy_ok():
+                continue
             for sym in syms:
                 mcx = sym in IN.MCX or sym in WT_MCX
-                if (mcx and not ("09:00" <= hm <= "23:30")) or (not mcx and not ("09:15" <= hm <= "15:32")):
+                if (mcx and not ("15:30" <= hm <= "23:30")) or (not mcx and not ("09:15" <= hm <= "15:32")):
                     continue
                 try:
                     an = get_angel()
