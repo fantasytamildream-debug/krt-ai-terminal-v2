@@ -897,7 +897,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v234"
+APP_VERSION = "v236"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -3311,7 +3311,36 @@ def stk_stock(sym):
     return out
 
 
-INTEL = {"cache": {}, "shot_day": None, "shot_n": 0}
+INTEL = {"cache": {}, "shot_day": None, "shot_n": 0, "recent": []}
+ICTMEM = None
+
+
+def ict_mem():
+    """v235 🧠 setup memory + timestamped alert history (data/intel_mem.json — runtime file, never shipped in a zip)."""
+    global ICTMEM
+    if ICTMEM is None:
+        from krt import ictsmc as ICT
+        ICTMEM = ICT.Memory(str(ROOT / "data" / "intel_mem.json"))
+    return ICTMEM
+
+
+def ict_ingest(R, sym, replay=False):
+    """Alerts for this analysis: structural ones carry the confirmed candle time; 'approaching' ones use the live tick.
+    Replay (asof) never writes to memory — it only shows what the alerts were at that time."""
+    from krt import ictsmc as ICT
+    ict = R.get("ict") or {}
+    if not ict.get("ok"):
+        return
+    L = R.get("live") or {}
+    live_ok = bool((R.get("header") or {}).get("live")) and not replay and L.get("src") not in (None, "last 5-min close")
+    A = ICT.alerts_for(sym, ict, L.get("price"), live_ok, now_ist().strftime("%Y-%m-%d %H:%M:%S"))
+    if replay:
+        R["alerts_now"] = sorted(A, key=lambda a: str(a.get("t") or ""), reverse=True)
+        return
+    M = ict_mem()
+    M.ingest(sym, ict, A, now_ist().strftime("%Y-%m-%d %H:%M:%S"))
+    R["alerts_now"] = M.recent(sym, 25)
+    R["mem"] = {"stats": M.stats(sym), "all": M.stats(), "hist": M.history(sym, 25)}
 
 
 def intel_get(sym, asof=None, side_hint=None):
@@ -3329,6 +3358,10 @@ def intel_get(sym, asof=None, side_hint=None):
                 intel_live(R, sym, load_inst(ROOT / "data" / "cache"))
             except Exception as e:
                 R["live_err"] = f"{type(e).__name__}"
+        try:
+            ict_ingest(R, sym, replay=bool(asof))
+        except Exception:
+            traceback.print_exc()
         return R
     inst = load_inst(ROOT / "data" / "cache")
     t0 = now_ist().tz_localize(None)
@@ -3415,6 +3448,12 @@ def intel_get(sym, asof=None, side_hint=None):
             traceback.print_exc()
             R["live_err"] = f"{type(e).__name__}: {str(e)[:80]}"
     R["telegram"] = intel_telegram(R)
+    try:
+        ict_ingest(R, sym, replay=bool(asof))
+        if not asof:
+            INTEL["recent"] = ([sym] + [x for x in INTEL["recent"] if x != sym])[:3]
+    except Exception:
+        traceback.print_exc()
     return R
 
 
@@ -3471,17 +3510,35 @@ def intel_live(R, sym, inst):
         entry_spot = live if near else round((zlo + zhi) / 2, 2)
         risk_pts = abs(entry_spot - sl)
         rr = round(abs(T[0] - entry_spot) / max(risk_pts, 1e-9), 2)
+        rr_d = round(abs(T[-1] - entry_spot) / max(risk_pts, 1e-9), 2)          # v235: R:R to the final draw on liquidity (ICT targets)
         against = (htf == "BEAR" and up) or (htf == "BULL" and not up)
-        if broken:
+        st_ = sc.get("status")
+        if st_ == "TARGET HIT":                         # v235: the ICT setup already played out — never invite a fresh entry
+            v, why = "✔ DONE", f"{sc.get('why', '')} · புது entry வேண்டாம், அடுத்த sweep / FVG-க்கு காத்திருங்க"
+        elif st_ == "MISSED":
+            v, why = "❌ MISSED", sc.get("why") or "T1 retest இல்லாமலே வந்துடுச்சு — துரத்த வேண்டாம்"
+        elif st_ == "INVALIDATED":
+            v, why = "❌ DON'T TAKE", sc.get("why") or "setup invalid"
+        elif broken:
             v, why = "❌ DON'T TAKE", f"price SL ₹{sl:,.2f}-ஐ தாண்டிடுச்சு — setup invalid"
         elif passed:
             v, why = "❌ MISSED", f"price ஏற்கனவே T1 ₹{T[0]:,.2f} தொட்டுடுச்சு — துரத்த வேண்டாம்"
         elif against:
             v, why = "❌ DON'T TAKE", f"HTF {htf.lower()} — இந்த பக்கம் trend-க்கு எதிர்"
-        elif rr < 1.5:
-            v, why = "❌ DON'T TAKE", f"R:R {rr} (< 1.5) — reward குறைவு"
-        elif near and sc.get("status") == "CONFIRMED" and h["live"]:
-            v, why = "✅ TAKE NOW", sc["why"]
+        elif sc.get("status") == "CONFIRMED":
+            # v235: confirmed ICT entry — take only while price is still near the FVG: within ½ risk of its CE AND where R:R to the
+            # final liquidity target is still ≥ 1.5. Past that → wait for a pullback (never chase).
+            ce_ = (sc.get("zone") or {}).get("mid", zhi if up else zlo)
+            pstar = (T[-1] + 1.5 * sl) / 2.5
+            lim_ = min(ce_ + 0.5 * abs(ce_ - sl), pstar) if up else max(ce_ - 0.5 * abs(ce_ - sl), pstar)
+            inwin = (live <= lim_) if up else (live >= lim_)
+            if inwin and h["live"]:
+                v, why = "✅ TAKE NOW", sc["why"] + f" · ₹{lim_:,.2f} வரை மட்டும் entry"
+            else:
+                v, why = "⏳ WAIT", (f"confirmation ✅ ஆச்சு, ஆனா price ஓடிடுச்சு — ₹{lim_:,.2f}-க்கு {'கீழ' if up else 'மேல'} pullback வந்தா மட்டும் "
+                                     f"(chase வேண்டாம்)" if h["live"] else "market closed — அடுத்த session-ல live-ஆ பாருங்க")
+        elif rr_d < 1.5:
+            v, why = "❌ DON'T TAKE", f"R:R {rr_d} to the last liquidity target (< 1.5) — reward குறைவு"
         elif near:
             v, why = "🟡 READY — confirmation வேணும்", f"price zone-ல இருக்கு · {sc['confirm']}"
         else:
@@ -3521,13 +3578,18 @@ def intel_live(R, sym, inst):
             except Exception as e:
                 c["option_err"] = f"{type(e).__name__}"
         cards.append(c)
-    order = {"✅": 0, "🟡": 1, "⏳": 2, "❌": 3, "NO": 4}
+    order = {"✅": 0, "🟡": 1, "⏳": 2, "✔": 3, "❌": 4, "NO": 5}
     cards.sort(key=lambda c: (order.get(c["verdict"].split()[0], 5), 0 if (c["side"] == htf) else 1))
     R["calls"] = cards
     # v230 🎯 one plain line: WHAT to buy, WHERE, and WHEN (or why nothing)
-    g = next((c for c in cards if c.get("zone") and not c["verdict"].startswith("❌")), None)
+    g = next((c for c in cards if c.get("zone") and not c["verdict"].startswith(("❌", "✔"))), None)
     if not g:
-        R["guide"] = {"level": "no", "text": f"இப்போ எந்த strike-ம் எடுக்க வேண்டாம் — {R.get('reason') or 'setup இல்லை'}. {R.get('next') or ''}".strip()}
+        # v235: say which ICT step is next on the most advanced live chain (sweep → MSS → FVG → retest → confirmation)
+        S_ = ((R.get("ict") or {}).get("setups") or {})
+        lv_ = [x for x in S_.values() if x.get("status") not in ("INVALIDATED", "MISSED", "NO TARGET") and not str(x.get("status", "")).startswith("TARGET")]
+        b_ = max(lv_, key=lambda x: x.get("stage") or 0, default=None)
+        tail = (f" · {'CE' if b_['side'] == 'BULL' else 'PE'} chain: {b_['status']} — அடுத்து: {b_.get('next') or '—'}" if b_ and (b_.get("stage") or 0) >= 4 else "")
+        R["guide"] = {"level": "no", "text": f"இப்போ எந்த strike-ம் எடுக்க வேண்டாம் — {R.get('reason') or 'setup இல்லை'}. {R.get('next') or ''}{tail}".strip()}
     else:
         o = g.get("option")
         what = (f"BUY {o['text']} ({o['money']}, {o.get('expiry')}) ₹{o['entry'][0]}–₹{o['entry'][1]} · SL ₹{o['sl']} · T1 ₹{o['targets'][0]}"
@@ -3537,7 +3599,8 @@ def intel_live(R, sym, inst):
         elif g["verdict"].startswith("🟡"):
             R["guide"] = {"level": "ready", "text": f"🟡 Price zone-ல இருக்கு. 5-min confirmation வந்ததும் மட்டும்: {what}."}
         else:
-            R["guide"] = {"level": "wait", "text": f"⏳ இப்போ வேண்டாம். Spot ₹{(g['zone'][1] if g['side'] == 'BULL' else g['zone'][0]):,.2f}-க்கு வந்து confirm ஆனா: {what}."}
+            R["guide"] = ({"level": "wait", "text": f"⏳ {g['why']} → {what}."} if g.get("status") == "CONFIRMED" else
+                          {"level": "wait", "text": f"⏳ இப்போ வேண்டாம். Spot ₹{(g['zone'][1] if g['side'] == 'BULL' else g['zone'][0]):,.2f}-க்கு வந்து confirm ஆனா: {what}."})
         if R.get("final") == "NO TRADE" and R["guide"]["level"] != "no":
             R["guide"]["text"] += f" (மொத்த முடிவு: NO TRADE — {R.get('reason') or ''})"
     R["has_opt"] = has_opt
@@ -9707,6 +9770,37 @@ def _watch_prices(items, t):
     return out
 
 
+GOKI_GOOD = {"score": 55}
+
+
+def goki_alerts(t=None):
+    """v235 👑 today's GOOD Goki Mannan setups for Rising NOW — every scanner (FINAL SCANER MASTER, MASTER BLASTER, GROK BEST ONE
+    HOLDING, INTRA ELEPHANT, MON, CHAT HPY, PPPP, DOW EARANGUM, MONSTER HOLDING). GOOD = all checks pass (ENTRY), or the scanner is
+    full / one rule short with score ≥ 55 and an option plan. level: ENTRY (take, 1 lot) · WATCH (wait — why_not says what is missing)."""
+    t = t or now_ist()
+    g = (STATE.get("full") or {}).get("goki") or {}
+    if g.get("date") != str(t.date()):
+        return []
+    out, seen = [], set()
+    for r in (g.get("top") or []) + (g.get("rows") or []):
+        k = (r.get("symbol"), r.get("side"), r.get("scanner"))
+        if k in seen:
+            continue
+        seen.add(k)
+        nr = len(r.get("rules") or {}) or 9
+        nok = sum(1 for v in (r.get("rules") or {}).values() if v)
+        good = r.get("action") == "ENTRY" or ((r.get("full") or nok >= nr - 1) and (r.get("score") or 0) >= GOKI_GOOD["score"] and r.get("rp"))
+        if not good:
+            continue
+        o = r.get("option") or {}
+        out.append({"symbol": r["symbol"], "side": r["side"], "scanner": r.get("scanner"), "score": r.get("score"), "found": r.get("found"),
+                    "rules": f"{nok}/{nr}", "level": "ENTRY" if r.get("action") == "ENTRY" else "WATCH", "why_not": (r.get("why_not") or [])[:3],
+                    "price": r.get("price"), "pct": r.get("pct"), "rp": r.get("rp"), "hold": r.get("hold"),
+                    "opt": {k_: o.get(k_) for k_ in ("token", "strike", "expiry", "lot", "contract", "exch", "ltp")}})
+    out.sort(key=lambda x: (x["level"] != "ENTRY", -(x["score"] or 0)))
+    return out[:8]
+
+
 def _riser_watch(t, calls=()):
     """🚀 v155: extra strikes to watch for a fast premium rise — 🌍 World Top setups + 🐋 big-player strikes (last 60 min)."""
     from krt import worldtop as W, bigvol as BV
@@ -9737,6 +9831,17 @@ def _riser_watch(t, calls=()):
                                                     "contract": v_.get("contract"), "sl": (v_.get("plan") or {}).get("sl"),
                                                     "targets": (v_.get("plan") or {}).get("targets") or [],
                                                     "source": "🛢 Commodity big move" if k_.startswith("MCX") else "🚀 Big move"})
+    except Exception:
+        traceback.print_exc()
+    # v235 👑 Goki Mannan: today's good radar setups → Rising watches their strike (green move light + card says "👑 Goki Mannan · scanner")
+    try:
+        for g_ in goki_alerts(t):
+            o_ = g_.get("opt") or {}
+            if o_.get("token"):
+                items.setdefault(str(o_["token"]), {"symbol": g_["symbol"], "strike": o_.get("strike"), "side": g_["side"], "token": o_["token"],
+                                                    "exch": o_.get("exch") or "NFO", "expiry": o_.get("expiry"), "lot": o_.get("lot"),
+                                                    "contract": o_.get("contract"), "sl": (g_.get("rp") or {}).get("sl"),
+                                                    "targets": (g_.get("rp") or {}).get("targets") or [], "source": f"👑 Goki Mannan · {g_['scanner']}"})
     except Exception:
         traceback.print_exc()
     t60 = (t - pd.Timedelta(minutes=60)).strftime("%H:%M")
@@ -9889,6 +9994,14 @@ def _strategy_health(day):
                 rules=len(SP.WL_RULES), paused=[v["key"] for v in rules.values() if v.get("off")])
 
 
+def _goki_safe(now):
+    try:
+        return goki_alerts(now)
+    except Exception:
+        traceback.print_exc()
+        return []
+
+
 def rising_live():
     from krt import riser as RS, crash, adaptive as AD
     now = FF.clock()
@@ -9919,7 +10032,7 @@ def rising_live():
                 atm=watch if fresh else [], events=mv.get("events") or [],mcx=commodity,
                 movers={k:mv.get(k) for k in ("up", "dn", "crash", "surge", "n", "asof")},
                 flow=flow, checked=checked and st.get("flowset") is not None, health=FAST_HEALTH,
-                rjack=st.get("rjack") if checked else None,
+                rjack=st.get("rjack") if checked else None, goki=_goki_safe(now),
                 adapt=AD.panel(day, fresh and "rising_quotes" not in LOOP_ERR, _observed),
                 errors=[k for k in ("spider","riser","rising_quotes","strategy_health","paper_stream","adaptive") if k in LOOP_ERR])
 
@@ -10543,6 +10656,38 @@ def real_hms():
     return pd.Timestamp.now(tz="Asia/Kolkata").strftime("%H:%M:%S")
 
 
+ICT_WATCH = ["NIFTY", "BANKNIFTY", "SENSEX"]
+
+
+def intel_loop():
+    """v235 🧠 ADVANCE ALERT ENGINE — keeps the ICT setup memory running without the page open: NIFTY · BANKNIFTY · SENSEX
+    + the last 2 symbols you opened (MCX ones in MCX hours). Every 30 s it re-uses the 90-s analysis cache (≈1 candle call per
+    symbol per 90 s) and checks the live price for the two 'approaching' alerts. Market hours only; never places an order."""
+    from krt import intel as IN
+    while True:
+        time.sleep(30)
+        try:
+            t = now_ist()
+            if t.weekday() >= 5 or not angel_configured():
+                continue
+            hm = t.strftime("%H:%M")
+            syms = list(dict.fromkeys(ICT_WATCH + INTEL["recent"][:2]))
+            for sym in syms:
+                mcx = sym in IN.MCX or sym in WT_MCX
+                if (mcx and not ("09:00" <= hm <= "23:30")) or (not mcx and not ("09:15" <= hm <= "15:32")):
+                    continue
+                try:
+                    an = get_angel()
+                    if hasattr(an, "paused") and an.paused("candle"):
+                        break
+                    intel_get(sym)
+                except Exception:
+                    traceback.print_exc()
+                time.sleep(2)
+        except Exception:
+            traceback.print_exc()
+
+
 def elite_loop():
     """👑 Elite: ஒவ்வொரு 15-min candle முடிந்த 1 நிமிடத்தில் (9:31, 9:46, 10:01…) — deep scan-க்கு காத்திருக்காது."""
     global ANGEL
@@ -10769,6 +10914,24 @@ class H(BaseHTTPRequestHandler):
                     return self._send(200, _json({"idx": list(WT_IDX), "mcx": list(WT_MCX), "fno": sorted(n for n in (inst_.get("fno") or []) if n in (inst_.get("eq") or {}))}))
                 except Exception:
                     return self._send(200, _json({"idx": list(WT_IDX), "mcx": list(WT_MCX), "fno": []}))
+            if qq.get("alerts"):                             # v235: alert feed for the browser (new since …)
+                M = ict_mem()
+                A = [a for a in M.d["alerts"] if not qq.get("sym") or a.get("sym") == qq["sym"].upper()]
+                if qq.get("since"):
+                    A = [a for a in A if str(a.get("at") or "") > qq["since"]]
+                return self._send(200, _json({"ok": True, "alerts": A[-40:][::-1], "stats": M.stats(qq.get("sym", "").upper() or None),
+                                              "now": now_ist().strftime("%Y-%m-%d %H:%M:%S"), "watch": list(dict.fromkeys(ICT_WATCH + INTEL["recent"][:2]))}))
+            if qq.get("ask"):                                # v235: conversational assistant — answers only from the computed analysis
+                try:
+                    from krt import ictsmc as ICT
+                    with _interactive():
+                        R_ = intel_get(qq.get("sym"), qq.get("asof") or None)
+                    if not R_.get("ok"):
+                        return self._send(200, _json({"ok": False, "msg": R_.get("msg") or "analysis இல்லை"}))
+                    return self._send(200, _json({"ok": True, "text": ICT.answer(qq["ask"], R_)}))
+                except Exception as e:
+                    traceback.print_exc()
+                    return self._send(200, _json({"ok": False, "msg": f"ask: {type(e).__name__}"}))
             try:
                 with _interactive():                       # v215: the user is waiting — never queue behind background scans
                     return self._send(200, _json(intel_get(qq.get("sym"), qq.get("asof") or None, qq.get("side"))))
@@ -11473,7 +11636,8 @@ if __name__ == "__main__":
     threading.Thread(target=ticker, daemon=True).start()
     threading.Thread(target=news_loop, daemon=True).start()
     threading.Thread(target=gu_loop, daemon=True).start()
-    threading.Thread(target=fa_loop, daemon=True, name="fa").start()     # v229: back · builds after 15:45 / before 09:00 only
+    threading.Thread(target=fa_loop, daemon=True, name="fa").start()
+    threading.Thread(target=intel_loop, daemon=True, name="intel").start()     # v235: ICT advance alert engine     # v229: back · builds after 15:45 / before 09:00 only
     # v214: 📈 Stocks tab removed on request (heavy load) — stk_loop no longer started
     threading.Thread(target=elite_loop, daemon=True).start()
     threading.Thread(target=power_loop, daemon=True).start()

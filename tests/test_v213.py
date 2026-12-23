@@ -82,7 +82,7 @@ def test_analyse_full_stock():
     R = IN.analyse("TCS", d5, _daily(float(d5["close"].iloc[-1])), d5.index[-1] + pd.Timedelta(minutes=5), smc_fn=SMC, trend_fn=TL)
     json.dumps(R, default=str)
     assert R["ok"] and len(R["mtf"]) == 9 and R["mtf"][-1]["color"] == "grey"
-    assert len(R["checklist"]) == 22 and sum(c["mandatory"] for c in R["checklist"]) >= 6
+    assert len(R["checklist"]) == 24 and sum(c["mandatory"] for c in R["checklist"]) >= 6
     assert R["final"] in ("STRONG BULLISH SETUP", "BULLISH SETUP", "WAIT FOR RETRACEMENT", "WAIT FOR MSS", "WAIT FOR RETEST", "NO TRADE",
                           "BEARISH SETUP", "STRONG BEARISH SETUP", "SETUP INVALIDATED", "INSUFFICIENT DATA")
     assert R["vp1"]["estimated"] and R["vp1"]["val"] <= R["vp1"]["poc"] <= R["vp1"]["vah"]

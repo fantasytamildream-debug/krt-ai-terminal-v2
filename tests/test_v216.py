@@ -28,7 +28,7 @@ def test_core_ready(monkeypatch):
 def test_intel_interactive_and_tab_fix():
     src = open(os.path.join(os.path.dirname(__file__), "..", "server.py"), encoding="utf-8").read()
     j = src.index('if self.path.startswith("/api/intel"):')
-    assert "with _interactive():" in src[j:j + 1500]
+    assert "with _interactive():" in src[j:j + 4000]
     h = open(os.path.join(os.path.dirname(__file__), "..", "web", "index.html"), encoding="utf-8").read()
     assert "if(sy!==INT.sym) return;" in h and "F.wait" in h
 

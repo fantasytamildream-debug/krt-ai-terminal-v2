@@ -32,6 +32,7 @@ def test_persist_and_restore(monkeypatch, tmp_path):
     monkeypatch.setattr(S, "_fa_hist", lambda s, inst: (D.get(s), False))
     monkeypatch.setattr(S, "load_inst", lambda p: {"fno": sorted(D), "eq": {k: "1" for k in D}})
     S.FA.update(R=None, busy=False)
+    monkeypatch.setattr(S, "_mkt_hours", lambda t=None: False)        # v235: the test must not depend on the clock (fa_build waits in market hours)
     S.fa_build()
     assert (tmp_path / "fa.pkl").exists()
     S.FA.update(R=None, lists=None)

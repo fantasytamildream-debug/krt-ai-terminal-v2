@@ -94,6 +94,76 @@ def pppp_rules(df5, session, now, dd):
     return {k: bool(x) for k, x in rules.items()}, info
 
 
+def _prev_daily(dd, session):
+    """Completed daily bars before today (Chartink "1 day ago")."""
+    return dd[dd.index.normalize() < pd.Timestamp(session).normalize()]
+
+
+def elephant_daily_ok(dd, session, ltp):
+    """INTRA ELEPHANT daily pre-filter (no Angel call): rules 1, 2 + today's change window (rules 16, 17 checked again on the 15m close)."""
+    pv = _prev_daily(dd, session)
+    if len(pv) < 205 or not ltp:
+        return False
+    pc = pv["close"].values
+    if not (pc[-1] > ema(pc, 200)[-1] and ema(pc, 20)[-1] > ema(pc, 50)[-1]):
+        return False
+    return pc[-1] * 1.005 < ltp < pc[-1] * 1.035
+
+
+def elephant_rules(df15, session, now, dd):
+    """v235 🐘 INTRA ELEPHANT (your Chartink scan, futures segment, CE) — 19 rules on the last COMPLETED 15-min candle [0]:
+    1  1 day ago close > 1 day ago daily EMA 200          2  1 day ago daily EMA 20 > EMA 50
+    3  15m close > 15m VWAP (today)                       4  15m close > 15m EMA 20
+    5  15m EMA 9 > EMA 20                                  6  15m EMA 20 > EMA 20 three candles ago
+    7  15m RSI(14) > 58     8  15m RSI(14) < 75            9  15m RSI > previous 15m RSI
+    10 15m volume > 1.5 × SMA20(volume) of the previous candles
+    11 15m close > max(high) of the previous 8 candles      12 previous close ≤ max(high) of the 8 candles before it (fresh break)
+    13 green candle   14 close in the top 20 % of the range   15 body ≥ 55 % of the range
+    16 close > 1 day ago close × 1.005   17 close < 1 day ago close × 1.035
+    18 previous 15m open ≤ 1 day ago close × 1.015   19 close ≤ VWAP × 1.018 (not extended)"""
+    df = df15[df15.index + pd.Timedelta(minutes=15) <= now]
+    if len(df) < 30 or dd is None:
+        return None
+    pv = _prev_daily(dd, session)
+    if len(pv) < 205:
+        return None
+    today = df[df.index.normalize() == pd.Timestamp(session).normalize()]
+    if not len(today):
+        return None
+    c, o, h, l, v = (df[k].values.astype(float) for k in ("close", "open", "high", "low", "volume"))
+    pc = pv["close"].values
+    pdc = float(pc[-1])
+    vw = _vwap_today(df, session)
+    e9, e20 = ema(c, 9), ema(c, 20)
+    r = rsi(c)
+    vs = float(np.mean(v[-21:-1])) if len(v) > 21 else 0
+    mx1, mx2 = float(np.max(h[-9:-1])), float(np.max(h[-10:-2]))
+    rng = (h[-1] - l[-1]) or 1e-9
+    rules = {"1D ago close > daily EMA200": pdc > ema(pc, 200)[-1],
+             "1D ago daily EMA20 > EMA50": ema(pc, 20)[-1] > ema(pc, 50)[-1],
+             "15m close > VWAP": bool(vw) and c[-1] > vw,
+             "15m close > EMA20": c[-1] > e20[-1],
+             "15m EMA9 > EMA20": e9[-1] > e20[-1],
+             "15m EMA20 rising (vs 3 bars ago)": e20[-1] > e20[-4],
+             "15m RSI > 58": r[-1] > 58,
+             "15m RSI < 75": r[-1] < 75,
+             "15m RSI rising": r[-1] > r[-2],
+             "15m volume > 1.5× SMA20": bool(vs) and v[-1] > 1.5 * vs,
+             "Close > 8-bar high (breakout)": c[-1] > mx1,
+             "Previous bar ≤ its 8-bar high (fresh)": c[-2] <= mx2,
+             "Green candle": c[-1] > o[-1],
+             "Close in top 20% of range": c[-1] >= l[-1] + rng * 0.80,
+             "Body ≥ 55% of range": (c[-1] - o[-1]) >= rng * 0.55,
+             "Close > prev day close +0.5%": c[-1] > pdc * 1.005,
+             "Close < prev day close +3.5%": c[-1] < pdc * 1.035,
+             "Prev 15m open ≤ prev day close +1.5%": o[-2] <= pdc * 1.015,
+             "Close ≤ VWAP +1.8% (not extended)": bool(vw) and c[-1] <= vw * 1.018}
+    info = {"vwap": round(vw or 0, 2), "rsi15": round(float(r[-1]), 1), "close15": float(c[-1]), "bar": str(df.index[-1])[11:16],
+            "vol_x": round(float(v[-1] / vs), 2) if vs else 0, "body": round(float(abs(c[-1] - o[-1]) / rng), 2),
+            "hi15": float(h[-1]), "lo15": float(l[-1]), "brk": round(mx1, 2)}
+    return {k: bool(x) for k, x in rules.items()}, info
+
+
 def analyse(r, side, bu_tag, nifty_pct, nret, f, lv, edge=None):
     """Rule-based 'AI analysis' → score 0–100 + checklist."""
     ce = side == "CE"
@@ -218,6 +288,32 @@ def scan(ag, inst, C, universe, bu_tag, nifty_pct, nret, now, session, live, eli
         r = {"symbol": u["symbol"], "side": "CE", "scanner": "PPPP", "price": u["ltp"], "pct": u["pct"],
              "vol_ratio": u["vol_ratio"], "rules": res[0], "info": res[1]}
         out.append(analyse(r, "CE", bu_tag, nifty_pct, nret, f, lev_.get(u["symbol"]) or {}))
+    # 🐘 v235 INTRA ELEPHANT (CE, 15-min) — daily pre-filter on local bars, then 15-min candles for the best few
+    el_ = []
+    for u in universe:
+        try:
+            dd = _daily_df(bars_.get(u["symbol"]), u)
+            if dd is not None and elephant_daily_ok(dd, session, u.get("ltp")):
+                el_.append((u, dd))
+        except Exception:
+            continue
+    el_.sort(key=lambda x: -(x[0].get("vol_ratio") or 0))
+    t15 = (pd.Timestamp(session) - pd.tseries.offsets.BDay(3)).normalize() + pd.Timedelta(hours=9, minutes=15)
+    for u, dd in el_[:15]:
+        tok = inst["eq"].get(u["symbol"])
+        try:
+            df15 = ag.candles("NSE", tok, "FIFTEEN_MINUTE", t15, end)
+        except Exception:
+            continue
+        if df15 is None or df15.empty:
+            continue
+        res = elephant_rules(df15, session, end, dd)
+        if not res or sum(res[0].values()) < len(res[0]) - 1:
+            continue
+        f = feat_.get(u["symbol"]) or {}
+        r = {"symbol": u["symbol"], "side": "CE", "scanner": "INTRA ELEPHANT", "price": u["ltp"], "pct": u["pct"],
+             "vol_ratio": u["vol_ratio"], "rules": res[0], "info": res[1]}
+        out.append(analyse(r, "CE", bu_tag, nifty_pct, nret, f, lev_.get(u["symbol"]) or {}))
     # SL / targets (underlying)
     for r in out:
         atr, inf = r["atr"], r["info"]
@@ -283,7 +379,37 @@ def daily_scanners(df):
         "W close > W SMA20": wc[-1] > ws20, "Week change > 8%": wchg > 0.08, "W volume > 1.3× SMA20": bool(wvs20) and wv[-1] > 1.3 * wvs20,
         "W RSI > 60": wr > 60, "Close > SMA20": c[-1] > s20, "Close > SMA50": c[-1] > s50, "Volume > 2× SMA20": bool(vs20) and v[-1] > 2 * vs20,
         "W close ≥ W open": wc[-1] >= wo[-1], "Price 80–2500": 80 <= c[-1] <= 2500}, info)
-    return {k: ({a: bool(b) for a, b in rr.items()}, inf) for k, (rr, inf) in out.items()}
+    out["MON"] = mon_rules(df)
+    return {k: ({a: bool(b) for a, b in rr.items()}, inf) for k, (rr, inf) in out.items() if rr}
+
+
+def mon_rules(df):
+    """v235 📅 MON (your Chartink daily scan, futures segment, CE) — 17 rules on today's daily candle (live candle while the market is open):
+    close > EMA20 · EMA20 > EMA50 · EMA20 > EMA20 3 days ago · close > yesterday's 5-day high · yesterday close ≤ its 5-day high ·
+    2 days ago close ≤ its 5-day high · close > prev close +1.2 % · close < prev close +6 % · open ≤ prev close +1.5 % ·
+    volume > 1.3 × yesterday's 20-day SMA volume · 55 < RSI < 75 · RSI rising · green · close in top 25 % · body ≥ 50 % · close ≤ EMA20 × 1.10"""
+    if df is None or len(df) < 60:
+        return ({}, {})
+    c, o, h, l, v = (df[k].values.astype(float) for k in ("close", "open", "high", "low", "volume"))
+    e20, e50 = ema(c, 20), ema(c, 50)
+    r = rsi(c)
+    mh = lambda end: float(np.max(h[end - 5:end])) if end > 5 else float("inf")       # max(5, high) ending at bar end-1
+    n = len(c)
+    vs = sma(v, 20)[-2]
+    rng = (h[-1] - l[-1]) or 1e-9
+    rules = {"Close > EMA20": c[-1] > e20[-1], "EMA20 > EMA50": e20[-1] > e50[-1], "EMA20 > EMA20 3 days ago": e20[-1] > e20[-4],
+             "Close > yesterday's 5-day high": c[-1] > mh(n - 1),
+             "Yesterday close ≤ its 5-day high": c[-2] <= mh(n - 2),
+             "2 days ago close ≤ its 5-day high": c[-3] <= mh(n - 3),
+             "Close > prev close +1.2%": c[-1] > c[-2] * 1.012, "Close < prev close +6%": c[-1] < c[-2] * 1.06,
+             "Open ≤ prev close +1.5%": o[-1] <= c[-2] * 1.015,
+             "Volume > 1.3× SMA20 (yesterday)": bool(vs == vs and vs) and v[-1] > 1.3 * vs,
+             "RSI > 55": r[-1] > 55, "RSI < 75": r[-1] < 75, "RSI rising": r[-1] > r[-2],
+             "Green candle": c[-1] > o[-1], "Close in top 25% of range": c[-1] >= l[-1] + rng * 0.75,
+             "Body ≥ 50% of range": (c[-1] - o[-1]) >= rng * 0.50, "Close ≤ EMA20 +10%": c[-1] <= e20[-1] * 1.10}
+    info = {"vol_x": round(float(v[-1] / vs), 2) if vs == vs and vs else 0, "body": round(float(abs(c[-1] - o[-1]) / rng), 2),
+            "vwap": float(c[-1]), "rsi_d": round(float(r[-1]), 1)}
+    return (rules, info)
 
 
 def scan_daily(C, universe, bu_tag, nifty_pct, nret, now):

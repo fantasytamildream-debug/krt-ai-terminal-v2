@@ -154,7 +154,7 @@ def profile(d5, lo, hi, bins=None, va=None, shift=0.0):
     dn = np.zeros(bins)
     for o, h, l, c, v in d5[["open", "high", "low", "close", "volume"]].itertuples(index=False):
         h, l = h - shift, l - shift
-        if v <= 0 or h < lo or l > hi:
+        if not (v > 0) or h < lo or l > hi:          # v235: NaN volume never poisons the profile
             continue
         a = max(l, lo)
         b = min(h, hi)
@@ -578,6 +578,17 @@ def analyse(sym, d5, dd, now, vol5=None, basis=0.0, oi=None, smc_fn=None, trend_
     a5 = atr(d5)
     bull = scenario("BULL", bull_zone, c, a5, a15, d5, tg_up + [bull_zone["hi"] + k * a15 for k in (2, 3, 4)] if bull_zone else [], ses["now"], _hm(last_t), close_hm if ses.get("live") else None)
     bear = scenario("BEAR", bear_zone, c, a5, a15, d5, tg_dn + [bear_zone["lo"] - k * a15 for k in (2, 3, 4)] if bear_zone else [], ses["now"], _hm(last_t), close_hm if ses.get("live") else None)
+    # ── v235 ICT / SMC execution engine replaces the old zone scenarios: entry = 5M FVG after sweep + MSS, stop = beyond the swept
+    #    extreme, targets = real liquidity pools only (no R-multiple filler). Old fields stay so the call card / option plan keep working.
+    ict = None
+    try:
+        from . import ictsmc as ICT
+        ict = ICT.engine(d5, m15, h1, dd, htf, ltf, ses, Zs, last_px=c, live=ses.get("live"))
+        if ict.get("ok"):
+            bull = ICT.to_scenario(ict["setups"]["BULL"], a15)
+            bear = ICT.to_scenario(ict["setups"]["BEAR"], a15)
+    except Exception as e:
+        ict = {"ok": False, "why": f"ICT engine: {type(e).__name__} {str(e)[:120]}"}
     # ── freshness ──
     lag = (nowx - (last_t + pd.Timedelta(minutes=5))).total_seconds() / 60
     fresh = "LIVE" if ses["live"] and lag <= 12 else "STALE" if ses["live"] else "MARKET CLOSED — last closed candle " + str(last_t)[:16]
@@ -596,6 +607,9 @@ def analyse(sym, d5, dd, now, vol5=None, basis=0.0, oi=None, smc_fn=None, trend_
     except Exception:
         pass
     sweep = bool(ses.get("q_sweep")) or any("sweep" in (r or "").lower() for r in [])
+    _is = ((ict or {}).get("setups") or {}).get(side_sc.get("side") or "BULL") or {}
+    _st = {x["n"]: x for x in _is.get("steps") or []}
+    stp = lambda n: _st.get(n) or {"status": "pend", "value": "—"}
     ck = [
         ("Higher timeframe bias", st(htf != "SIDE"), {"BULL": "Bullish", "BEAR": "Bearish", "SIDE": "Mixed"}[htf], True),
         ("Daily market structure", st(T["Daily"].get("trend") == want, na=T["Daily"].get("color") == "grey"), T["Daily"]["label"], False),
@@ -606,12 +620,14 @@ def analyse(sym, d5, dd, now, vol5=None, basis=0.0, oi=None, smc_fn=None, trend_
         ("Premium / discount alignment", st((want == "BULL" and "iscount" in pd1.get("zone", "")) or (want == "BEAR" and "remium" in pd1.get("zone", "")), pend=True), pd1.get("zone", "—"), True),
         ("Active kill zone", st(bool(ses.get("kill")), pend=ses["live"], na=not ses["live"]), ses.get("kill") or ("closed" if not ses["live"] else "—"), False),
         ("Current quarter", "obs", ses.get("current"), False),
-        ("Liquidity sweep", st(sweep, pend=True), ses.get("q_sweep") or "இல்லை", False),
+        ("Liquidity sweep (5M, ICT)", st(stp(4)["status"] == "ok", pend=True), stp(4)["value"] or ses.get("q_sweep") or "இல்லை", True),
+        ("Displacement", st(stp(6)["status"] == "ok", pend=True), stp(6)["value"] or "—", False),
         ("Order block confirmation", st(bool(smc15 and smc15.get("obs")), pend=True), f"{len((smc15 or {}).get('obs', []))} un-mitigated (15M)", False),
-        ("Fair value gap", st(bool(smc15 and smc15.get("fvg")), pend=True), f"{len((smc15 or {}).get('fvg', []))} un-filled (15M)", False),
+        ("Fair value gap (5M, after MSS)", st(stp(8)["status"] == "ok", pend=True), stp(8)["value"] or "—", True),
+        ("FVG retest", st(stp(9)["status"] == "ok", pend=True), stp(9)["value"] or "—", False),
         ("Breaker block", "na", "இந்த version-ல கணக்கு இல்லை", False),
         ("15M candle close", st(side_sc.get("status") == "CONFIRMED", pend=True), side_sc.get("status", "—"), True),
-        ("5M market structure shift", st(bool(want) and bool(m5.get("event")) and (("↑" in (m5.get("event") or "")) == (want == "BULL")), pend=True), m5.get("event") or "இல்லை", True),
+        ("5M market structure shift", st(stp(7)["status"] == "ok", pend=True), stp(7)["value"] or m5.get("event") or "இல்லை", True),
         ("1M precision entry", "na", "1-min data இல்லை", False),
         ("VWAP alignment", st(bool(ses.get("vwap")) and ((want == "BULL" and c > ses["vwap"]) or (want == "BEAR" and c < ses["vwap"])), na=not ses.get("vwap")), f"VWAP ₹{ses.get('vwap', 0):,.2f}" if ses.get("vwap") else "—", False),
         ("Relative volume", st((rvol or 0) >= 1.2, pend=True), f"{rvol}×" if rvol else "—", False),
@@ -631,8 +647,14 @@ def analyse(sym, d5, dd, now, vol5=None, basis=0.0, oi=None, smc_fn=None, trend_
         final, reason, nxt = "NO TRADE", "Higher timeframes ஒத்துப்போகல (mixed)", "Daily / 4H / 1H-ல 2 ஒரே பக்கம் ஆகணும்"
     elif sc_.get("status") == "INVALIDATED":
         final, reason, nxt = "SETUP INVALIDATED", sc_.get("why", ""), "புது zone உருவாக காத்திருங்க"
+    elif sc_.get("status") == "MISSED":
+        final, reason, nxt = "NO TRADE — MISSED", sc_.get("why", ""), "துரத்த வேண்டாம் — புது sweep / FVG"
+    elif sc_.get("status") == "TARGET HIT":
+        final, reason, nxt = "SETUP DONE", sc_.get("why", ""), (sc_.get("ict") or {}).get("next") or "புது setup"
+    elif not sc_.get("zone"):
+        final, reason, nxt = "NO TRADE", sc_.get("why", "") or "ICT chain FVG வரை வரல", sc_.get("next") or "liquidity sweep + MSS + FVG"
     elif not sc_.get("ok"):
-        final, reason, nxt = "NO TRADE", f"R:R {sc_.get('rr')} < {CFG['min_rr']}", "சிறந்த zone / target வரணும்"
+        final, reason, nxt = "NO TRADE", f"R:R {sc_.get('rr')} < {CFG['min_rr']} (target = அடுத்த liquidity)", "சிறந்த zone / target வரணும்"
     elif sc_.get("status") == "CONFIRMED":
         strong = all(x["status"] == "ok" for x in mand) and (rvol or 0) >= 1.2
         final = ("STRONG BULLISH SETUP" if strong else "BULLISH SETUP") if want == "BULL" else ("STRONG BEARISH SETUP" if strong else "BEARISH SETUP")
@@ -685,7 +707,7 @@ def analyse(sym, d5, dd, now, vol5=None, basis=0.0, oi=None, smc_fn=None, trend_
     bt = {"status": "DATA UNAVAILABLE", "why": f"இங்க {ns} session 5-min data மட்டும் இருக்கு — நம்பகமான backtest-க்கு குறைந்தது 60 session வேணும். win % கணக்கு போடல (கற்பனை எண் தர மாட்டோம்).", "sessions": ns}
     return {"ok": True, "header": hdr, "k15": k15, "k5": k5, "backtest": bt, "mtf": mtf, "vp1": v1, "vp15": v15, "vp_prev": prev, "vp_today": cur, "vp_extra": extra, "vp_compare": comp,
             "happened": happened, "pd": [pd1, pd15], "pd_note": pd_note, "session": ses, "zones": Zs[-30:], "red": red, "yellow": yellow, "green": green,
-            "bull": bull, "bear": bear, "checklist": checklist, "final": final, "reason": reason, "next": nxt, "conclusion": concl,
+            "bull": bull, "bear": bear, "ict": ict, "checklist": checklist, "final": final, "reason": reason, "next": nxt, "conclusion": concl,
             "basis": round(basis, 2), "atr15": round(a15, 2), "notes": ["Volume profiles = ESTIMATED from 5-min candles (no tick volume-at-price)",
                                                                        "Quarter / kill-zone = hypothesis; Q2 'sweep' only when price actually swept",
                                                                        "Exchange holiday calendar not loaded (weekends only)", "1-min data not loaded → 1M items N/A"]}

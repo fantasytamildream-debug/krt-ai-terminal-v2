@@ -45,6 +45,7 @@ def test_server_build_and_views(monkeypatch):
     monkeypatch.setattr(S, "load_inst", lambda p: {"fno": sorted(list(D) + ["BANKNIFTY"]), "eq": {k: "1" for k in D}})
     monkeypatch.setattr(S.time, "sleep", lambda x: None)
     S.FA.update(R=None, busy=False)
+    monkeypatch.setattr(S, "_mkt_hours", lambda t=None: False)        # v235: the test must not depend on the clock (fa_build waits in market hours)
     S.fa_build()
     assert S.FA["R"] and S.FA["err"] is None and S.FA["total"] == 6
     v = S.fa_view()
