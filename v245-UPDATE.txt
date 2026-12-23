@@ -1,0 +1,42 @@
+KRT v245 = v244 + FOOTDEX advanced order-flow screen (paper only, no orders)
+- New krt/footdex_insight.py (read-only analysis; FOOTDEX signal rules / risk / paper engine unchanged) + web/footdex.js.
+- SIMPLE mode (default): live scanner (monitored, scanning, feed, last update, next 5-min countdown, latency, data
+  quality, missing), main decision box in Tamil (NO TRADE / WATCHING / CE SETUP / PE SETUP / CONFIRMED / ACTIVE /
+  MISSED / TARGET HIT / SL HIT / EXIT / STALE DATA), market direction, buyers vs sellers meter (share of classified
+  volume, coverage + unclassified shown), call box (entry above / max entry / T1-T3 / SL / R:R / capital / risk /
+  expiry countdown / score), why this call (PASS/FAIL), why no call + what is still needed, top 3 developing setups
+  (readiness /100), PRE-ALERTS (never an entry), paper tracking, today's profit & risk.
+- ADVANCED mode (collapsed sections): footprint + profile chart, Tamil volume profile (POC/VAH/VAL/HVN/LVN, developing
+  POC, previous / naked POC only when stored, migration, acceptance, rejection, breakout-retest, failed breakout,
+  distances), delta & CVD chart, footprint patterns (imbalance, stacked, absorption, exhaustion, delta reversal /
+  divergence, trapped buyers / sellers, aggressive, unusual volume, sweep), trap detection, liquidity zones,
+  multi-timeframe 1/3/5/15/30 (completed vs developing), score calculation, strategy statistics (today / 7 / 30 / all,
+  flags; < 10 trades never promoted), full history, all instruments.
+- Alerts: sound, vibration, browser notification, flashing call box, NEW badge — pre-alert / confirmed / entry /
+  target / SL / exit / cancel, deduped per day, no alert if the event is older than 2 min. Telegram = Copy text only.
+- Default symbols: 4 indices + 5 MCX + 21 liquid F&O stocks (30 futures). Change with FOOTDEX_SYMBOLS.
+- All order flow is ESTIMATED. Scores = rule agreement, not win %. Tested on simulated ticks only.
+
+KRT v244 = v243 + SILVER future fix (MCX futures up to 100 days, was 70)
+KRT v243 = v242 + FOOTDEX Volume Profile built in (paper only, no orders)
+
+v242 (Rising fix) — kept:
+- Rising NOW / live rising / Spider flow / MCX cards / adaptive rows no longer vanish when the premium moves.
+- Rising jackpot -> Spider call exact-price block removed. Version mismatch shows a warning, not a blank box.
+- High-win (>=60 %, 5+ calls) strategies always on, with a warning when their net is negative.
+
+v243 FOOTDEX (from the uploaded footdex.py, reviewed and changed):
+- New tab "FOOTDEX Volume Profile": futures 5-min candles, POC/VAH/VAL, HVN/LVN, footprint sell x buy, CVD,
+  option premium chart with trigger/entry/SL/T1-T3, paper history + CSV.
+- One Angel SmartStream (snap quote) websocket, shared KRT login. Routes are behind the KRT login.
+- FIX: strict flow used only the last trade size per tick -> about 5 % volume coverage -> never a signal.
+  Default is now flow=estimate (whole tick volume at the tick price, quote/tick rule side), labelled ESTIMATED.
+  FOOTDEX_FLOW=strict restores the old way.
+- FIX: stock futures (RELIANCE, SBIN, ASHOKLEY, HDFCBANK ...) — instrument master now keeps "sfut".
+- FIX: a reconnect keeps the day's profile. Entry ceiling = max(2 ticks, 0.4 %) (FOOTDEX_CHASE) — before,
+  every fast option skipped the 2-tick ceiling and the setup expired. Risk is still priced at the ceiling.
+- Live FOOTDEX setup shows in Rising NOW (rating = score/10, 🔥 only at 90+) and as a strip above it.
+- FOOTDEX websocket prices refresh KRT prices for the same contracts.
+- Limits (env FOOTDEX_*): 1 setup at a time, 3 entries/day, Rs 2,500 risk/trade and loss/day, 15 min SL cooldown.
+- Turn off: FOOTDEX_ENABLE=0. Symbols: FOOTDEX_SYMBOLS. Ledger: data/footdex.sqlite3 (private, not in zips).
+- Tested offline with simulated ticks only. A score is rule agreement, not a win %. Paper first.

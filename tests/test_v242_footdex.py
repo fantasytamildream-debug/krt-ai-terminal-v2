@@ -30,7 +30,7 @@ def simulate(flow, seed=4, sign=1, mins=125):
     random.seed(seed)
     e = F.Engine(cfg=F.Settings(flow=flow), now=0)
     bid, vol, seq, seen = 26000.0, 0, 0, []
-    for i in range(mins*60):
+    for i in range(int(mins*60)):
         t = T0+i; m = i/60
         buy = random.random() < .5+(.32*sign if m >= 75 else 0)
         ltp = bid+.5 if buy else bid
@@ -108,3 +108,25 @@ def test_env_flow_and_route_after_auth():
     g = s.split("def _do_GET(self):", 1)[1]
     assert g.index("if not self._auth_ok():") < g.index('startswith("/api/footdex")')
     assert "def install(" not in (Path(F.__file__)).read_text(encoding="utf8")
+
+
+def test_mcx_future_window_100_days(tmp_path, monkeypatch):
+    """v244: SILVER's next future (Mar) is ~72 days away in late Dec → it was dropped (> 70) → 'No matching contract · SILVER'."""
+    import json, datetime as dt
+    from krt import instruments as I
+    today = I.ist_today()
+    fx = (today + dt.timedelta(days=72)).strftime("%d%b%Y").upper()
+    ox = (today + dt.timedelta(days=40)).strftime("%d%b%Y").upper()
+    rows = [{"exch_seg": "MCX", "symbol": "SILVER27MARFUT", "instrumenttype": "FUTCOM", "name": "SILVER", "expiry": fx, "token": "9"},
+            {"exch_seg": "MCX", "symbol": "SILVER27FEB88000CE", "instrumenttype": "OPTFUT", "name": "SILVER", "expiry": ox,
+             "token": "10", "strike": "8800000", "lotsize": "30"},
+            {"exch_seg": "MCX", "symbol": "SILVER27JUNFUT", "instrumenttype": "FUTCOM", "name": "SILVER",
+             "expiry": (today + dt.timedelta(days=160)).strftime("%d%b%Y").upper(), "token": "11"}]
+    class R:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def raise_for_status(self): pass
+        def iter_content(self, n): yield json.dumps(rows).encode()
+    monkeypatch.setattr(I.requests, "get", lambda *a, **k: R())
+    d = I._build(tmp_path)
+    assert d["mcx_fut"]["SILVER"][0] == "9" and d["mcx_opt"]["SILVER"][0][0] == "10"

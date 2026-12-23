@@ -163,7 +163,7 @@ class Board(unittest.TestCase):
              patch.object(calls.STORE,"load",side_effect=AssertionError("read lock on HTTP")):
             env.top_calls(rows,t)
             snap=env.rising_live()
-            self.assertEqual(snap["version"],"v243")
+            self.assertEqual(snap["version"],"v245")
             self.assertEqual(len(snap["top"]["rows"]),6)
             env.FAST_Q.clear()
             self.assertFalse(env.rising_live()["top"]["rows"])

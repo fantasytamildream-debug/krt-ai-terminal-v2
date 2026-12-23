@@ -34,7 +34,11 @@ from urllib.parse import parse_qs, urlsplit
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 EX = {"NFO": 2, "BFO": 4, "MCX": 5}
 IDX = {"NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"}
-DEFAULTS = "NIFTY,BANKNIFTY,FINNIFTY,SENSEX,RELIANCE,SBIN,ASHOKLEY,HDFCBANK,GOLD,SILVER,CRUDEOIL,NATURALGAS,COPPER"
+# v245: 4 indices + 5 MCX + 21 liquid F&O stocks = 30 futures (≈210 tokens with near-ATM options; Angel allows 1000
+# tokens per connection, and one Render core keeps up with this). Change with FOOTDEX_SYMBOLS.
+DEFAULTS = ("NIFTY,BANKNIFTY,FINNIFTY,SENSEX,GOLD,SILVER,CRUDEOIL,NATURALGAS,COPPER,"
+            "RELIANCE,HDFCBANK,ICICIBANK,SBIN,INFY,TCS,AXISBANK,KOTAKBANK,LT,ITC,BHARTIARTL,BAJFINANCE,"
+            "TATASTEEL,MARUTI,M&M,ASHOKLEY,ADANIENT,HINDALCO,SUNPHARMA,TITAN,TATAMOTORS")
 STREAM = "wss://smartapisocket.angelone.in/smart-stream"
 
 
@@ -601,6 +605,7 @@ class Engine:
         self.samples = defaultdict(lambda: deque(maxlen=340))
         self.error, self.info = "", "Waiting for market data"
         self.missing = []
+        self.monitored = []
         self.last_save = 0
         self.today = day(now or time.time())
         self.hook = None                     # v242: KRT price share  hook(exchange, token, ltp)
@@ -828,7 +833,21 @@ class Engine:
             return True
 
 
-    def state(self, now, symbol="", date="", window=60, mini=False):
+    def insight(self, now, focus="", period="today"):
+        """v245: read-only analysis (krt/footdex_insight.py), cached 2 s — never changes signals or risk."""
+        key = (int(now // 2), focus, period, len(self.history), (self.live or {}).get("status"))
+        c = getattr(self, "_ins", None)
+        if c and c[0] == key:
+            return c[1]
+        try:
+            from krt import footdex_insight as FI
+            v = FI.build(self, now, focus, period)
+        except Exception as exc:
+            v = {"error": "insight • " + type(exc).__name__}
+        self._ins = (key, v)
+        return v
+
+    def state(self, now, symbol="", date="", window=60, mini=False, period="today"):
         with self.lock:
             active = self.live
             if active and (now-active["quote_t"]>self.cfg.stale or
@@ -836,7 +855,10 @@ class Engine:
                            now-self.tapes[active["symbol"]].latest.t>self.cfg.stale):
                 active = dict(active,stale=True,mark=None)
             if mini:
-                return {"live":dict(active,option_path=[]) if active and not active.get("stale") else None}
+                ins = self.insight(now, "", "today")
+                return json.loads(json.dumps({"live":dict(active,option_path=[]) if active and not active.get("stale") else None,
+                        "decision":ins.get("decision"), "prealerts":ins.get("prealerts", []), "events":ins.get("events", []),
+                        "top3":ins.get("top3", [])}, allow_nan=False))
             if symbol not in self.tapes:
                 symbol = active["symbol"] if active else next(iter(self.tapes),"")
             tape = self.tapes.get(symbol)
@@ -852,6 +874,7 @@ class Engine:
                         dict(symbol=s, contract=a.contract.contract, t=a.latest.t, ltp=a.latest.ltp,
                              stale=not 0<=now-a.latest.t<=self.cfg.stale, decision=a.evaluation)
                         for s,a in self.tapes.items()])
+            data["insight"] = self.insight(now, symbol if symbol in self.tapes else "", period)
             return json.loads(json.dumps(data,allow_nan=False))
 
     def export(self, date):
@@ -1047,6 +1070,7 @@ def worker(engine, root, get_angel, configured, load_inst):
             master = load_inst(root/"data"/"cache")
             futures, chains = universe(master,names,day(now),COMM)
             engine.missing = sorted(set(names)-{c.symbol for c in futures.values()})
+            engine.monitored = sorted(c.symbol for c in futures.values())
             if not any(market(now,c.exchange,engine.cfg)!="CLOSED" for c in futures.values()):
                 engine.info = "No eligible futures and option pairs in this session"
                 time.sleep(45)
@@ -1133,7 +1157,7 @@ def krt_rows(now=None):
 def route(h):
     u = urlsplit(h.path)
     if u.path=="/footdex.js":
-        return h._send(200,JS,"application/javascript; charset=utf-8")
+        return h._send(200,_js(),"application/javascript; charset=utf-8")
     if u.path not in ("/api/footdex","/api/footdex.csv","/api/footdex/live"):
         return h._send(404,'{"error":"Unknown FOOTDEX route"}')
     if _ENGINE is None:
@@ -1151,172 +1175,20 @@ def route(h):
     sym = params.get("symbol","")
     if not re.fullmatch(r"[A-Za-z0-9&_-]{0,32}", sym):
         return h._send(400,'{"error":"Invalid symbol"}')
+    per = params.get("perf","today")
+    per = per if per in ("today","7","30","all") else "today"
     try:
         s = _ENGINE.state(time.time(),sym,d,
-                          int(span) if span in ("0","15","30","60","120") else 60,u.path.endswith("/live"))
+                          int(span) if span in ("0","15","30","60","120") else 60,u.path.endswith("/live"),per)
         return h._send(200,json.dumps(s,allow_nan=False,ensure_ascii=False))
     except Exception as exc:
         return h._send(500,json.dumps({"error":"FOOTDEX state • "+type(exc).__name__}))
 
 
-JS = r"""
-(()=>{
-'use strict';
-const panel=document.getElementById('p-footdex'), strip=document.getElementById('fd-rising');
-if(!panel||!strip)return;
-const $=id=>document.getElementById('fd-'+id);
-const e=v=>String(v??'').replace(/[&<>"']/g,a=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[a]));
-const n=x=>x==null?'–':Number(x).toLocaleString('en-IN',{maximumFractionDigits:2});
-const money=x=>x==null?'–':'₹'+n(x);
-const time=t=>t?new Date(t*1000).toLocaleTimeString('en-GB',{hour12:false,timeZone:'Asia/Kolkata'}):'–';
-const col=x=>x>0?'up':x<0?'dn':'';
-const metric=(k,v,c='')=>'<div><small>'+e(k)+'</small><strong class="'+c+'">'+e(v)+'</strong></div>';
-const wrap=s=>'<div class="scroll">'+s+'</div>';
-const table=(h,rows)=>wrap('<table><thead><tr>'+h.map(x=>'<th>'+e(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>');
-const tr=xs=>'<tr>'+xs.map(x=>'<td>'+e(x)+'</td>').join('')+'</tr>';
-panel.innerHTML='<style>'+
-'#p-footdex{color:#deebf7;background:#09131f;border-radius:14px;padding:16px;font:14px/1.5 system-ui;min-width:0;max-width:100%;box-sizing:border-box}'+
-'#p-footdex *{box-sizing:border-box}#p-footdex h2,#p-footdex h3{color:#f4f8fd;letter-spacing:-.02em;margin:0 0 6px}#p-footdex h2{font-size:23px}#p-footdex h3{font-size:16px}'+
-'#p-footdex small{color:#96adc1;display:block;font-size:12px}#p-footdex strong{display:block;font-size:16px;color:#f0f6fa;font-variant-numeric:tabular-nums}'+
-'#p-footdex .up{color:#53dfb2}#p-footdex .dn{color:#ff8590}#p-footdex .note{color:#ffc875}#p-footdex p{margin:7px 0;overflow-wrap:anywhere}'+
-'#p-footdex .box{background:#0f1e2d;border:1px solid #23384b;border-radius:11px;margin-top:12px;padding:14px;overflow:hidden}'+
-'#p-footdex .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:12px;margin:10px 0}'+
-'#p-footdex .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}'+
-'#p-footdex select,#p-footdex input,#p-footdex a,#p-footdex button,#fd-rising button{background:#152a40;color:#e2f0fc;border:1px solid #385771;font-size:13px;padding:8px;border-radius:7px;cursor:pointer}'+
-'#p-footdex .scroll{overflow:auto;max-height:420px}#p-footdex table{border-collapse:collapse;width:100%;font:12px/1.4 ui-monospace,monospace}'+
-'#p-footdex td,#p-footdex th{padding:8px;text-align:right;white-space:nowrap;border-bottom:1px solid #23384b;color:#dae6f1}#p-footdex th{position:sticky;top:0;background:#132738;color:#9db4ca}'+
-'#p-footdex svg{display:block;width:100%;min-width:660px;height:auto}#p-footdex .buy{background:#144338}#p-footdex .sell{background:#532634}'+
-'#fd-rising button{width:100%;text-align:left;margin:6px 0;line-height:1.6}#p-footdex .tiny{font:12px/1.5 ui-monospace,monospace;color:#aac1d4}'+
-'</style>'+
-'<div class="row"><h2>FOOTDEX <span style="color:#66ceb6">Volume Profile</span></h2><small>PAPER ONLY · IST · 5m close</small></div>'+
-'<p id="fd-state">Checking feed…</p><div class="row"><label>Futures <select id="fd-sym"></select></label>'+
-'<label>Profile <select id="fd-span"><option value="60">60 min</option><option value="30">30 min</option><option value="15">15 min</option><option value="120">120 min</option><option value="0">Since connect</option></select></label>'+
-'<button id="fd-refresh">Refresh</button></div><div id="fd-current"></div><div id="fd-chart"></div><div id="fd-orders"></div>'+
-'<details class="box"><summary>All instruments &amp; signal checks</summary><div id="fd-scanner"></div></details>'+
-'<div class="box"><div class="row"><h3>Paper history</h3><input aria-label="History date" type="date" id="fd-date"><button id="fd-all">All dates</button><a id="fd-csv" download="footdex.csv">CSV</a></div>'+
-'<div id="fd-history"></div></div><p class="tiny" id="fd-config"></p>';
-function chart(series,lines,bins,option){
-  if(!series.length)return '<p>Waiting for '+(option?'premium quotes':'a complete 5-minute candle')+'.</p>';
-  const W=930,R=option?775:615,H=225,X=60,Y=18;
-  const values=series.flatMap(a=>[a.h,a.l]).concat(lines.map(a=>a[1])).filter(x=>x>0);
-  let lo=Math.min(...values),hi=Math.max(...values),pad=Math.max((hi-lo)*.1,.05);
-  lo-=pad;hi+=pad;
-  const y=v=>Y+H*(hi-v)/(hi-lo),t0=series[0].t,t1=series.at(-1).t;
-  const x=t=>X+10+(R-X-20)*(t-t0)/Math.max(1,t1-t0);
-  const txt=(a,b,s,c='#9fb6cb',anchor='start')=>'<text x="'+a+'" y="'+b+'" font-family="monospace" font-size="11" text-anchor="'+anchor+'" fill="'+c+'">'+e(s)+'</text>';
-  const line=(a,b,u,v,c,dash='')=>'<line x1="'+a+'" x2="'+u+'" y1="'+b+'" y2="'+v+'" stroke="'+c+'" stroke-dasharray="'+dash+'"/>';
-  let svg='<svg role="img" aria-label="'+(option?'Option quotes and paper levels':'Futures, profile and CVD')+'" viewBox="0 0 '+W+' '+(option?280:365)+'">';
-  for(let i=0;i<=4;i++){const p=lo+(hi-lo)*i/4;svg+=line(X,y(p),R,y(p),'#253a50')+txt(X-5,y(p)+4,n(p),'#9fb6cb','end')}
-  if(!option){
-    const max=Math.max(1,...bins.map(r=>r[1]));
-    bins.forEach(([p,v],i)=>{if(p>=lo&&p<=hi){const width=(bins[i+1]?.[0]??(p+.05))-p;
-      const h=Math.max(1,Math.min(12,y(p)-y(p+width)));
-      svg+='<rect x="630" y="'+(y(p)-h)+'" height="'+h+'" width="'+(155*v/max)+'" fill="#357997"><title>'+e(n(p)+' · '+n(v))+'</title></rect>'}});
-    const cv=series.map(b=>b.cvd),mn=Math.min(...cv),mx=Math.max(...cv);
-    const cy=p=>340-44*(p-mn)/Math.max(1,mx-mn);
-    svg+=txt(10,309,'CVD')+'<polyline fill="none" stroke="#ad97ff" stroke-width="1.8" points="'+series.map(b=>x(b.t)+','+cy(b.cvd)).join(' ')+'"/>'+txt(630,311,n(cv.at(-1)),'#ad97ff');
-    series.forEach(b=>{const c=b.gap?'#8593a2':b.c>=b.o?'#50d5a8':'#fb7c84',a=x(b.t);
-      svg+=line(a,y(b.h),a,y(b.l),c)+'<rect x="'+(a-4)+'" y="'+y(Math.max(b.o,b.c))+'" width="8" height="'+Math.max(1,Math.abs(y(b.c)-y(b.o)))+'" fill="'+c+'"><title>'+e(time(b.t)+' • Δ '+n(b.delta))+'</title></rect>'});
-  }else{
-    ['bid','ask','c'].forEach((k,i)=>{svg+='<polyline fill="none" stroke="'+['#54d9bb','#f9b469','#a6bbd4'][i]+'" stroke-width="1.5" points="'+series.map(b=>x(b.t)+','+y(b[k])).join(' ')+'"/>'});
-  }
-  let last=-10;
-  lines.filter(r=>r[1]>0).sort((a,b)=>b[1]-a[1]).forEach(([l,p,c])=>{
-    const z=y(p),label=Math.max(last+14,z+3);last=label;
-    svg+=line(X,z,789,z,c,'4 3')+line(789,z,798,label-4,c)+txt(801,label,l+' '+n(p),c);
-  });
-  series.forEach((b,i)=>{if(!(i%Math.ceil(series.length/5)))svg+=txt(x(b.t),264,time(b.t).slice(0,option?8:5),'#a8bed2','middle')});
-  return wrap(svg+'</svg>');
-}
-function renderChart(d,s){
-  const a=d.chart,b=a.bars||[],vp=a.vp||{},f=s?.decision||{},r=d.recent;
-  const lines=[['POC',vp.poc,'#ffce6b'],['VAH',vp.vah,'#62afff'],['VAL',vp.val,'#62afff'],['Last',s?.ltp,'#eaf1fa']];
-  if(r&&r.future===s?.contract)lines.push(['Ref',r.level,'#c6a4ff'],['Invalid',r.invalidation,'#ff8f98']);
-  let h='<div class="box"><div class="row"><h3>'+e(s?.contract||'Futures')+' · 5 min</h3><small>'+e(s?.stale?'STALE':time(s?.t))+' · '+n(s?.ltp)+'</small></div>'+
-  '<small>Observed volume by price · Purple line below shows CVD · Grey bars contain gaps</small>'+
-  chart(b,lines,a.levels||[],false)+'<div class="stats">'+metric('POC',n(vp.poc))+metric('VAH',n(vp.vah))+metric('VAL',n(vp.val))+metric('Delta · 5m',n(b.at(-1)?.delta),col(b.at(-1)?.delta))+metric('CVD',n(a.cvd),col(a.cvd))+metric('Coverage · 5m',b.length?n(b.at(-1).coverage)+'%':'–')+'</div>'+
-  '<small>HVN '+e((vp.hvn||[]).slice(0,8).map(n).join(' / ')||'–')+' · LVN '+e((vp.lvn||[]).slice(0,8).map(n).join(' / ')||'–')+' · Gaps '+n(a.gaps)+'</small>'+
-  '<small>Prior observed POC '+n(a.prev?.poc)+' '+e(a.prev?.day||'')+(a.naked?' · untouched since connect':'')+' · Confirmations use the preceding 60 minutes, excluding the signal bar.</small>'+
-  '<p class="note">'+e(f.status||'Waiting')+' · '+e(f.reason||'No footprint yet')+'</p>'+
-  '<small>'+e(f.setup||'')+' '+e(f.side||'')+' '+(f.stack?' · Stack '+f.stack.length+' · Peak ratio '+n(f.ratio)+'× · '+e(f.quality):'')+'</small></div>';
-  if(b.length){
-    const last=b.slice(-5),px=[...new Set(last.flatMap(v=>v.cells.map(z=>z[0])))].sort((x,y)=>y-x);
-    const maps=last.map(v=>new Map(v.cells.map(z=>[z[0],z])));
-    const rows=px.map(p=>'<tr><td>'+n(p)+'</td>'+last.map((v,i)=>{
-      let z=maps[i].get(p);return z?'<td class="'+(v.buy.includes(p)?'buy':v.sell.includes(p)?'sell':'')+'"><span class="dn">'+n(z[1])+'</span> × <span class="up">'+n(z[2])+'</span>'+(z[3]?' · ?'+n(z[3]):'')+'</td>':'<td>–</td>'}).join('')+'</tr>');
-    rows.push(tr(['Delta',...last.map(v=>n(v.delta))]),tr(['Unlocated',...last.map(v=>n(v.volume-v.seen))]));
-    h+='<div class="box"><h3>Footprint · Sell × Buy</h3><small>Bins start at the shown price, width '+n(a.width)+' · ? unclassified side · Shading marks the longest diagonal run.</small>'+table(['Price',...last.map(v=>time(v.t).slice(0,5))],rows)+'</div>';
-  }
-  $('chart').innerHTML=h;
-}
-function card(r,title){
-  if(!r)return '';
-  const c=r.side==='CE'?'up':'dn';
-  return '<div class="box"><small>'+e(title)+' · '+e(r.quality)+' · '+time(r.created)+' IST · '+e(r.status)+'</small>'+
-   '<h3 class="'+c+'">'+e(r.label)+' · '+e(r.contract)+'</h3><p>'+e(r.setup)+' at '+n(r.level)+' · Score '+n(r.score)+'/100 · '+e(r.reason)+'</p>'+
-   '<div class="stats">'+metric('Ask trigger',money(r.trigger))+metric('Paper entry',money(r.entry))+metric('Last LTP',money(r.ltp))+metric('Stop • bid',money(r.sl),'dn')+
-   r.targets.map((x,i)=>metric('T'+(i+1)+(r.target_no===i+1?' • exit':''),money(x),'up')).join('')+
-   metric(r.net!=null?'Net P&L':'Est. open P&L',money(r.net??r.mark),col(r.net??r.mark))+metric('Planned risk',money(r.risk))+metric('T1 reward / risk',n(r.rr))+'</div>'+
-   '<small>Entry '+time(r.entered)+' · Exit '+time(r.exited)+' · Target hits '+e(r.hits.map(time).join(' / ')||'–')+' · Ask ceiling incl. slippage '+money(r.ceiling)+'</small>'+
-   '<small>'+e(r.expiry)+' · 1 lot × '+n(r.lot)+' · '+e(r.stale?'STALE • ':'')+'Last quote '+time(r.quote_t)+' · Signal LTP '+money(r.signal_ltp)+'</small>'+
-   '<small>Futures invalidation '+n(r.invalidation)+' · Prior price levels '+e(r.objectives.map(n).join(' / ')||'none beyond range')+'</small></div>';
-}
-function render(d){
-  const positions=Array.from(panel.querySelectorAll('.scroll')).map(x=>[x.scrollLeft,x.scrollTop]);
-  const select=$('sym'),syms=d.symbols.map(s=>s.symbol);
-  if(syms.join()!=Array.from(select.options).map(o=>o.value).join()){
-    select.replaceChildren(...syms.map(x=>new Option(x,x)));select.value=d.selected;
-  }
-  const s=d.symbols.find(a=>a.symbol===d.selected),r=d.recent,z=d.stats;
-  $('state').textContent=[d.info,d.error,d.paused,s?.stale?'STALE • signals paused':'',d.missing.length?'No matching contract • '+d.missing.join(', '):''].filter(Boolean).join(' | ');
-  $('current').innerHTML=card(d.live,'Live paper tracker')+(r&&d.live?.id!==r.id?card(r,'Latest for selected future'):'')+
-    (!d.live?'<p>No active paper position or pending entry.</p>':'');
-  renderChart(d,s);
-  $('orders').innerHTML=r?'<div class="box"><h3>'+e(r.contract)+' · Option premium</h3><small>Green bid · Gold ask · Grey LTP · Targets are projections. The latest 300 samples are shown.</small>'+
-    chart(r.option_path.map(([t,bid,ask,c])=>({t,h:Math.max(ask,c),l:Math.min(bid,c),bid,ask,c})),
-    [['Trigger',r.trigger,'#8abafa'],['Entry',r.entry,'#c7a7ff'],['SL',r.sl,'#ff8f98'],...r.targets.map((v,i)=>['T'+(i+1),v,'#53d4b0'])],[],true)+'</div>':'';
-  $('scanner').innerHTML=table(['Future','Time','LTP','State','Side','Checks'],d.symbols.map(v=>tr([v.symbol,time(v.t),n(v.ltp),v.stale?'STALE':v.decision.status,v.decision.side,v.decision.reason])));
-  $('history').innerHTML='<div class="stats">'+metric('Entries',z.entries)+metric('Wins / losses',z.wins+' / '+z.losses)+metric('Win rate',z.closed?n(z.win_rate)+'%':'–')+metric('Net • closed',money(z.net),col(z.net))+
-   metric('Drawdown',money(z.drawdown))+metric('Profit factor',n(z.factor))+metric('Expired',z.expired)+metric('Unresolved',z.unresolved)+'</div>'+
-   '<small>Closed '+n(z.closed)+' · Flat '+n(z.flat)+' · Avg R:R '+n(z.avg_rr)+' · Avg duration '+n(z.avg_seconds)+' s · Gains '+money(z.profit)+' · Losses '+money(z.loss)+'</small>'+
-   '<p class="tiny">'+Object.entries(z.split).map(([k,v])=>e(k)+' '+v.wins+'/'+v.n+' · '+money(v.net)).join(' &nbsp; ')+'</p>'+
-   (d.history.length?table(['Date','Signal','Contract','Signal LTP','Entry time','Entry','LTP','Exit time','Exit','Reason','Net','Result'],d.history.map(v=>tr([v.day,time(v.created),v.contract,money(v.signal_ltp),time(v.entered),money(v.entry),money(v.ltp),time(v.exited),money(v.exit),v.reason,money(v.net),v.result||v.status]))):'<p>No signals for this period.</p>')+
-   '<small>Latest 100 signals · CSV includes every row for the selected dates.</small>';
-  Array.from(panel.querySelectorAll('.scroll')).forEach((x,i)=>{if(positions[i]){x.scrollLeft=positions[i][0];x.scrollTop=positions[i][1]}});
-  $('config').textContent='Paper only • '+money(d.limits.capital)+' capital • '+money(d.limits.risk)+' planned risk • '+money(d.limits.costs)+' assumed round-trip costs • '+d.limits.slippage+' tick(s) slippage per side. A score measures agreement between rules. Gaps can exceed planned risk.';
-}
-let busy=false,all=false,again=false,customDay=false;
-async function refresh(){
- if(document.hidden)return;
- if(busy){again=true;return}
- busy=true;
- const mini=panel.hidden,qp=new URLSearchParams({span:$('span').value,symbol:$('sym').value});
- if(all)qp.set('day','all');else if(customDay&&$('date').value)qp.set('day',$('date').value);
- $('csv').href='/api/footdex.csv?'+qp;
- const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),6000);
- try{
-   const resp=await fetch('/api/footdex'+(mini?'/live':'?'+qp),{cache:'no-store',signal:ac.signal});
-   const d=await resp.json();if(!resp.ok)throw Error(d.error||'Feed unavailable');
-   const r=d.live;
-   strip.replaceChildren();
-   if(r&&!r.stale){
-     const btn=document.createElement('button');
-     btn.style.borderLeft='4px solid '+(r.side==='CE'?'#53dfb2':'#ff8590');
-     btn.textContent='FOOTDEX · PAPER · '+r.quality+' · '+r.label+' · '+r.contract+' · '+r.status+' · Trigger '+money(r.trigger)+' · LTP '+money(r.ltp)+' · SL '+money(r.sl)+' · T1 '+money(r.targets[0]);
-     btn.onclick=()=>{document.querySelector('#tabs [data-p="footdex"]').click();panel.scrollIntoView({block:'start'})};
-     strip.append(btn);
-   }
-   if(!mini){if(!all&&!customDay)$('date').value=d.date;render(d)}
- }catch(err){strip.replaceChildren();$('state').textContent='OFFLINE • '+err.message;$('current').replaceChildren();$('chart').replaceChildren();$('orders').replaceChildren()}
- finally{busy=false;clearTimeout(timer);if(again){again=false;setTimeout(refresh,20)}}
-}
-$('date').onchange=()=>{all=false;customDay=!!$('date').value;refresh()};$('all').onclick=()=>{all=true;$('date').value='';refresh()};
-$('sym').onchange=$('span').onchange=$('refresh').onclick=refresh;
-document.querySelector('#tabs [data-p="footdex"]').addEventListener('click',()=>setTimeout(refresh,0));
-document.addEventListener('visibilitychange',()=>{if(document.hidden)strip.replaceChildren();else refresh()});
-setInterval(refresh,3000);refresh();
-})();
-"""
+def _js():
+    """v245: the FOOTDEX screen lives in web/footdex.js (Simple / Advanced modes)."""
+    return (Path(__file__).resolve().parent.parent/"web"/"footdex.js").read_bytes()
+
 
 
 def replay(file, cfg=None):

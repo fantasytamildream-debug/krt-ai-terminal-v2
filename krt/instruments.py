@@ -44,7 +44,7 @@ def _build(cache_dir: Path) -> dict:
                     fx = dt.datetime.strptime(row["expiry"], "%d%b%Y").date()
                 except Exception:
                     continue
-                if fx < today or (fx - today).days > 70:
+                if fx < today or (fx - today).days > (100 if it == "FUTCOM" else 70):   # v244: SILVER/GOLD bi-monthly futures can be 70+ days away
                     continue
                 if it == "FUTCOM":
                     if (fx - today).days >= 3:
