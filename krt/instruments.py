@@ -26,7 +26,7 @@ def _build(cache_dir: Path) -> dict:
             for chunk in r.iter_content(1 << 20):
                 f.write(chunk)
     today = ist_today()
-    eq, opts, fno, fut = {}, {}, set(), {}
+    eq, opts, fno, fut, sfut = {}, {}, set(), {}, {}
     mfut, mopt, mall = {}, {}, {}        # 🛢 MCX futures (FUTCOM) + options on futures (OPTFUT) + எல்லா future expiries
     MCXN = {"CRUDEOIL", "CRUDEOILM", "NATURALGAS", "NATGASMINI", "GOLD", "GOLDM", "SILVER", "SILVERM", "COPPER", "ZINC"}
     with open(raw, "rb") as f:
@@ -64,6 +64,15 @@ def _build(cache_dir: Path) -> dict:
                 if nm in INDEX_OPT_EXCH and fx >= today and (nm not in fut or fx.isoformat() < fut[nm][2]):
                     fut[nm] = [row["token"], sym, fx.isoformat(), seg]
                 continue
+            if seg == "NFO" and it == "FUTSTK":                # v242 FOOTDEX: nearest stock future (volume profile needs futures prints)
+                nm = (row.get("name") or "").upper()
+                try:
+                    fx = dt.datetime.strptime(row["expiry"], "%d%b%Y").date()
+                except Exception:
+                    continue
+                if fx >= today and (nm not in sfut or fx.isoformat() < sfut[nm][2]):
+                    sfut[nm] = [row["token"], sym, fx.isoformat(), seg]
+                continue
             if seg not in ("NFO", "BFO") or it not in ("OPTSTK", "OPTIDX"):
                 continue
             name = (row.get("name") or "").upper()
@@ -92,7 +101,7 @@ def _build(cache_dir: Path) -> dict:
         rs = sorted(rs, key=lambda r: r[2])
         if len(rs) >= 2:
             mfut2[nm] = rs[1]
-    return {"eq": eq, "fno": sorted(fno), "opts": opts, "fut": fut, "mcx_fut": mfut, "mcx_opt": mopt, "mcx_fut2": mfut2}
+    return {"eq": eq, "fno": sorted(fno), "opts": opts, "fut": fut, "mcx_fut": mfut, "mcx_opt": mopt, "mcx_fut2": mfut2, "sfut": sfut}
 
 
 def load(cache_dir: str | Path) -> dict:

@@ -1,0 +1,22 @@
+KRT v243 = v242 + FOOTDEX Volume Profile built in (paper only, no orders)
+
+v242 (Rising fix) — kept:
+- Rising NOW / live rising / Spider flow / MCX cards / adaptive rows no longer vanish when the premium moves.
+- Rising jackpot -> Spider call exact-price block removed. Version mismatch shows a warning, not a blank box.
+- High-win (>=60 %, 5+ calls) strategies always on, with a warning when their net is negative.
+
+v243 FOOTDEX (from the uploaded footdex.py, reviewed and changed):
+- New tab "FOOTDEX Volume Profile": futures 5-min candles, POC/VAH/VAL, HVN/LVN, footprint sell x buy, CVD,
+  option premium chart with trigger/entry/SL/T1-T3, paper history + CSV.
+- One Angel SmartStream (snap quote) websocket, shared KRT login. Routes are behind the KRT login.
+- FIX: strict flow used only the last trade size per tick -> about 5 % volume coverage -> never a signal.
+  Default is now flow=estimate (whole tick volume at the tick price, quote/tick rule side), labelled ESTIMATED.
+  FOOTDEX_FLOW=strict restores the old way.
+- FIX: stock futures (RELIANCE, SBIN, ASHOKLEY, HDFCBANK ...) — instrument master now keeps "sfut".
+- FIX: a reconnect keeps the day's profile. Entry ceiling = max(2 ticks, 0.4 %) (FOOTDEX_CHASE) — before,
+  every fast option skipped the 2-tick ceiling and the setup expired. Risk is still priced at the ceiling.
+- Live FOOTDEX setup shows in Rising NOW (rating = score/10, 🔥 only at 90+) and as a strip above it.
+- FOOTDEX websocket prices refresh KRT prices for the same contracts.
+- Limits (env FOOTDEX_*): 1 setup at a time, 3 entries/day, Rs 2,500 risk/trade and loss/day, 15 min SL cooldown.
+- Turn off: FOOTDEX_ENABLE=0. Symbols: FOOTDEX_SYMBOLS. Ledger: data/footdex.sqlite3 (private, not in zips).
+- Tested offline with simulated ticks only. A score is rule agreement, not a win %. Paper first.

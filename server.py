@@ -903,7 +903,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v242"
+APP_VERSION = "v243"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -10196,7 +10196,35 @@ def top_calls(calls=None, t=None):
     return res
 
 
+def _fdx_price(ex, tk, ltp):
+    """v242: FOOTDEX websocket ticks keep KRT prices fresh for the same contracts."""
+    if ex in ("NFO", "BFO", "MCX") and ltp and ltp > 0:
+        FAST_Q[(ex, str(tk))] = (time.time(), FF.price(ltp))
+
+
+def fdx_start():
+    try:
+        from krt import footdex as FDX
+        FDX.start(ROOT, get_angel, angel_configured, load_inst, hook=_fdx_price)
+    except Exception:
+        traceback.print_exc()
+
+
 def _top_safe():
+    """v242: + the live FOOTDEX paper setup (its own fresh websocket quote) on top of the strategy rows."""
+    X = _top_safe0()
+    try:
+        from krt import footdex as FDX
+        rows = FDX.krt_rows()
+    except Exception:
+        rows = []
+    if rows:
+        X = dict(X, rows=sorted(list(X.get("rows") or []) + rows, key=lambda r: -(r.get("q") or 0)))
+        X.pop("pending", None)
+    return X
+
+
+def _top_safe0():
     from krt import commodity as CM
     t=FF.clock()
     snap=TCC.get("d")
@@ -11116,6 +11144,9 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, (ROOT / "web" / self.path.lstrip("/")).read_bytes(), ct)
         if not self._auth_ok():
             return self._deny()
+        if self.path.startswith("/api/footdex") or self.path.startswith("/footdex.js"):   # v242 FOOTDEX volume profile (paper)
+            from krt import footdex as FDX
+            return FDX.route(self)
         if self.path in ("/", "/index.html"):
             return self._send(200, (ROOT / "web" / "index.html").read_bytes(), "text/html; charset=utf-8")
         if self.path == "/api/push/key":
@@ -11902,7 +11933,8 @@ if __name__ == "__main__":
     threading.Thread(target=news_loop, daemon=True).start()
     threading.Thread(target=gu_loop, daemon=True).start()
     threading.Thread(target=fa_loop, daemon=True, name="fa").start()
-    threading.Thread(target=intel_loop, daemon=True, name="intel").start()     # v235: ICT advance alert engine     # v229: back · builds after 15:45 / before 09:00 only
+    threading.Thread(target=intel_loop, daemon=True, name="intel").start()
+    fdx_start()                                                  # v242: 🦶 FOOTDEX volume profile (one Angel SmartStream, paper only)     # v235: ICT advance alert engine     # v229: back · builds after 15:45 / before 09:00 only
     # v214: 📈 Stocks tab removed on request (heavy load) — stk_loop no longer started
     threading.Thread(target=elite_loop, daemon=True).start()
     threading.Thread(target=power_loop, daemon=True).start()

@@ -4,7 +4,7 @@ const html=fs.readFileSync("web/index.html","utf8");
 const js=html.split("<script>")[1].split("</script>")[0];
 new vm.Script(js);
 const data=JSON.parse(fs.readFileSync(process.argv[2],"utf8")),sounds=[];
-const ctx=vm.createContext({data,Date,SPS:{},LAST_S:null,SX:(_,f)=>f(),APPV:"v242",
+const ctx=vm.createContext({data,Date,SPS:{},LAST_S:null,SX:(_,f)=>f(),APPV:"v243",
   n2:String,SPV:{on:false,mode:"all"},soundOn:()=>true,bellSound:()=>sounds.push("bell"),sirenSound:()=>sounds.push("red"),
   localStorage:{getItem:()=>null},setTimeout(){},setInterval(){},document:{hidden:false,addEventListener(){}},$:()=>null,
   istHM:()=>"11:10",niftyDir:()=>({dir:"DOWN"}),console,CRASHST:null});

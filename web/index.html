@@ -642,6 +642,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
     </div>
   </header>
   <div id="ylBar" style="position:sticky;top:0;z-index:50"></div>
+  <div id="fd-rising" aria-live="polite"></div>
   <div id="risingTop" class="rn226" aria-label="Rising Now"><div class="hint">🚀 RISING NOW · Feed waiting…</div></div>
   <div id="spiderBox"></div>
   <div id="chiefBox"></div>
@@ -673,6 +674,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
   <nav class="tabs" role="tablist" id="tabs">
     <button role="tab" data-p="cl" aria-selected="false">📢 Calls <span id="clCount"></span></button>
     <button role="tab" data-p="pt">📝 Paper Trade</button>
+    <button role="tab" data-p="footdex">🦶 FOOTDEX Volume Profile</button>
     <a href="#risingTop" style="color:#4ade80;white-space:nowrap;padding:10px 12px;text-decoration:none;font-weight:700" onclick="rnRefresh();rnFetch()">↑ Rising Now</a>
     <button role="tab" data-p="tri">🔱 AI Triple Market Alpha</button>
     <button role="tab" data-p="cc" aria-selected="true">🏛 Command Center</button>
@@ -733,6 +735,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
   <section class="pane" id="p-dsk" hidden></section>
   <section class="pane" id="p-ofp" hidden></section>
 
+  <section class="pane" id="p-footdex" hidden></section>
   <section class="pane" id="p-pt" hidden>
     <div class="rn-head"><b>📝 Paper Trade</b><span id="paperState" class="hint" role="status">பதிவுகள் வருகின்றன…</span>
     <button type="button" onclick="paperFetch(true)">↻ Refresh</button></div>
@@ -7156,7 +7159,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v242";
+const APPV="v243";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -8114,5 +8117,6 @@ function intelShot(f){ if(!f) return; const o=$("intShotOut"); if(o) o.innerHTML
 
 
 </script>
+<script src="/footdex.js"></script>
 </body>
 </html>

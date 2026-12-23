@@ -9,7 +9,7 @@ from krt import rising241 as r, mcxwatch as mw, fastfeed as ff, pulse, v4, commo
 
 t=pd.Timestamp("2026-12-23 11:10:11")
 def unit(**env):
-    names=("rising_live","top_calls","_tc_rate","_tc_dir","_observed","_top_safe","scanner_runs","_fa_quote_fill","_intel_ltp")
+    names=("rising_live","top_calls","_tc_rate","_tc_dir","_observed","_top_safe","_top_safe0","scanner_runs","_fa_quote_fill","_intel_ltp")
     code=ast.parse(Path("server.py").read_text(encoding="utf8"))
     code.body=[n for n in code.body if isinstance(n,ast.FunctionDef) and n.name in names or
         isinstance(n,ast.Assign) and getattr(n.targets[0],"id",None) in ("APP_VERSION","TC_CFG","TCC")]
@@ -163,7 +163,7 @@ class Board(unittest.TestCase):
              patch.object(calls.STORE,"load",side_effect=AssertionError("read lock on HTTP")):
             env.top_calls(rows,t)
             snap=env.rising_live()
-            self.assertEqual(snap["version"],"v242")
+            self.assertEqual(snap["version"],"v243")
             self.assertEqual(len(snap["top"]["rows"]),6)
             env.FAST_Q.clear()
             self.assertFalse(env.rising_live()["top"]["rows"])
