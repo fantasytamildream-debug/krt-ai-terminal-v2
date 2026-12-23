@@ -897,7 +897,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v238"
+APP_VERSION = "v239"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -10306,13 +10306,25 @@ def rise_ctx(syms):
     sec = {k: {"pct": round(sum(v) / len(v), 2), "up": sum(1 for x in v if x > 0), "n": len(v)} for k, v in agg.items() if len(v) >= 2}
     for i, k in enumerate(sorted(sec, key=lambda k: -sec[k]["pct"])):
         sec[k]["rank"] = i + 1
-    n15 = None
+    n15 = n30 = nfx = None
     try:
         nf = (WT["frames"].get("NIFTY") or (0, None))[1]
         if nf is None or not len(nf):
             nf = _tri_d5("NIFTY", now_ist())
         if nf is not None and len(nf) >= 4:
             n15 = round(float((nf["close"].iloc[-1] / nf["close"].iloc[-4] - 1) * 100), 2)
+        # v239: 30-min change, today's high / low and the live price → the page light catches a slow grind (−140 pts, then back to 0)
+        if nf is not None and len(nf) >= 7:
+            n30 = round(float((nf["close"].iloc[-1] / nf["close"].iloc[-7] - 1) * 100), 2)
+        if nf is not None and len(nf):
+            td_ = nf[nf.index.normalize() == nf.index[-1].normalize()]
+            lt_ = (TICK.get("items") or {}).get("NIFTY") or {}
+            px_ = float(lt_.get("ltp") or nf["close"].iloc[-1])
+            ck_ = FF.clock()
+            if len(td_) and FF.recent(f"{ck_.date()} {TICK.get('t')}", ck_, 60):
+                nhi, nlo = max(float(td_["high"].max()), px_), min(float(td_["low"].min()), px_)
+                nfx = {"ltp": round(px_, 2), "hi": round(nhi, 2), "lo": round(nlo, 2),
+                       "off_hi": round((px_ / nhi - 1) * 100, 2), "off_lo": round((px_ / nlo - 1) * 100, 2)}
     except Exception:
         pass
     # v204 💡 sector SURGE — sector average jumped ≥ 0.4 pp in ~10 min (history kept in memory, updated every Rising pass)
@@ -10339,7 +10351,7 @@ def rise_ctx(syms):
             v["surge"], v["surge_strong"], v["move10"] = seen_[1], abs(seen_[2]) >= SURGE["strong"], v.get("move10", seen_[2])   # light stays 15 min
     want = {x for x in syms if x}
     mv = movers_now()
-    return {"nifty": pct.get("NIFTY"), "n15": n15, "nsec": len(sec), "sec": sec, "surge_cfg": SURGE, "movers": mv,
+    return {"nifty": pct.get("NIFTY"), "n15": n15, "n30": n30, "nfx": nfx, "nsec": len(sec), "sec": sec, "surge_cfg": SURGE, "movers": mv,
             "tags": {x: mv["tags"].get(x) for x in want if mv["tags"].get(x)},
             "symsec": {x: sec_of.get(x) for x in want}, "pct": {x: pct.get(x) for x in want}}
 
