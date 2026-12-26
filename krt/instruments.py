@@ -8,6 +8,7 @@ MASTER_URL = "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenA
 INDEX_SPOT = {"NIFTY": ("NSE", "99926000"), "BANKNIFTY": ("NSE", "99926009"),
               "FINNIFTY": ("NSE", "99926037"), "SENSEX": ("BSE", "99919000")}
 INDEX_OPT_EXCH = {"NIFTY": "NFO", "BANKNIFTY": "NFO", "FINNIFTY": "NFO", "SENSEX": "BFO"}
+EXTRA_IDX = {"MIDCPNIFTY": "NFO"}          # v246 FOOTDEX only (kept out of INDEX_OPT_EXCH so other KRT modules do not change)
 _MEM = {"day": None, "data": None}
 import threading as _th
 _LOAD_LK = _th.Lock()   # V4: இரண்டு thread ஒரே நேரத்தில் master download பண்ணாம
@@ -26,7 +27,7 @@ def _build(cache_dir: Path) -> dict:
             for chunk in r.iter_content(1 << 20):
                 f.write(chunk)
     today = ist_today()
-    eq, opts, fno, fut, sfut = {}, {}, set(), {}, {}
+    eq, opts, fno, fut, sfut, xfut, xopt = {}, {}, set(), {}, {}, {}, {}
     mfut, mopt, mall = {}, {}, {}        # 🛢 MCX futures (FUTCOM) + options on futures (OPTFUT) + எல்லா future expiries
     MCXN = {"CRUDEOIL", "CRUDEOILM", "NATURALGAS", "NATGASMINI", "GOLD", "GOLDM", "SILVER", "SILVERM", "COPPER", "ZINC"}
     with open(raw, "rb") as f:
@@ -63,6 +64,8 @@ def _build(cache_dir: Path) -> dict:
                     continue
                 if nm in INDEX_OPT_EXCH and fx >= today and (nm not in fut or fx.isoformat() < fut[nm][2]):
                     fut[nm] = [row["token"], sym, fx.isoformat(), seg]
+                if nm in EXTRA_IDX and fx >= today and (nm not in xfut or fx.isoformat() < xfut[nm][2]):
+                    xfut[nm] = [row["token"], sym, fx.isoformat(), seg]
                 continue
             if seg == "NFO" and it == "FUTSTK":                # v242 FOOTDEX: nearest stock future (volume profile needs futures prints)
                 nm = (row.get("name") or "").upper()
@@ -76,6 +79,15 @@ def _build(cache_dir: Path) -> dict:
             if seg not in ("NFO", "BFO") or it not in ("OPTSTK", "OPTIDX"):
                 continue
             name = (row.get("name") or "").upper()
+            if it == "OPTIDX" and name in EXTRA_IDX:
+                try:
+                    xe = dt.datetime.strptime(row["expiry"], "%d%b%Y").date()
+                except Exception:
+                    continue
+                if 0 <= (xe - today).days <= 75 and sym[-2:] in ("CE", "PE"):
+                    xopt.setdefault(name, []).append([row["token"], sym, xe.isoformat(), float(row["strike"]) / 100, sym[-2:],
+                                                     int(float(row.get("lotsize") or 0)), seg])
+                continue
             if it == "OPTIDX" and name not in INDEX_OPT_EXCH:
                 continue
             if it == "OPTSTK":
@@ -96,12 +108,15 @@ def _build(cache_dir: Path) -> dict:
     for name, rows in mopt.items():
         exps = sorted({r[2] for r in rows})[:2]
         mopt[name] = [r for r in rows if r[2] in exps]
+    for name, rows in xopt.items():
+        exps = sorted({r[2] for r in rows})[:2]
+        xopt[name] = [r for r in rows if r[2] in exps]
     mfut2 = {}                           # 👑 Mannan carry: அடுத்த மாத future (term structure)
     for nm, rs in mall.items():
         rs = sorted(rs, key=lambda r: r[2])
         if len(rs) >= 2:
             mfut2[nm] = rs[1]
-    return {"eq": eq, "fno": sorted(fno), "opts": opts, "fut": fut, "mcx_fut": mfut, "mcx_opt": mopt, "mcx_fut2": mfut2, "sfut": sfut}
+    return {"eq": eq, "fno": sorted(fno), "opts": opts, "fut": fut, "mcx_fut": mfut, "mcx_opt": mopt, "mcx_fut2": mfut2, "sfut": sfut, "xfut": xfut, "xopt": xopt}
 
 
 def load(cache_dir: str | Path) -> dict:

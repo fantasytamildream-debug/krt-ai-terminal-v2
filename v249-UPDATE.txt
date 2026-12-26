@@ -1,0 +1,119 @@
+KRT v249 = v248 + footprint synced with the Angel One candles
+- Every footprint column = the same-time Angel One candle: time range (10:25–10:30), ✅ closed / ⏳ m:ss left,
+  Angel open / close, candle body + wick drawn beside the price ladder, Angel volume vs FOOTDEX tick volume (coverage %).
+- The forming candle now shows its live footprint (completed-candle rules unchanged).
+- Candles from before FOOTDEX started show the Angel OHLC and "footprint இல்லை" (no fake numbers).
+- Tap a footprint column → the chart jumps to that candle (crosshair); tap a chart candle → footprint replays to it.
+
+KRT v248 = v247 + FOOTDEX Edge: smart alerts, heavyweights, timing, target reach (paper only)
+- ⚡ Level-break alerts: completed 5-min close across VAH / VAL / POC / VWAP / OR / prev-day levels / buyer-seller zones,
+  one alert per candle per side, checked with that candle's footprint → CONFIRMED BREAK (delta with it and ≥ 50 % volume
+  beyond the line) or WEAK BREAK (fake risk). ⚡ markers on the chart. Alerts for other symbols too (tap to open).
+- 🐋 Big-player burst: 1-min delta ≥ 4× normal and volume ≥ 2× normal.
+- 🏋 Heavyweights meter: NIFTY (10 stocks) / BANKNIFTY (5) buying vs selling from their 5-min footprint.
+- ⏰ Timing badge: 9:15-9:30 noise, 12:00-13:30 chop, after 15:00 avoid; MCX windows.
+- 🎯 Target reach: T1 / T2 / T3 distance in 5-min ATR(14).
+- 🔔 Your own ✏ lines: alert when a candle closes across them.
+
+KRT v247 = v246 + full chart + FOOTDEX AI guide + footprint entry gate (paper only)
+- Chart: full space (68 % of screen, ⛶ full screen), pinch / wheel zoom, ＋ － ⤢ Fit ⏵ Live, drag, crosshair OHLC + footprint
+  buy / sell / delta, 1-30 m, Candles / Heikin Ashi / Bars / Line, Volume, VWAP, EMA 9 / 21 / 50, Bollinger 20,2, Supertrend
+  10,3, RSI 14, ✏ draw your own lines (saved per symbol), BUY / SELL markers, BREAK / SL / T1-T3 lines (always in view).
+- 🤖 AI guide on the chart (rule-based, free, always on): buyer / seller zones by dominance (buy ≥ 1.3× sell), stacked
+  buyers / sellers, "இதை 5-min close-ல் உடைத்தால் CE / PE" lines, live flow, TAKE / WAIT gate + break quality.
+- 🤖 Ask AI (Claude, only when pressed, FOOTDEX_AI_MAX per day, needs ANTHROPIC_API_KEY): Tamil explanation from the same facts.
+- Footprint entry gate (FOOTDEX_GATE=0 turns it off): paper entry only when 1-min delta is with the trade and no opposite
+  3-level stack. Paper results are split by gate (PASS / MANUAL / OFF) so its real effect can be measured — not assumed.
+
+KRT v246 = v245 + FOOTDEX Order Flow & Options analyzer (inside the FOOTDEX tab, PAPER ONLY, no broker orders)
+
+NEW FILES: krt/footdex_pro.py (strategies, 25 detections, STRONG rules, break levels, footprint, levels, score, card)
+           krt/footdex_oi.py (OI & gamma) · krt/footdex_bt.py (backtest + paper stats) · web/footdex.js (new screen)
+CHANGED:   krt/footdex.py (engine hooks) · krt/instruments.py (MIDCPNIFTY xfut/xopt, FOOTDEX only) · server.py (hooks, POST)
+
+ADDED (25 Dec, 2nd pass):
+- Live candles = real Angel One getCandleData of the futures contract (1/3/5/15/30m, cached 15 s) + live developing candle
+  from FOOTDEX ticks; falls back to tick candles when Angel candles are paused. LightweightCharts (KRT's /lwc.js).
+- On the chart: BREAK ABOVE/BELOW, futures SL, futures T1 / T2 / T3 (VP / swing level ≥ 1R/2R/3R, else R projection,
+  ≈ premium by modelled delta), VAH / POC / VAL / VWAP / prev POC, BUY / SELL markers. Fixed at signal time (no repaint).
+- 'எப்படி எடுப்பது' 5-step box in the signal card. Search list works when the market is closed.
+
+WORKING (tested offline on simulated ticks — NOT yet on live Angel data):
+- Search + quick buttons NIFTY / BANKNIFTY / SENSEX / FINNIFTY / MIDCPNIFTY / all F&O stocks / MCX / favourites.
+  A searched symbol is subscribed on the shared FOOTDEX websocket for 20 min (max 4 extra) — footprint starts from that tick.
+- 1 / 3 / 5 / 15 / 30 min candles + numeric bid × ask footprint (colour intensity, candle POC box, profile bars, zoom,
+  horizontal scroll, replay slider, per-candle volume / buy / sell / delta / delta % / CVD / max imbalance / POC).
+  Signals are confirmed on completed 5-min candles only.
+- Signal card: STRONG BUY / BUY / STRONG SELL / SELL / PRE-ALERT / WAIT FOR CONFIRMATION / FALSE BREAKOUT / EXIT NOW / NO TRADE
+  with strike, expiry, premium, buying range, SL, T1-T3, lots, capital, risk, R:R, paper win % and 4X (paper), backtest win %.
+- Paper trade now / Exit paper trade buttons (POST behind KRT login, paper only).
+- Strategies A POC Bounce · B Value Area Reversal · C Breakout & Retest (bull + bear) through the same risk / paper engine.
+- Previous-session profile: saved from live ticks each day; first day = built from Angel 1-min futures candles (estimated).
+- Levels: POC, developing POC, VAH, VAL, HVN, LVN, prev day POC / VAH / VAL / high / low, session VWAP, AVWAP from day
+  high / low, opening range, swing + equal high / low liquidity zones.
+- 25 detection modules with visible rules (FOOTDEX_RULES env to change thresholds); iceberg / institutional / stop hunt = INFERRED.
+- STRONG rules: 3 stacked diagonal, 3:1, delta 20 %, 90 % classified, price close, no opposite stack, fresh, completed candle.
+- Break lines: BREAK ABOVE / BELOW signal candle high / low + next 3 levels, states WAITING → TESTED → BREAK CONFIRMED →
+  RETEST → CONTINUATION / FAKE BREAKOUT / INVALIDATED, only on completed candles, stored (no repaint), arrows on candles.
+- OI & gamma: CE/PE OI, OI change (from FOOTDEX snapshots), PCR, volume, spread, modelled IV / Greeks, VIX, concentrations,
+  writing / short covering / unwinding / OI shift / gamma acceleration / expiry momentum / premium breakout / crash warning.
+- Score /100 with the spec weights + grades; DATA DELAY and risk blocks override it.
+- Risk: ₹12,000 capital, ₹2,500 per trade and per day, 3 trades/day, 1 trade at a time, mandatory SL, lots sized from
+  risk and capital, entry blocked when one lot exceeds; trailing SL (+1R → breakeven, +1.5R → +0.5R).
+- Latency strip: WebSocket, exchange time, last tick, feed latency, processing time, data age; > 3 s → DATA DELAY, no entry.
+- Alerts: setup forming, strong buying / selling, breakout / breakdown, retest, entry, target, SL, trailing SL, momentum
+  weakening, opposite signal, exit, feed disconnected — sound / vibration / browser / flash / badge, deduped.
+- Telegram: optional, OFF. Only with Render env FOOTDEX_TELEGRAM=1 + FOOTDEX_TG_TOKEN + FOOTDEX_TG_CHAT.
+- Backtest: 30 days of 1-min futures candles, VP-only rules, next-bar entry, costs + slippage, 70/30 in/out-of-sample,
+  T1/T2/T3 / SL rates, PF, DD, streak, EV. < 30 trades = INSUFFICIENT DATA.
+
+BROKER DATA LIMITS (need a different data feed to remove):
+- Angel snap quote has no trade-by-trade aggressor flag → every bid × ask number is ESTIMATED, never verified.
+- No historical tick / bid-ask data → order-flow rules cannot be backtested; no expired option candles → premium 2X/3X/4X
+  can only be measured from forward paper trades.
+- Exchange Greeks need Angel optionGreek (rate limited) → Greeks are modelled from LTP.
+- Change in OI is measured from FOOTDEX's own snapshots after the symbol is opened.
+- YouTube reference videos could not be opened from the build environment → only the written rules were implemented.
+
+KRT v245 = v244 + FOOTDEX advanced order-flow screen (paper only, no orders)
+- New krt/footdex_insight.py (read-only analysis; FOOTDEX signal rules / risk / paper engine unchanged) + web/footdex.js.
+- SIMPLE mode (default): live scanner (monitored, scanning, feed, last update, next 5-min countdown, latency, data
+  quality, missing), main decision box in Tamil (NO TRADE / WATCHING / CE SETUP / PE SETUP / CONFIRMED / ACTIVE /
+  MISSED / TARGET HIT / SL HIT / EXIT / STALE DATA), market direction, buyers vs sellers meter (share of classified
+  volume, coverage + unclassified shown), call box (entry above / max entry / T1-T3 / SL / R:R / capital / risk /
+  expiry countdown / score), why this call (PASS/FAIL), why no call + what is still needed, top 3 developing setups
+  (readiness /100), PRE-ALERTS (never an entry), paper tracking, today's profit & risk.
+- ADVANCED mode (collapsed sections): footprint + profile chart, Tamil volume profile (POC/VAH/VAL/HVN/LVN, developing
+  POC, previous / naked POC only when stored, migration, acceptance, rejection, breakout-retest, failed breakout,
+  distances), delta & CVD chart, footprint patterns (imbalance, stacked, absorption, exhaustion, delta reversal /
+  divergence, trapped buyers / sellers, aggressive, unusual volume, sweep), trap detection, liquidity zones,
+  multi-timeframe 1/3/5/15/30 (completed vs developing), score calculation, strategy statistics (today / 7 / 30 / all,
+  flags; < 10 trades never promoted), full history, all instruments.
+- Alerts: sound, vibration, browser notification, flashing call box, NEW badge — pre-alert / confirmed / entry /
+  target / SL / exit / cancel, deduped per day, no alert if the event is older than 2 min. Telegram = Copy text only.
+- Default symbols: 4 indices + 5 MCX + 21 liquid F&O stocks (30 futures). Change with FOOTDEX_SYMBOLS.
+- All order flow is ESTIMATED. Scores = rule agreement, not win %. Tested on simulated ticks only.
+
+KRT v244 = v243 + SILVER future fix (MCX futures up to 100 days, was 70)
+KRT v243 = v242 + FOOTDEX Volume Profile built in (paper only, no orders)
+
+v242 (Rising fix) — kept:
+- Rising NOW / live rising / Spider flow / MCX cards / adaptive rows no longer vanish when the premium moves.
+- Rising jackpot -> Spider call exact-price block removed. Version mismatch shows a warning, not a blank box.
+- High-win (>=60 %, 5+ calls) strategies always on, with a warning when their net is negative.
+
+v243 FOOTDEX (from the uploaded footdex.py, reviewed and changed):
+- New tab "FOOTDEX Volume Profile": futures 5-min candles, POC/VAH/VAL, HVN/LVN, footprint sell x buy, CVD,
+  option premium chart with trigger/entry/SL/T1-T3, paper history + CSV.
+- One Angel SmartStream (snap quote) websocket, shared KRT login. Routes are behind the KRT login.
+- FIX: strict flow used only the last trade size per tick -> about 5 % volume coverage -> never a signal.
+  Default is now flow=estimate (whole tick volume at the tick price, quote/tick rule side), labelled ESTIMATED.
+  FOOTDEX_FLOW=strict restores the old way.
+- FIX: stock futures (RELIANCE, SBIN, ASHOKLEY, HDFCBANK ...) — instrument master now keeps "sfut".
+- FIX: a reconnect keeps the day's profile. Entry ceiling = max(2 ticks, 0.4 %) (FOOTDEX_CHASE) — before,
+  every fast option skipped the 2-tick ceiling and the setup expired. Risk is still priced at the ceiling.
+- Live FOOTDEX setup shows in Rising NOW (rating = score/10, 🔥 only at 90+) and as a strip above it.
+- FOOTDEX websocket prices refresh KRT prices for the same contracts.
+- Limits (env FOOTDEX_*): 1 setup at a time, 3 entries/day, Rs 2,500 risk/trade and loss/day, 15 min SL cooldown.
+- Turn off: FOOTDEX_ENABLE=0. Symbols: FOOTDEX_SYMBOLS. Ledger: data/footdex.sqlite3 (private, not in zips).
+- Tested offline with simulated ticks only. A score is rule agreement, not a win %. Paper first.

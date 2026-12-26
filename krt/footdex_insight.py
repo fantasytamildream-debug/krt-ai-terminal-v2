@@ -627,5 +627,7 @@ def build(engine, now, focus="", period="today"):
                 strategies=strategy_stats(engine.log.rows() if period != "today" else today_rows, period, engine.today),
                 period=period, events=[dict(id=r["id"], status=r.get("status"), reason=r.get("reason"), hits=len(r.get("hits") or []),
                                             entered=bool(r.get("entered")), label=r.get("label"), contract=r.get("contract"),
-                                            symbol=r.get("symbol"), side=r.get("side"), net=r.get("net"), t=r.get("exited") or r.get("ended") or r.get("entered") or r.get("created"))
+                                            symbol=r.get("symbol"), side=r.get("side"), net=r.get("net"), strong=bool(r.get("strong")), strategy=r.get("strategy"),
+                                            break_state=r.get("break_state"), break_t=(r.get("break_hist") or [[None]])[-1][0], trail_n=r.get("trail_n") or 0,
+                                            t=r.get("exited") or r.get("ended") or r.get("entered") or r.get("created"))
                                        for r in today_rows[:20]])

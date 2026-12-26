@@ -903,7 +903,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v245"
+APP_VERSION = "v250"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -10205,7 +10205,13 @@ def _fdx_price(ex, tk, ltp):
 def fdx_start():
     try:
         from krt import footdex as FDX
-        FDX.start(ROOT, get_angel, angel_configured, load_inst, hook=_fdx_price)
+        def _vix():
+            x = (TICK.get("items") or {}).get("INDIA VIX") or {}
+            return dict(ltp=x.get("ltp"), pct=x.get("pct"), stamp=x.get("stamp")) if x.get("ltp") else None
+        FDX.start(ROOT, get_angel, angel_configured, load_inst, hook=_fdx_price,
+                  extra=dict(candles=lambda ex, tk, iv, a, b: get_angel().candles(ex, tk, iv, a, b),
+                             quotes_fn=lambda d: get_angel().quotes(d),
+                             inst_fn=lambda: load_inst(ROOT / "data" / "cache"), vix_fn=_vix))
     except Exception:
         traceback.print_exc()
 
@@ -11660,6 +11666,9 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             return self._send(400, _json({"ok": False, "msg": "தவறான request"}))
 
+        if self.path.startswith("/api/footdex/"):        # v246 FOOTDEX paper buttons / backtest (paper only, never a broker order)
+            from krt import footdex as FDX
+            return FDX.route_post(self, d)
         if self.path == "/api/intel/shot":              # v221: removed with KRT AI Intelligence
             return self._send(200, _json({"ok": False, "msg": "removed (v221)"}))
         if self.path == "/api/intel/shot_old":

@@ -33,12 +33,12 @@ from urllib.parse import parse_qs, urlsplit
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 EX = {"NFO": 2, "BFO": 4, "MCX": 5}
-IDX = {"NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"}
+IDX = {"NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY"}
 # v245: 4 indices + 5 MCX + 21 liquid F&O stocks = 30 futures (≈210 tokens with near-ATM options; Angel allows 1000
 # tokens per connection, and one Render core keeps up with this). Change with FOOTDEX_SYMBOLS.
-DEFAULTS = ("NIFTY,BANKNIFTY,FINNIFTY,SENSEX,GOLD,SILVER,CRUDEOIL,NATURALGAS,COPPER,"
+DEFAULTS = ("NIFTY,BANKNIFTY,FINNIFTY,SENSEX,MIDCPNIFTY,GOLD,SILVER,CRUDEOIL,NATURALGAS,COPPER,"
             "RELIANCE,HDFCBANK,ICICIBANK,SBIN,INFY,TCS,AXISBANK,KOTAKBANK,LT,ITC,BHARTIARTL,BAJFINANCE,"
-            "TATASTEEL,MARUTI,M&M,ASHOKLEY,ADANIENT,HINDALCO,SUNPHARMA,TITAN,TATAMOTORS")
+            "TATASTEEL,MARUTI,M&M,ASHOKLEY,ADANIENT,HINDALCO,SUNPHARMA,TITAN")
 STREAM = "wss://smartapisocket.angelone.in/smart-stream"
 
 
@@ -64,6 +64,9 @@ class Settings:
     verified_only: bool = False
     mcx_stop: int = 23*60+15
     flow: str = "estimate"
+    entry_stale: float = 3           # v246: data older than 3 s → DATA DELAY, no new entry
+    gate: bool = True                # v247: footprint entry gate — 1-min delta with the trade, no opposite 3-stack (FOOTDEX_GATE=0 off)
+    trail: bool = True               # v246: trailing SL — +1R → breakeven, +1.5R → entry + 0.5R
     chase: float = .004              # v242: entry ceiling = max(2 ticks, 0.4 % over trigger) — options jump several ticks a second
 
     def __post_init__(self):
@@ -376,7 +379,8 @@ def setup(minutes, end, width, cfg):
                 quality=quality, delta=b.delta, delta_pct=round(100*b.delta/b.total,1),
                 stack=[price(k*width) for k in seq], ratio=ratio, sweep=sweep,
                 absorption=absorb, exhaustion=exhausted, divergence=divergence, underlying=b.c,
-                invalidation=price(tip-d*width), coverage=round(100*b.coverage,1))
+                invalidation=price(tip-d*width), coverage=round(100*b.coverage,1),
+                bar_h=b.h, bar_l=b.l, bar_t=end-300, strategy="FOOTDEX Core (stack + profile)")
 
 
 class Tape:
@@ -399,6 +403,12 @@ class Tape:
         self.poc_touched = False
         self.path = deque(maxlen=65)
         self.last_side = ""
+        self.tick_d = deque(maxlen=300)      # v246: per-tick volume jumps → "institutional activity" (INFERRED)
+        self.big = Counter()
+
+    @property
+    def big_ticks(self):
+        return self.big.get(self.current.start // 300 * 300 - 300, 0)
 
     def feed(self, q, cfg):
         p = self.latest
@@ -422,6 +432,14 @@ class Tape:
         self.current.bad |= gap
         self.latest = q
         diff = q.volume-p.volume
+        if diff > 0 and not gap:
+            if len(self.tick_d) >= 50:
+                med = sorted(self.tick_d)[len(self.tick_d)//2]
+                if med and diff >= 10*med:
+                    self.big[minute // 300 * 300] += 1
+                    if len(self.big) > 120:
+                        self.big.pop(min(self.big))
+            self.tick_d.append(diff)
         if diff > 0:
             # Keep the known last print only. Never spread missing volume across bins.
             timely = 0 <= q.t-q.trade_t <= cfg.stale and int(q.trade_t//60) == int(q.t//60)
@@ -526,6 +544,9 @@ class Ledger:
 
     def profile(self, tape):
         v = profile(tape.session,tape.width)
+        hl = [(a.h, a.l) for a in list(tape.minutes)+[tape.current] if a.c is not None]
+        if v and hl:
+            v = dict(v, high=max(h for h, _ in hl), low=min(l for _, l in hl), source="live ticks")
         if v:
             with self.db:
                 self.db.execute("INSERT OR REPLACE INTO footdex_profiles VALUES(?,?,?,?)",
@@ -609,6 +630,15 @@ class Engine:
         self.last_save = 0
         self.today = day(now or time.time())
         self.hook = None                     # v242: KRT price share  hook(exchange, token, ltp)
+        self.want = {}                       # v246: symbols the user opened → subscribed for 20 min (max 4)
+        self.ws = "STARTING"
+        self.lat = dict(feed=None, proc=None, last_rx=None, last_exch=None, ticks=0, rejected=0)
+        self.notify = None                   # v246: optional event hook (Telegram, off by default)
+        self.candles = None                  # v246: KRT Angel candle fetcher (previous-session profile backfill, backtest)
+        self.quotes_fn = None                # v246: KRT Angel quote call (OI analyzer)
+        self.inst_fn = None
+        self.universe = {}
+        self.oi = {}
         for r in self.log.pending():
             r.update(status="UNRESOLVED" if r.get("entered") else "EXPIRED", reason="Restart gap")
             self.log.save(r,r["status"],now or time.time())
@@ -619,7 +649,57 @@ class Engine:
         if r:
             r.update(status="UNRESOLVED" if r.get("entered") else "EXPIRED", reason=reason, ended=ts)
             self.log.save(r,r["status"],ts)
+            self._note(r,r["status"])
             self.live = None
+
+    def _note(self, r, event):
+        if self.notify:
+            try:
+                self.notify(dict(r, option_path=[]), event)
+            except Exception:
+                pass
+
+    def want_symbol(self, sym, now):
+        """v246: the user opened this symbol → keep it subscribed for 20 minutes (at most 4 extra)."""
+        if not sym:
+            return
+        self.want[sym] = now + 1200
+        for k in sorted(self.want, key=self.want.get)[:-4]:
+            self.want.pop(k, None)
+
+    def active_names(self, base, now):
+        self.want = {k: v for k, v in self.want.items() if v > now}
+        return list(dict.fromkeys(list(base) + list(self.want)))
+
+    def manual(self, action, now):
+        """v246 PAPER buttons. enter: CONFIRMED setup filled now at the live ask (inside the ceiling and risk);
+        exit: ACTIVE paper trade closed at the live bid. Never sends a broker order."""
+        with self.lock:
+            r = self.live
+            if not r:
+                return dict(ok=False, msg="No live FOOTDEX setup")
+            c = self.catalog.get((EX[r["exchange"]], str(r["token"])))
+            q = self.quotes.get((EX[r["exchange"]], str(r["token"])))
+            if not c or not q or now-q.t > self.cfg.entry_stale:
+                return dict(ok=False, msg="DATA DELAY — option quote is older than %ds" % self.cfg.entry_stale)
+            if action == "enter":
+                if r["status"] != "CONFIRMED":
+                    return dict(ok=False, msg="Already "+r["status"])
+                fill = up(q.ask+r["slip"], r["step"])
+                if fill > r["ceiling"] or not liquid(c, q, now, self.cfg):
+                    return dict(ok=False, msg="Ask ₹%s is above the maximum entry ₹%s or the book is thin" % (q.ask, r["ceiling"]))
+                r["trigger"] = min(r["trigger"], q.ask)
+                r["_force"] = True                       # the user pressed the button: their decision, gate recorded as MANUAL
+                self.manage(c, replace(q, t=max(q.t, r["created"]+1e-3)))
+                r.pop("_force", None)
+                return dict(ok=r.get("status") == "ACTIVE", msg=r.get("reason"), entry=r.get("entry"))
+            if action == "exit":
+                if r["status"] != "ACTIVE":
+                    return dict(ok=False, msg="No active paper trade")
+                r["manual_exit"] = "MANUAL EXIT"
+                self.manage(c, replace(q, t=max(q.t, r.get("quote_t", 0)+1e-3)))
+                return dict(ok=self.live is None, msg="Paper exit at ₹%s" % r.get("exit"), net=r.get("net"))
+            return dict(ok=False, msg="Unknown action")
 
     def disconnect(self, now):
         with self.lock:
@@ -630,6 +710,7 @@ class Engine:
             self.quotes.clear()
             self.samples.clear()
             self.info = "Reconnecting"
+            self.ws = "RECONNECTING"
 
     def expire(self, now):
         with self.lock:
@@ -673,6 +754,9 @@ class Engine:
         if block or market(now,tape.contract.exchange,cfg)!="OPEN":
             f["reason"] = block or "Outside entry window"
             return
+        if now-tape.latest.t > cfg.entry_stale:
+            f["reason"] = "DATA DELAY"
+            return
         d = 1 if f["side"]=="CE" else -1
         if (tape.latest.ltp-f["level"])*d <= 0 or abs(tape.latest.ltp-f["underlying"]) > 3*tape.width:
             f["reason"] = "Underlying moved away from confirmation"
@@ -692,6 +776,13 @@ class Engine:
             f["reason"] = "Needs fresh near-ATM depth, premium history and risk fit"
             return
         _, c, q, pl = min(choices,key=lambda a:a[0])
+        allowed = min(cfg.risk, cfg.daily_loss + sum(r.get("net") or 0 for r in self.history))
+        unit = (pl["ceiling"]-pl["sl"]+pl["slip"])*c.lot                 # price risk of ONE lot (fees once per trade)
+        lots = int(min((allowed-cfg.costs)//unit if unit > 0 else 0, (cfg.capital-cfg.costs)//(pl["ceiling"]*c.lot)))
+        if lots < 1:
+            f["reason"] = "Risk limit: one lot needs ₹%.0f, allowed ₹%.0f" % (unit+cfg.costs, allowed)
+            return
+        pl = dict(pl, lots=lots, lot=c.lot*lots, risk=price(unit*lots+cfg.costs), quantity=lots)
         uid = f'{self.today}/{sym}/{f["t"]}/{f["side"]}'
         if any(r["id"]==uid for r in self.history):
             f["reason"] = "Duplicate close"
@@ -706,11 +797,26 @@ class Engine:
         for x in nodes:
             if (x-f["underlying"])*d >= tape.width and (not objectives or abs(x-objectives[-1])>=tape.width):
                 objectives.append(x)
+        if "strong" not in f:
+            try:
+                from krt import footdex_pro as FP
+                f["strong"] = FP.strong(self, tape, FP.five(tape, 20), f["side"], now)["ok"]
+            except Exception:
+                f["strong"] = False
         r = dict(f, **pl, id=uid, day=self.today, symbol=sym, score=score, cvd=tape.cvd-tape.current.delta,
                  label=rank+" "+f["side"]+" SETUP", created=now, until=now+cfg.expiry, quote_t=q.t,
                  reason="Waiting for ask trigger", status="CONFIRMED", objectives=objectives[:3],
+                 break_level=f.get("bar_h") if d > 0 else f.get("bar_l"), break_state="WAITING FOR BREAK",
+                 strategy=f.get("strategy") or "FOOTDEX Core (stack + profile)", sl0=pl["sl"], peak=None, trail_n=0,
                  future=tape.contract.contract, mark=None, option_path=[[q.t,q.bid,q.ask,q.ltp]])
+        try:
+            from krt import footdex_pro as FP
+            r["fut_plan"] = FP.fut_plan(tape, f["side"], r.get("break_level"), f.get("invalidation"), nodes,
+                                        dict(ltp=q.ltp, strike=c.strike, expiry=c.expiry), now)
+        except Exception:
+            r["fut_plan"] = None
         self.log.save(r,"CONFIRMED",now)
+        self._note(r,"CONFIRMED")
         self.history.insert(0,r)
         self.live = r
         f.update(status="SIGNAL",reason=r["label"],score=score)
@@ -743,13 +849,26 @@ class Engine:
                 return self.cancel("Expired, invalidated or price skipped entry",q.t)
             if not fresh or d*(tape.latest.ltp-r["level"])<=0 or not liquid(c,q,q.t,cfg) or q.ask<r["trigger"]:
                 return
+            force = r.pop("_force", False)
+            if cfg.gate and not force:
+                try:
+                    from krt import footdex_guide as FG
+                    ok_, why_ = FG.entry_gate(tape, r["side"], cfg)
+                except Exception:
+                    ok_, why_ = True, []
+                r["gate_why"] = why_
+                if not ok_:
+                    r["reason"] = "Footprint gate: waiting for flow"
+                    return
+            r["fp_gate"] = "MANUAL" if force else ("PASS" if cfg.gate else "OFF")
             fill = up(q.ask+r["slip"],r["step"])
             risk = price((fill-r["sl"]+r["slip"])*r["lot"]+r["fees"])
             if risk>cfg.risk or fill>r["ceiling"] or fill*r["lot"]+r["fees"]>cfg.capital:
                 return self.cancel("Fill outside risk limits",q.t)
             r.update(entry=fill, entry_ltp=q.ltp, entered=q.t, status="ACTIVE", reason="Paper fill",
-                     mfe=0,mae=0,risk=risk,rr=round(((r["targets"][0]-r["slip"]-fill)*r["lot"]-r["fees"])/risk,2))
+                     mfe=0,mae=0,risk=risk,rr=round(((r["targets"][0]-r["slip"]-fill)*r["lot"]-r["fees"])/risk,2), peak=q.bid)
             self.log.save(r,"ENTRY",q.t)
+            self._note(r,"ENTRY")
             self.last_save = q.t
         if q.bsize < c.depth_units:
             r["mark"] = None
@@ -760,29 +879,55 @@ class Engine:
             return
         gross = price((exit_px-r["entry"])*r["lot"])
         r.update(mark=price(gross-r["fees"]),mfe=max(gross,r["mfe"]),mae=min(gross,r["mae"]),
-                 duration=round(q.t-r["entered"],2))
+                 duration=round(q.t-r["entered"],2), peak=max(r.get("peak") or 0, q.bid))
+        if cfg.trail and r["status"]=="ACTIVE":
+            R = r["entry"]-r.get("sl0", r["sl"])
+            for n_, (k, to) in enumerate(((1.0, 0.0), (1.5, 0.5)), 1):
+                if R > 0 and r.get("trail_n",0) < n_ and q.bid >= r["entry"]+k*R:
+                    new = down(r["entry"]+to*R, r["step"])
+                    if new > r["sl"]:
+                        r.update(sl=new, trail_n=n_)
+                        self.log.save(r,"TRAIL"+str(n_),q.t)
+                        self._note(r,"TRAIL")
         for i, px in enumerate(r["targets"][:r["target_no"]],1):
             if q.bid>=px and len(r["hits"])<i:
                 r["hits"].append(q.t)
                 self.log.save(r,"T"+str(i),q.t)
-        reason = r.get("stop_pending") or ("SL" if q.bid <= r["sl"] else "STRUCTURE" if invalid else
+                self._note(r,"T"+str(i))
+        reason = r.pop("manual_exit", None) or r.get("stop_pending") or (("TRAIL SL" if r.get("trail_n") else "SL") if q.bid <= r["sl"] else "STRUCTURE" if invalid else
                   "T"+str(r["target_no"]) if len(r["hits"])==r["target_no"] else
                   "SESSION" if session=="EXIT" else "")
         if reason:
             r.update(status="CLOSED", reason=reason, exited=q.t, exit=exit_px, net=r["mark"], gross=gross,
                      result="WIN" if r["mark"]>0 else "LOSS" if r["mark"]<0 else "FLAT")
             self.log.save(r,"EXIT",q.t)
+            self._note(r,"EXIT")
             self.live = None
         elif q.t-self.last_save>=5:
             self.log.save(r)
             self.last_save = q.t
 
     def process(self,c,q,received):
+        t0 = time.perf_counter()
+        try:
+            return self._process(c,q,received)
+        finally:
+            L = self.lat
+            L["proc"] = round(((L["proc"] or 0)*.95 + (time.perf_counter()-t0)*1000*.05), 3)
+
+    def _process(self,c,q,received):
         with self.lock:
+            L = self.lat
+            L["ticks"] += 1
+            if positive(q.t):
+                fl = received-q.t
+                L["feed"] = round(fl if L["feed"] is None else L["feed"]*.9+fl*.1, 3)
+                L["last_rx"], L["last_exch"] = received, q.t
             if (not positive(q.t) or not positive(q.ltp) or not math.isfinite(q.volume)
                 or not math.isfinite(q.last_qty) or q.volume < 0 or q.last_qty<0 or
                 not 0 <= received-q.t <= self.cfg.stale or day(q.t)!=day(received)
                 or market(q.t,c.exchange,self.cfg)=="CLOSED" or c.expiry<day(q.t)):
+                L["rejected"] += 1
                 return False
             self.expire(received)
             p = self.quotes.get(c.key)
@@ -815,8 +960,22 @@ class Engine:
                 tape.cfg = self.cfg
                 tape.previous = self.log.previous(c,self.today)
                 self.tapes[c.symbol] = tape
+                if not tape.previous and getattr(self, "candles", None):
+                    try:
+                        from krt import footdex_pro as FP
+                        FP.backfill_profile(self, tape, self.candles)
+                    except Exception:
+                        pass
                 return True
             f = tape.feed(q,self.cfg)
+            lm = tape.minutes[-1].start if tape.minutes else None
+            if lm is not None and lm != tape.__dict__.get("_edge_m"):
+                tape._edge_m = lm
+                try:
+                    from krt import footdex_edge as FE
+                    FE.on_minute(self, tape)
+                except Exception:
+                    pass
             if self.live and c.symbol==self.live["symbol"] and q.t>=self.live["created"] and 0<=q.t-q.trade_t<=self.cfg.stale:
                 if (q.ltp-self.live["invalidation"])*(1 if self.live["side"]=="CE" else -1)<=0:
                     if self.live["status"]=="CONFIRMED":
@@ -828,8 +987,29 @@ class Engine:
                 self.log.profile(tape)
                 if 0<=q.t-q.trade_t<=2*self.cfg.stale and received-f["t"]<=self.cfg.stale:
                     self.consider(tape,f,q.t)
+                    # v246: volume-profile strategies (POC bounce / value-area reversal / breakout-retest) on the same
+                    # closed 5-min bar, through the SAME risk + paper engine. Core FOOTDEX keeps priority.
+                    try:
+                        from krt import footdex_pro as FP
+                        for f2 in FP.on_close(self, tape, f, q.t):
+                            if self.live:
+                                break
+                            self.consider(tape, f2, q.t)
+                    except Exception as exc:
+                        self.error = "pro • " + type(exc).__name__
                 else:
                     f.update(status="WARMING",reason="Stale futures print")
+            if f is not None:
+                try:
+                    from krt import footdex_pro as FP
+                    FP.track_levels(self, tape)
+                except Exception:
+                    pass
+                try:
+                    from krt import footdex_edge as FE
+                    FE.on_bar(self, tape)
+                except Exception:
+                    pass
             return True
 
 
@@ -875,7 +1055,12 @@ class Engine:
                              stale=not 0<=now-a.latest.t<=self.cfg.stale, decision=a.evaluation)
                         for s,a in self.tapes.items()])
             data["insight"] = self.insight(now, symbol if symbol in self.tapes else "", period)
-            return json.loads(json.dumps(data,allow_nan=False))
+            try:
+                from krt import footdex_pro as FP
+                data["pro"] = FP.build(self, now, symbol or data["insight"].get("focus") or "", data["insight"])
+            except Exception as exc:
+                data["pro"] = {"error": "pro • " + type(exc).__name__ + " " + str(exc)[:80]}
+            return json.loads(json.dumps(data,allow_nan=False, default=str))
 
     def export(self, date):
         fields = ("id day symbol segment contract strike expiry side label quality setup score status result "
@@ -910,7 +1095,8 @@ def universe(inst, names, today, multipliers):
     for sym in names:
         mcx = sym in (inst.get("mcx_fut") or {})
         row = ((inst.get("mcx_fut") or {}).get(sym) if mcx else
-               ((inst.get("fut") or {}).get(sym) or (inst.get("sfut") or {}).get(sym)))   # v242: stock futures
+               ((inst.get("fut") or {}).get(sym) or (inst.get("sfut") or {}).get(sym)     # v242: stock futures
+                or (inst.get("xfut") or {}).get(sym)))                                    # v246: MIDCPNIFTY
         if not row:
             continue
         try:
@@ -921,7 +1107,8 @@ def universe(inst, names, today, multipliers):
             c = Contract(sym,ex,str(row[0]),str(row[1]),exp)
         except (IndexError,TypeError,ValueError):
             continue
-        for opt in (inst.get("mcx_opt" if mcx else "opts") or {}).get(sym,[]):
+        for opt in ((inst.get("mcx_opt") or {}).get(sym, []) if mcx else
+                    ((inst.get("opts") or {}).get(sym) or (inst.get("xopt") or {}).get(sym) or [])):
             try:
                 tok, name, exp0, strike, side, size, exchange = opt[:7]
                 expiry = parse_exp(exp0)
@@ -987,7 +1174,7 @@ def open_stream(api):
     return sock, WebSocketTimeoutException
 
 
-def run_stream(engine, futures, chains, api, connect=open_stream):
+def run_stream(engine, futures, chains, api, connect=open_stream, base=None):
     sock, timeout = connect(api)
     active = {}
     refresh, ping, last = 0, 0, time.monotonic()
@@ -997,8 +1184,9 @@ def run_stream(engine, futures, chains, api, connect=open_stream):
             now, mono = time.time(), time.monotonic()
             if mono>=refresh:
                 engine.expire(now)
+                names = set(engine.active_names(base or [c.symbol for c in futures.values()], now))
                 desired = {k:c for k,c in futures.items()
-                           if market(now,c.exchange,engine.cfg)!="CLOSED"}
+                           if c.symbol in names and market(now,c.exchange,engine.cfg)!="CLOSED"}
                 if not desired or day(now)!=session_day:
                     break
                 for fut in list(desired.values()):
@@ -1022,6 +1210,7 @@ def run_stream(engine, futures, chains, api, connect=open_stream):
                 active = desired
                 refresh = mono+3
                 engine.info = f"Angel • {len(active)} subscriptions • Estimated flow"
+                engine.ws = "CONNECTED"
             if mono>=ping:
                 sock.send("ping")
                 ping = mono+10
@@ -1068,9 +1257,14 @@ def worker(engine, root, get_angel, configured, load_inst):
             phase = "KRT instrument master"
             from krt.commodity import COMM
             master = load_inst(root/"data"/"cache")
-            futures, chains = universe(master,names,day(now),COMM)
-            engine.missing = sorted(set(names)-{c.symbol for c in futures.values()})
-            engine.monitored = sorted(c.symbol for c in futures.values())
+            every = list(dict.fromkeys(names + sorted(set((master.get("fut") or {}) | (master.get("xfut") or {})))
+                                       + sorted(master.get("mcx_fut") or {}) + sorted(master.get("sfut") or {})))
+            futures, chains = universe(master,every,day(now),COMM)          # v246: every F&O future is searchable
+            have = {c.symbol for c in futures.values()}
+            engine.missing = sorted(set(names)-have)
+            engine.monitored = sorted(have & set(names))
+            engine.universe = {c.symbol: ("MCX" if c.exchange=="MCX" else "Index" if c.symbol in IDX else "Stock")
+                               for c in futures.values()}
             if not any(market(now,c.exchange,engine.cfg)!="CLOSED" for c in futures.values()):
                 engine.info = "No eligible futures and option pairs in this session"
                 time.sleep(45)
@@ -1081,7 +1275,8 @@ def worker(engine, root, get_angel, configured, load_inst):
             phase = "Angel Snap Quote connection"
             started = time.monotonic()
             try:
-                run_stream(engine,futures,chains,ag.api)
+                engine.ws = "CONNECTING"
+                run_stream(engine,futures,chains,ag.api,base=names)
             finally:
                 if time.monotonic()-started>60:
                     backoff = 3
@@ -1099,7 +1294,7 @@ _ENGINE = None
 _FAILURE = "FOOTDEX has not started"
 
 
-def start(root, get_angel, configured, load_inst, hook=None):
+def start(root, get_angel, configured, load_inst, hook=None, extra=None):
     global _ENGINE, _FAILURE
     if _ENGINE is not None or os.getenv("FOOTDEX_ENABLE","1")=="0":
         return
@@ -1108,6 +1303,13 @@ def start(root, get_angel, configured, load_inst, hook=None):
         path.parent.mkdir(parents=True,exist_ok=True)
         _ENGINE = Engine(path,Settings.env())
         _ENGINE.hook = hook
+        for k, v in (extra or {}).items():
+            setattr(_ENGINE, k, v)
+        try:
+            from krt import footdex_pro as FP
+            _ENGINE.notify = FP.telegram_notify
+        except Exception:
+            pass
         threading.Thread(target=worker,args=(_ENGINE,root,get_angel,configured,load_inst),
                          name="KRT-FOOTDEX",daemon=True).start()
     except Exception as exc:
@@ -1154,11 +1356,37 @@ def krt_rows(now=None):
                  hold=None, exit="23:15" if r.get("exchange") == "MCX" else "15:15")]
 
 
+def route_post(h, body):
+    """v246 POST /api/footdex/paper {action: enter|exit} · /api/footdex/backtest {symbol}. Behind the KRT login."""
+    if _ENGINE is None:
+        return h._send(503, json.dumps({"ok": False, "msg": _FAILURE}))
+    u = urlsplit(h.path)
+    if u.path == "/api/footdex/paper":
+        act = str((body or {}).get("action") or "")
+        if act not in ("enter", "exit"):
+            return h._send(400, json.dumps({"ok": False, "msg": "action must be enter or exit"}))
+        return h._send(200, json.dumps(_ENGINE.manual(act, time.time()), allow_nan=False, default=str))
+    if u.path == "/api/footdex/ai":
+        from krt import footdex_guide as FG
+        sym = str((body or {}).get("symbol") or "").upper()
+        if not re.fullmatch(r"[A-Z0-9&_-]{1,32}", sym):
+            return h._send(400, json.dumps({"ok": False, "msg": "symbol"}))
+        return h._send(200, json.dumps(FG.ask(_ENGINE, sym, str((body or {}).get("q") or "")[:400]), ensure_ascii=False, default=str))
+    if u.path == "/api/footdex/backtest":
+        from krt import footdex_bt as FB
+        sym = str((body or {}).get("symbol") or "").upper()
+        if not re.fullmatch(r"[A-Z0-9&_-]{1,32}", sym):
+            return h._send(400, json.dumps({"ok": False, "msg": "symbol"}))
+        return h._send(200, json.dumps(FB.start(_ENGINE, sym), default=str))
+    return h._send(404, json.dumps({"ok": False}))
+
+
 def route(h):
     u = urlsplit(h.path)
     if u.path=="/footdex.js":
         return h._send(200,_js(),"application/javascript; charset=utf-8")
-    if u.path not in ("/api/footdex","/api/footdex.csv","/api/footdex/live"):
+    if u.path not in ("/api/footdex","/api/footdex.csv","/api/footdex/live","/api/footdex/fp","/api/footdex/oi",
+                      "/api/footdex/symbols","/api/footdex/bt","/api/footdex/chart","/api/footdex/guide"):
         return h._send(404,'{"error":"Unknown FOOTDEX route"}')
     if _ENGINE is None:
         msg = "FOOTDEX disabled" if os.getenv("FOOTDEX_ENABLE")=="0" else _FAILURE
@@ -1172,9 +1400,48 @@ def route(h):
     if u.path.endswith(".csv"):
         return h._send(200,_ENGINE.export(d),"text/csv; charset=utf-8")
     span = params.get("span","60")
-    sym = params.get("symbol","")
+    sym = params.get("symbol","").upper()
     if not re.fullmatch(r"[A-Za-z0-9&_-]{0,32}", sym):
         return h._send(400,'{"error":"Invalid symbol"}')
+    if sym and u.path != "/api/footdex/live":
+        _ENGINE.want_symbol(sym.upper(), time.time())
+    try:
+        if u.path == "/api/footdex/guide":
+            from krt import footdex_guide as FG
+            with _ENGINE.lock:
+                g = FG.guide(_ENGINE, sym)
+            g["ai_last"] = FG.AI["last"].get(sym)
+            return h._send(200, json.dumps(g, allow_nan=False, default=str))
+        if u.path == "/api/footdex/chart":
+            from krt import footdex_pro as FP
+            return h._send(200, json.dumps(FP.angel_chart(_ENGINE, sym, params.get("tf", "5")), allow_nan=False, default=str))
+        if u.path == "/api/footdex/symbols":
+            uni = getattr(_ENGINE, "universe", {}) or {}
+            if not uni and _ENGINE.inst_fn:                  # market closed: build the search list from the master
+                try:
+                    m = _ENGINE.inst_fn()
+                    uni = {**{k: "Index" for k in list(m.get("fut") or {}) + list(m.get("xfut") or {})},
+                           **{k: "MCX" for k in (m.get("mcx_fut") or {})}, **{k: "Stock" for k in (m.get("sfut") or {})}}
+                except Exception:
+                    uni = {}
+            return h._send(200, json.dumps(dict(symbols=sorted(uni.items()), live=sorted(_ENGINE.tapes), want=sorted(_ENGINE.want))))
+        if u.path == "/api/footdex/fp":
+            from krt import footdex_pro as FP
+            tf = params.get("tf", "5")
+            with _ENGINE.lock:
+                tape = _ENGINE.tapes.get(sym.upper())
+                if not tape:
+                    return h._send(200, json.dumps(dict(ok=False, msg="No live ticks yet for "+sym+" — subscribing now; footprint builds from the first tick")))
+                v = FP.footprint(_ENGINE, tape, tf if tf in FP.TF else "5", min(80, max(5, int(params.get("n", "40") or 40))))
+            return h._send(200, json.dumps(dict(v, ok=True), allow_nan=False))
+        if u.path == "/api/footdex/oi":
+            from krt import footdex_oi as FO
+            return h._send(200, json.dumps(FO.analyze(_ENGINE, sym.upper()), allow_nan=False, default=str))
+        if u.path == "/api/footdex/bt":
+            from krt import footdex_bt as FB
+            return h._send(200, json.dumps(FB.RUN.get(sym.upper()) or dict(status="NOT RUN", symbol=sym.upper()), allow_nan=False, default=str))
+    except Exception as exc:
+        return h._send(500, json.dumps({"error": "FOOTDEX • " + type(exc).__name__ + " " + str(exc)[:80]}))
     per = params.get("perf","today")
     per = per if per in ("today","7","30","all") else "today"
     try:

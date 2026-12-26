@@ -74,6 +74,6 @@ def test_strategy_stats_flags_small_samples():
 
 def test_js_served_and_parses():
     js = F._js().decode("utf8")
-    assert "Simple" in js and "Copy Telegram" in js and "api.telegram" not in js
+    assert "PAPER MODE" in js and "Copy Telegram" in js and "api.telegram" not in js
     p = Path(F.__file__).resolve().parent.parent / "web" / "footdex.js"
     assert subprocess.run(["node", "--check", str(p)]).returncode == 0

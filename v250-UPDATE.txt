@@ -1,0 +1,11 @@
+KRT v250 — FOOTDEX footprint "எளிய view"
+- Footprint section-ல் இரண்டு view: 🙂 எளிய view (default) / 🔢 எண்கள் view (பழைய எண் footprint).
+- எளிய view: ஒவ்வொரு 5-min candle-க்கும் ஒரு card — நேரம், ✅ முடிந்தது / ⏳ உருவாகிறது,
+  "Buyers ஜெயிச்சாங்க / Sellers ஜெயிச்சாங்க / சமம்", வாங்கினது% vs விற்றது% bar, பலம் (லேசா/பலம்/மிக பலம்),
+  வரிசையா வாங்கிய/விற்ற விலை (support/resistance), absorption எச்சரிக்கை, திசை மாற்றம், ஒரு வரி "என்ன செய்யணும்".
+- மேலே "இப்போ என்ன?" box (guide-இலிருந்து).
+- ஒவ்வொரு card-லும் candle படம் + அந்த candle-ல் ஒவ்வொரு விலையிலும் விற்றது (சிவப்பு) / வாங்கியது (பச்சை) bar, மஞ்சள் POC கோடு.
+- மேலே கடைசி 8 candles strip (Angel chart மாதிரி), கீழே B / S / = வட்டம்.
+- Card-ஐ தொட்டால் chart அந்த candle-க்கு போகும்.
+- ESTIMATED footprint, paper only. Score ≠ win %.
+Upload: market நேரம் இல்லாதபோது (23:30-க்கு பிறகு அல்லது காலை 9-க்கு முன்).
