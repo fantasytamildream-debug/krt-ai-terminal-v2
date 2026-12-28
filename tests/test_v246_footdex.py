@@ -57,7 +57,7 @@ def test_stale_data_blocks_entry_and_shows_delay():
     f = dict(status="CANDIDATE", side="CE", level=1, underlying=tape.latest.ltp, t=1, score=80, ref={}, setup="x")
     e.live = None
     e.consider(tape, f, now + 10)
-    assert f["reason"] == "DATA DELAY"
+    assert f["reason"].startswith("DATA DELAY")
 
 
 def test_rapid_symbol_switching():

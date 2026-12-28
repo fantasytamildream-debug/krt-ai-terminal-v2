@@ -16,7 +16,7 @@ const time=t=>t?new Date(t*1000).toLocaleTimeString('en-GB',{hour12:false,timeZo
 const col=x=>x>0?'up':x<0?'dn':'';
 const pct=x=>x==null?'–':n(x)+'%';
 const ls={get(k,d){try{const v=localStorage.getItem('fdx_'+k);return v==null?d:JSON.parse(v)}catch(_){return d}},set(k,v){try{localStorage.setItem('fdx_'+k,JSON.stringify(v))}catch(_){}}};
-const ST={fpv:ls.get('fpv','simple'),sym:ls.get('sym','NIFTY'),tf:ls.get('tf','5'),strat:'ALL',zoom:ls.get('zoom',1),fav:ls.get('fav',[]),replay:null,
+const ST={auto:ls.get('auto',true),fpv:ls.get('fpv','simple'),sym:ls.get('sym','NIFTY'),tf:ls.get('tf','5'),strat:'ALL',zoom:ls.get('zoom',1),fav:ls.get('fav',[]),replay:null,
   alerts:ls.get('alerts',{sound:true,vib:true,notif:false,flash:true}),boot:true,d:null,fp:null,oi:null,oiT:0,bt:null,uni:[]};
 const QUICK=['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY'];
 const CARDC={'STRONG BUY':'green','BUY':'green','STRONG SELL':'red','SELL':'red','PRE-ALERT':'yellow','WAIT FOR CONFIRMATION':'yellow',
@@ -66,7 +66,7 @@ panel.innerHTML='<style>'+
 '<div class="box" style="padding:8px"><input id="fd-q" list="fd-ql" placeholder="🔍 Search stocks, indices & futures (F&O / MCX)" style="width:100%" autocomplete="off"><datalist id="fd-ql"></datalist>'+
 '<div class="chips" id="fd-quick" style="margin-top:8px"></div><div class="row" style="margin-top:8px"><span class="chips" id="fd-tf"></span>'+
 '<span class="fdh">Alerts <button id="fd-a-sound">🔊</button><button id="fd-a-vib">📳</button><button id="fd-a-notif">🔔</button><button id="fd-a-flash">✨</button></span></div></div>'+
-'<div id="fd-card"></div><div id="fd-break"></div><div id="fd-edge"></div><div id="fd-candles"></div><div id="fd-fp"></div><div id="fd-vp"></div><div id="fd-dstat"></div>'+
+'<div id="fd-picks"></div><div id="fd-card"></div><div id="fd-break"></div><div id="fd-edge"></div><div id="fd-candles"></div><div id="fd-fp"></div><div id="fd-vp"></div><div id="fd-dstat"></div>'+
 '<div id="fd-strat"></div><div id="fd-oi"></div><div id="fd-det"></div><div id="fd-risk"></div><div id="fd-bt"></div><div id="fd-hist"></div><p class="fdh" id="fd-foot"></p>';
 /* ───────── helpers ───────── */
 const kv=(a,b,c='')=>'<div class="kv"><small>'+e(a)+'</small><b class="'+c+'">'+b+'</b></div>';
@@ -80,10 +80,11 @@ async function post(url,body){ const r=await fetch(url,{method:'POST',headers:{'
 /* ───────── 3 connection ───────── */
 function connHTML(d){ const P=d.pro||{}, L=P.latency||{}, S=(d.insight||{}).scanner||{};
   const ws=P.ws||'–', wc=ws==='CONNECTED'?'up':ws==='STARTING'?'yl':'dn';
-  return (P.data_delay?'<div class="delay">⚠ DATA DELAY — '+n(P.data_age)+' s பழைய data · புதிய entry நிறுத்தம்</div>':'')+
+  return (P.data_delay?'<div class="delay">⚠ DATA DELAY — '+e(P.delay_why||(n(P.data_age)+' s'))+' · புதிய entry நிறுத்தம்</div>':
+          P.quiet?'<div class="fdh" style="text-align:center">🟢 Feed OK · '+e(ST.sym)+' விலை '+n(P.data_age)+' s-ஆக மாறவில்லை (quiet) — இது delay இல்லை</div>':'')+
    '<div class="grid">'+kv('WebSocket','<span class="'+wc+'">'+e(ws)+'</span>')+kv('Exchange time',time(L.exchange_time))+kv('Last tick',time(L.last_tick))+
    kv('Feed latency',L.feed_ms==null?'–':n(L.feed_ms)+' ms')+kv('Processing',L.proc_ms==null?'–':n(L.proc_ms)+' ms')+
-   kv('Data age',P.data_age==null?'–':n(P.data_age)+' s',P.data_age>3?'dn':'')+kv('Data quality',e(S.quality||'–'))+'</div>'+
+   kv('Data age',P.data_age==null?'–':n(P.data_age)+' s'+(P.quiet?' (quiet)':''),P.data_delay?'dn':'')+kv('Data quality',e(S.quality||'–'))+'</div>'+
    '<small>'+e(S.feed||'')+' · live '+n(S.scanning)+'/'+n(S.tapes)+' futures'+(S.missing&&S.missing.length?' · missing '+e(S.missing.join(', ')):'')+'</small>'; }
 /* ───────── 5 / 6 instruments + timeframe ───────── */
 function quickHTML(){ const uni=ST.uni, stocks=uni.filter(x=>x[1]==='Stock').map(x=>x[0]), mcx=uni.filter(x=>x[1]==='MCX').map(x=>x[0]);
@@ -92,12 +93,14 @@ function quickHTML(){ const uni=ST.uni, stocks=uni.filter(x=>x[1]==='Stock').map
    '<select id="fd-stk"><option value="">Stocks ▾ ('+stocks.length+')</option>'+stocks.map(s=>'<option'+(ST.sym===s?' selected':'')+'>'+e(s)+'</option>').join('')+'</select>'+
    '<select id="fd-mcx"><option value="">Commodities ▾</option>'+mcx.map(s=>'<option'+(ST.sym===s?' selected':'')+'>'+e(s)+'</option>').join('')+'</select>'+
    '<select id="fd-fav"><option value="">★ Favourites ('+ST.fav.length+')</option>'+ST.fav.map(s=>'<option>'+e(s)+'</option>').join('')+'</select>'+
-   '<button id="fd-star" title="add/remove favourite">'+(ST.fav.includes(ST.sym)?'★':'☆')+' '+e(ST.sym)+'</button>'; }
+   '<button id="fd-star" title="add/remove favourite">'+(ST.fav.includes(ST.sym)?'★':'☆')+' '+e(ST.sym)+'</button>'+
+   '<button id="fd-auto" class="'+(ST.auto?'on':'')+'" title="நானே தேடி CE 5 / PE 5 கொடுக்கும்">🎯 Auto CE/PE picks</button>'; }
 function tfHTML(){ return ['1','3','5','15','30'].map(t=>'<button class="'+(ST.tf===t?'on':'')+'" data-tf="'+t+'">'+t+'m</button>').join(''); }
 function pick(s){ if(!s) return; s=String(s).toUpperCase().trim(); if(!/^[A-Z0-9&_-]{1,32}$/.test(s)) return; ST.sym=s; ls.set('sym',s); ST.fp=null; ST.oi=null; ST.oiT=0; ST.replay=null; renderQuick(); refresh(); }
 function renderQuick(){ setH($('quick'),quickHTML()); setH($('tf'),tfHTML());
   $('quick').querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>pick(b.dataset.s));
   ['stk','mcx','fav'].forEach(id=>{const s=$(id); if(s) s.onchange=()=>pick(s.value)});
+  const au=$('auto'); if(au) au.onclick=()=>{ ST.auto=!ST.auto; ls.set('auto',ST.auto); renderQuick(); if(ST.d){ setH($('picks'),picksHTML(ST.d)); bindPicks(); if(ST.auto) $('picks').scrollIntoView({behavior:'smooth',block:'start'}); } };
   const st=$('star'); if(st) st.onclick=()=>{ const i=ST.fav.indexOf(ST.sym); i<0?ST.fav.push(ST.sym):ST.fav.splice(i,1); ls.set('fav',ST.fav); renderQuick(); };
   $('tf').querySelectorAll('button').forEach(b=>b.onclick=()=>{ST.tf=b.dataset.tf;ls.set('tf',ST.tf);ST.fp=null;ST.replay=null;renderQuick();refresh()}); }
 /* ───────── 7-12 signal card ───────── */
@@ -142,6 +145,29 @@ function breakHTML(d){ const P=d.pro||{}, C=P.card||{}, r=d.live&&d.live.symbol=
    (r.fut_plan?'<div class="grid" style="margin-top:6px">'+kv('Futures SL',n(r.fut_plan.sl),'dn')+r.fut_plan.targets.map(t=>kv('Futures T'+t.n+' ('+n(t.r)+'R)',n(t.price)+(t.premium?' <small>≈₹'+n(t.premium)+'</small>':''),'up')).join('')+'</div>':'')+
    '<small>Break = அடுத்த முடிந்த 5-min candle level-ஐ தாண்டி close ஆனால் மட்டும். Signal candle '+time(r.bar_t)+' · repaint இல்லை.</small></div>'; }
 /* ───────── 12b smart alerts & edge ───────── */
+/* ───────── v251 Auto picks: top 5 CE + top 5 PE across all live symbols ───────── */
+function picksHTML(d){ const P=(d.insight||{}).picks; if(!ST.auto) return '';
+  if(!P) return sec('pk','🎯 Auto CE / PE picks','<p class="fdh">Picks இன்னும் தயார் இல்லை.</p>');
+  const row=(r,i)=>{ const c=r.side==='CE'?'up':'dn';
+    return '<div class="fd-pk" data-s="'+e(r.symbol)+'" style="border-left:4px solid '+(r.side==='CE'?'#22c55e':'#ef4444')+';background:#0b1626;border-radius:8px;padding:4px 6px;margin:3px 0;cursor:pointer;font-size:12.5px;line-height:1.35">'+
+     '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b style="min-width:94px">'+(i+1)+'. '+e(r.symbol)+'</b>'+
+     '<span>'+n(r.ltp)+' <span class="'+(r.chg>=0?'up':'dn')+'">'+(r.chg>=0?'+':'')+n(r.chg)+'%</span></span>'+
+     '<span class="'+c+'">'+(r.side==='CE'?'B ':'S ')+(r.buy_pct==null?'–':(r.side==='CE'?r.buy_pct:100-r.buy_pct)+'%')+'</span>'+(r.vx!=null?'<span>vol '+r.vx+'×</span>':'')+
+     '<span class="fdh">'+n(r.score)+'</span>'+(r.inst?'<span title="institution activity">🏦</span>':'')+
+     '<span style="margin-left:auto;display:flex;gap:4px"><button class="fd-pkfp" data-s="'+e(r.symbol)+'" style="padding:1px 7px;font-size:12px" title="Footprint பார்">🦶</button>'+
+     '<button class="fd-pkpt" data-s="'+e(r.symbol)+'" data-side="'+r.side+'" style="padding:1px 7px;font-size:12px">📝 '+r.side+'</button></span></div>'+
+     '<div class="fdh" style="font-size:11.5px">'+e(r.sector)+' · '+e(r.why.filter(w=>!/^buyers|^sellers/.test(w)).join(' · '))+'</div></div>'; };
+  const col=(t,a,c)=>'<div style="flex:1;min-width:280px"><b class="'+c+'">'+t+'</b>'+(a.length?a.map(row).join(''):'<p class="fdh">இப்போ தகுதியான setup இல்லை — காத்திரு.</p>')+'</div>';
+  const S=(P.sectors||[]).filter(x=>x.sector!=='Others'||x.n>1);
+  const h='<div style="display:flex;gap:10px;flex-wrap:wrap">'+col('🟢 CE setups (top 5)',P.ce||[],'up')+col('🔴 PE setups (top 5)',P.pe||[],'dn')+'</div>'+
+   (S.length?'<div style="margin-top:8px"><b>🏭 Sector படி (live)</b><div class="chips" style="margin-top:4px">'+S.map(x=>'<span class="pill '+(x.mood==='BUYERS'?'up':x.mood==='SELLERS'?'dn':'yl')+'">'+e(x.sector)+' '+(x.buy_pct==null?'–':x.buy_pct+'%')+' · '+(x.chg>=0?'+':'')+n(x.chg)+'%</span>').join('')+'</div></div>':'')+
+   '<small>B/S = buyers/sellers % (கடைசி 5 நிமிஷம்) · vol = சாதாரணத்தை விட volume · எண் = score (win % இல்லை) · 🏦 = institution activity · 🦶 = footprint திற · 📝 = paper trade. '+n(P.scanned)+' symbols live scan · '+e(P.note||'')+'</small>';
+  return sec('pk','🎯 Auto CE / PE picks — நானே தேடி கொடுக்கிறேன்',h,true); }
+function bindPicks(){ const b=$('picks'); if(!b) return;
+  b.querySelectorAll('.fd-pk,.fd-pkfp').forEach(x=>x.onclick=ev=>{ if(ev.target.closest('.fd-pkpt')) return; ev.stopPropagation(); pick(x.dataset.s);
+    setTimeout(()=>{ const f=$('fp'); if(f){ const dd=f.querySelector('details'); if(dd) dd.open=true; f.scrollIntoView({behavior:'smooth',block:'start'}); } },900); });
+  b.querySelectorAll('.fd-pkpt').forEach(x=>x.onclick=async ev=>{ ev.stopPropagation(); x.disabled=true; const r=await post('/api/footdex/paper',{action:'pick',symbol:x.dataset.s,side:x.dataset.side});
+    alert0(r); if(r&&r.ok) pick(x.dataset.s); else refresh(); }); }
 function edgeHTML(d){ const E=(d.pro||{}).edge||{}; if(E.error) return '';
   const T=E.timing||{}, H=E.heavy, R=E.reach, tc={GOOD:'up',OK:'bl',CAUTION:'yl',AVOID:'dn'}[T.state]||'';
   let h='<div class="row"><span class="pill '+tc+'">⏰ '+e(T.state||'–')+'</span><span>'+e(T.ta||'')+'</span></div>';
@@ -150,6 +176,9 @@ function edgeHTML(d){ const E=(d.pro||{}).edge||{}; if(E.error) return '';
   if(R) h+='<div style="margin-top:8px"><b>🎯 Target reach</b> · '+e(R.ta)+'<div class="chips">'+R.targets.map(t=>'<span class="pill '+(t.ta==='எளிது'?'up':t.ta==='சாத்தியம்'?'yl':'dn')+'">T'+t.n+' '+n(t.price)+' · '+t.atr+' ATR · '+e(t.ta)+'</span>').join('')+'</div></div>';
   const ev=(E.events||[]).slice(0,6), ot=(E.others||[]).slice(0,4), ic=x=>x.kind==='CONFIRMED BREAK'?'⚡':x.kind==='WEAK BREAK'?'⚠':'🐋';
   h+='<div style="margin-top:8px"><b>⚡ '+e(ST.sym)+' alerts (கடைசி 1 மணி)</b>'+(ev.length?ev.map(x=>'<div style="padding:4px 0;border-bottom:1px dashed #22384f"><span class="'+(x.kind==='WEAK BREAK'?'yl':x.side==='CE'?'up':'dn')+'"><b>'+ic(x)+' '+e(x.kind)+'</b> '+time(x.t+(x.kind.startsWith('BIG')?60:300)).slice(0,5)+'</span> — '+e(x.ta)+'</div>').join(''):'<div class="fdh">இன்னும் break / burst இல்லை.</div>')+'</div>';
+  const I=(E.inst||[]).slice(-5).reverse(), IO=E.inst_others||[];
+  h+='<div style="margin-top:8px"><b>🏦 Institution activity · '+e(ST.sym)+'</b>'+(I.length?I.map(x=>'<div style="padding:3px 0"><span class="'+(x.side==='CE'?'up':'dn')+'"><b>'+e(x.kind)+'</b> '+time(x.t).slice(0,5)+'–'+time(x.t+300).slice(0,5)+'</span> @ '+n(x.price)+' — '+e(x.why.join(' · '))+'</div>').join(''):'<div class="fdh">இன்று இதுவரை strong institution candle இல்லை.</div>')+
+    (IO.length?'<div class="chips" style="margin-top:4px">'+IO.map(x=>'<button class="fd-go" data-s="'+e(x.symbol)+'" style="padding:2px 8px">🏦 '+e(x.symbol)+' <span class="'+(x.side==='CE'?'up':'dn')+'">'+e(x.kind)+'</span></button>').join('')+'</div>':'')+'</div>';
   if(ot.length) h+='<div style="margin-top:6px"><b>மற்ற symbols</b>'+ot.map(x=>'<div><button class="fd-go" data-s="'+e(x.symbol)+'" style="padding:2px 8px">'+e(x.symbol)+'</button> <span class="'+(x.side==='CE'?'up':'dn')+'">'+ic(x)+' '+e(x.kind)+'</span> '+e((x.line||'')+' '+n(x.price))+'</div>').join('')+'</div>';
   return sec('edge','⚡ Smart alerts · heavyweights · timing',h+'<small>'+e(E.note||'')+'</small>',true); }
 /* ───────── 13 candles ───────── */
@@ -269,6 +298,8 @@ async function drawChart(d){ chartShell(); chartTF(); await Promise.all([loadCha
   if(O.guide&&G&&G.ok){ const sec=+ST.tf*60; (G.marks||[]).forEach(m=>{ const t=Math.floor((m.t-19800)/sec)*sec+19800; if(B.some(c=>c[0]===t)) mk.push({time:t,position:m.side==='BUY'?'belowBar':'aboveBar',color:m.side==='BUY'?'#86efac':'#fca5a5',shape:'circle',text:m.text}); }); }
   if(O.guide){ const sec=+ST.tf*60; (((d.pro||{}).edge||{}).events||[]).filter(x=>x.kind!=='WEAK BREAK').slice(0,6).forEach(x=>{ const t=Math.floor(x.t/sec)*sec+19800; if(!B.some(c=>c[0]===t)) return;
       mk.push({time:t,position:x.side==='CE'?'belowBar':'aboveBar',color:x.kind==='WEAK BREAK'?'#facc15':x.side==='CE'?'#4ade80':'#f87171',shape:'square',text:x.kind==='CONFIRMED BREAK'?'⚡'+n(x.price):x.kind==='WEAK BREAK'?'⚠':'🐋'}); }); }
+  { const sec=+ST.tf*60; (((d.pro||{}).edge||{}).inst||[]).forEach(x=>{ const t=Math.floor(x.t/sec)*sec+19800; if(!B.some(c=>c[0]===t)) return;
+      mk.unshift({time:t,position:x.side==='CE'?'belowBar':'aboveBar',color:x.side==='CE'?'#00e676':'#ff1744',shape:x.side==='CE'?'arrowUp':'arrowDown',size:2,text:'🏦 '+x.kind}); }); }
   myLineAlerts(B);
   if(CH.series.setMarkers) CH.series.setMarkers(mk.sort((a,b)=>a.time-b.time));
   const PL=planLines(d), key=PL.filter(x=>/BREAK|SL|^T\d|→/.test(x[4])).map(x=>+x[0]); CH.ext=key.length?[Math.min(...key),Math.max(...key)]:null;
@@ -503,6 +534,7 @@ function alerts(d){ const I=d.insight||d, P=d.pro||{}, now=Date.now()/1000;
   if(P.ws&&P.ws!=='CONNECTED'&&P.ws!=='STARTING'&&P.session==='OPEN') fire('ws|'+Math.floor(now/600),'warn','Data feed disconnected · '+P.ws,now); }
 /* ───────── render ───────── */
 function render(d){ ST.d=d; const fp=ST.fp;
+  setH($('picks'),picksHTML(d)); bindPicks();
   setH($('conn'),connHTML(d)); setH($('card'),cardHTML(d)); setH($('break'),breakHTML(d));
   setH($('edge'),edgeHTML(d)); $('edge').querySelectorAll('.fd-go').forEach(b=>b.onclick=()=>pick(b.dataset.s));
   drawChart(d);

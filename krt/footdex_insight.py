@@ -346,7 +346,7 @@ def readiness(engine, tape, bars, prof, press, mt, dirn, now):
     add("Option Liquidity", 10 if bo else 0, bool(bo), (bo[1].contract if bo else "Liquid near-ATM option இல்லை"))
     pl = bo[3] if bo else None
     add("Risk Reward", 10 if pl else 0, bool(pl), f"R:R {pl['rr']} · risk ₹{pl['risk']:,.0f}" if pl else "Risk / premium history fit இல்லை")
-    fresh = 0 <= now - tape.latest.t <= cfg.stale
+    fresh = not (engine.delay(tape, now) if hasattr(engine, "delay") else not 0 <= now - tape.latest.t <= cfg.stale)
     cov = press.get("coverage") or 0
     gaps = any(a.bad for a in list(tape.minutes)[-20:])
     dq = 10 if fresh and cov >= 60 and not gaps else 5 if fresh else 0
@@ -373,7 +373,8 @@ def prealerts(tape, bars, prof, press, pats, now):
         if 0 < ltp - vp["val"] <= 2 * w and bp is not None and bp <= 45:
             add("Breakout approaching", "PE", f"VAL {vp['val']:g} அருகில், விற்கும் அழுத்தம் {100 - bp}% — breakdown நெருங்குகிறது.")
         if dev.o is not None and (dev.o - vp["poc"]) * (ltp - vp["poc"]) < 0:
-            add("POC crossing", "CE" if ltp > vp["poc"] else "PE", f"விலை POC {vp['poc']:g}-ஐ கடக்கிறது.")
+            add("POC crossing", "CE" if ltp > vp["poc"] else "PE",
+                f"விலை POC {vp['poc']:g}-க்கு " + ("மேலே ஏறியது ▲" if ltp > vp["poc"] else "கீழே இறங்கியது ▼") + ".")
         if len(bars) >= 1 and bars[-1].c > vp["vah"] and 0 <= ltp - vp["vah"] <= w:
             add("Retest approaching", "CE", f"VAH breakout-க்கு பிறகு VAH {vp['vah']:g} retest நெருங்குகிறது.")
         if len(bars) >= 1 and bars[-1].c < vp["val"] and 0 <= vp["val"] - ltp <= w:
@@ -397,7 +398,45 @@ def prealerts(tape, bars, prof, press, pats, now):
         if p["k"] in ("Absorption", "Exhaustion", "Delta Reversal", "Possible Trapped Buyers", "Possible Trapped Sellers"):
             add("Possible reversal", p["side"], p["ta"])
             break
-    return out
+    return _confirm_pre(out, tape, dev, press, bars)
+
+
+def _confirm_pre(out, tape, dev, press, bars):
+    """v251: a pre-alert is kept only when price move AND buyers/sellers agree with its side.
+    One side per symbol: CE and PE alerts never show together (the weaker side is dropped)."""
+    if not out:
+        return out
+    bp = press.get("buy_pct")
+    day_o = tape.minutes[0].o if tape.minutes and tape.minutes[0].o else (dev.o or tape.latest.ltp)
+    ltp = tape.latest.ltp
+    chg = (ltp / day_o - 1) * 100 if day_o else 0
+    mv = (dev.c - dev.o) if dev.c is not None and dev.o is not None else 0
+    delta = getattr(dev, "delta", 0) or 0
+    vote = {"CE": 0, "PE": 0}
+    if bp is not None:
+        vote["CE"] += bp >= 55
+        vote["PE"] += bp <= 45
+    vote["CE"] += mv > 0
+    vote["PE"] += mv < 0
+    vote["CE"] += delta > 0
+    vote["PE"] += delta < 0
+    keep = []
+    for a in out:
+        v = vote[a["side"]]
+        if a["k"] == "Possible reversal":
+            v += 1                                     # reversal alerts go against the move by design
+        if v >= 2:
+            a.update(conf=v, buy_pct=bp, chg=round(chg, 2),
+                     move="ஏறுது ▲" if mv > 0 else "இறங்குது ▼" if mv < 0 else "சமம்",
+                     ta=a["ta"] + f" · {('ஏறுது ▲' if mv > 0 else 'இறங்குது ▼' if mv < 0 else 'சமம்')} · buyers {bp if bp is not None else '—'}% · இன்று {chg:+.2f}%")
+            keep.append(a)
+    if not keep:
+        return []
+    sc = {s: sum(a["conf"] for a in keep if a["side"] == s) for s in ("CE", "PE")}
+    if sc["CE"] == sc["PE"]:
+        return []                                      # mixed — no pre-alert
+    win = "CE" if sc["CE"] > sc["PE"] else "PE"
+    return [a for a in keep if a["side"] == win]
 
 
 # ───────────────────────── paper / risk / stats ─────────────────────────
@@ -491,8 +530,9 @@ def why_no(engine, tape, ev, rd, press, now, dirn):
     cfg, out, need = engine.cfg, [], []
     if tape is None:
         return dict(reasons=["தேவையான data இன்னும் கிடைக்கவில்லை."], need=["Angel feed-ல் futures tick வர வேண்டும்."])
-    if not 0 <= now - tape.latest.t <= cfg.stale:
-        out.append("Angel One data தாமதமாக வருகிறது — signal நிறுத்தம்.")
+    _dl = engine.delay(tape, now) if hasattr(engine, "delay") else ("" if 0 <= now - tape.latest.t <= cfg.stale else "late")
+    if _dl:
+        out.append("Angel One data தாமதம் (" + _dl + ") — signal நிறுத்தம்.")
     sess = F.market(now, tape.contract.exchange, cfg)
     if sess != "OPEN":
         out.append("Entry நேரம் இல்லை (" + ("market மூடியுள்ளது" if sess == "CLOSED" else "session கடைசி நிமிஷங்கள்") + ").")
@@ -570,8 +610,16 @@ def build(engine, now, focus="", period="today"):
             mt = mtf(tape)
             dirn = direction(tape, bars, prof, press, mt, pats, traps)
             rd = readiness(engine, tape, bars, prof, press, mt, dirn, now)
-            fresh = 0 <= now - tape.latest.t <= cfg.stale
+            fresh = not (engine.delay(tape, now) if hasattr(engine, "delay") else not 0 <= now - tape.latest.t <= cfg.stale)
             pre = prealerts(tape, bars, prof, press, pats, now) if fresh else []
+            k5 = tape.current.start // 300
+            if tape.__dict__.get("_inst_k") != k5:          # v251: institution marks, once per 5-min close
+                tape._inst_k = k5
+                try:
+                    from krt import footdex_picks as FX
+                    tape._inst = FX.institutional(tape)
+                except Exception:
+                    tape._inst = []
             per[sym] = dict(tape=tape, bars=bars, press=press, prof=prof, pats=pats, traps=traps, mtf=mt, dir=dirn,
                             rd=rd, fresh=fresh, pre=pre)
         except Exception as exc:                       # one bad tape never blanks the screen
@@ -620,7 +668,12 @@ def build(engine, now, focus="", period="today"):
     elif not per:
         detail = dict(symbol="", why_no=why_no(engine, None, {}, {}, {}, now, {}))
     today_rows = [r for r in engine.history if r.get("day") == engine.today]
-    return dict(scanner=scanner, decision=dec, focus=focus, detail=detail, top3=tops, prealerts=pre_all,
+    try:
+        from krt import footdex_picks as FX
+        auto = FX.picks(engine, per, now)
+    except Exception as exc:
+        auto = dict(ce=[], pe=[], sectors=[], error=type(exc).__name__)
+    return dict(scanner=scanner, decision=dec, focus=focus, detail=detail, top3=tops, prealerts=pre_all, picks=auto,
                 call=dict(why=why_call(live)) if live and live.get("status") in ("CONFIRMED", "ACTIVE") else None,
                 tracking=tracking(live or (engine.history[0] if engine.history else None), now),
                 risk=risk_box(engine, today_rows, live, now),

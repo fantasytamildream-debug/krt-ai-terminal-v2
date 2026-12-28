@@ -1,0 +1,24 @@
+KRT v251 — FOOTDEX fixes (28 Dec live screenshots)
+1. False "NO TRADE · DATA DELAY" fixed
+   - Before: a symbol whose price didn't change for 3 s (e.g. MARUTI futures) was called DATA DELAY.
+     Angel SmartStream sends nothing when nothing changes → that's QUIET, not delay.
+   - Now DATA DELAY only when: the whole Angel feed is silent > 6 s, or ticks arrive > 3 s late,
+     or that symbol has no tick for > 2 min. The reason is shown (e.g. "Angel feed silent 8s").
+   - Quiet symbol: "🟢 Feed OK · price unchanged Xs (quiet) — not a delay".
+   - "Stale futures print": the first tick after a 5-min close may now arrive up to 20 s late.
+   - Same rule for paper-entry trigger and live-trade tracking (it used to stop on quiet stocks).
+2. Pre-alerts corrected
+   - Kept only when at least 2 of (buyers %, 5-min candle direction, delta) agree with the side.
+   - CE and PE never both shown for one stock; mixed → no pre-alert.
+   - Text says up ▲ / down ▼ · buyers % · today %. POC crossing says "crossed above / below".
+3. 🏦 Institution activity → STRONG BUY / STRONG SELL on the chart
+   - Completed 5-min candle: volume ≥1.5× (points from 1.8×), delta ≥20%, big-player bursts,
+     stacked imbalance, close near high/low — needs ≥4 points. Big arrow "🏦 STRONG BUY" on the chart
+     + list in Smart alerts + other symbols. ESTIMATED order flow.
+4. 🎯 Auto CE/PE picks (new button in the symbol row + panel at the top)
+   - Every live FOOTDEX symbol scanned: top 5 CE + top 5 PE; buyers/sellers %, volume ×, today %,
+     institution, score; sector board (live buyers %).
+   - 🦶 = opens that stock's footprint · 📝 CE/PE = paper trade through the same risk engine
+     (₹12,000 capital, ₹2,500 risk, lots, SL, one live setup at a time). Never a real order.
+   - Score/rank = rule agreement, NOT win %.
+Upload outside market hours (after 23:30 or before 9 am).

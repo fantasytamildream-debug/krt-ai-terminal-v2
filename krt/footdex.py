@@ -65,6 +65,8 @@ class Settings:
     mcx_stop: int = 23*60+15
     flow: str = "estimate"
     entry_stale: float = 3           # v246: data older than 3 s → DATA DELAY, no new entry
+    close_late: float = 20           # v251: first tick after a 5-min close may come up to 20 s late (quiet stock futures)
+    quiet: float = 120               # v251: a symbol with no price change for < 2 min is QUIET, not delayed
     gate: bool = True                # v247: footprint entry gate — 1-min delta with the trade, no opposite 3-stack (FOOTDEX_GATE=0 off)
     trail: bool = True               # v246: trailing SL — +1R → breakeven, +1.5R → entry + 0.5R
     chase: float = .004              # v242: entry ceiling = max(2 ticks, 0.4 % over trigger) — options jump several ticks a second
@@ -426,7 +428,7 @@ class Tape:
                 if snapshot:
                     self.path.append([minute,snapshot["poc"]])
                 result = setup(self.minutes, minute, self.width, cfg)
-                if gap or q.t-minute > cfg.stale:
+                if gap or q.t-minute > getattr(cfg, "close_late", cfg.stale):
                     result = dict(status="WARMING", reason="Delayed close or gap", t=minute)
                 self.evaluation = result
         self.current.bad |= gap
@@ -701,6 +703,42 @@ class Engine:
                 return dict(ok=self.live is None, msg="Paper exit at ₹%s" % r.get("exit"), net=r.get("net"))
             return dict(ok=False, msg="Unknown action")
 
+    def pick_paper(self, sym, side, now):
+        """v251: PAPER trade for an Auto-pick row (user pressed the button). Same risk engine, lots sizing,
+        liquidity, ceiling and SL as every FOOTDEX setup; gate recorded as MANUAL. Never a broker order."""
+        if side not in ("CE", "PE"):
+            return dict(ok=False, msg="side must be CE or PE")
+        with self.lock:
+            if self.live:
+                return dict(ok=False, msg="ஏற்கனவே ஒரு paper setup live: " + str(self.live.get("symbol")) + " — அதை முடித்த பின்")
+            tape = self.tapes.get(sym)
+            if tape is None:
+                return dict(ok=False, msg="%s data இன்னும் இல்லை" % sym)
+            dl = self.delay(tape, now)
+            if dl:
+                return dict(ok=False, msg="DATA DELAY • " + dl)
+            from krt import footdex_pro as FP
+            bars = FP.five(tape, 20)
+            if not bars:
+                return dict(ok=False, msg="5-min candle இன்னும் முடியவில்லை")
+            b, d, w, ltp = bars[-1], (1 if side == "CE" else -1), tape.width, tape.latest.ltp
+            inval = (min(b.l, ltp) - w) if d > 0 else (max(b.h, ltp) + w)
+            f = FP._cand(tape, b, side, "AUTO PICK (manual paper)", ltp - d * w * .5, inval, {"user": True},
+                         int(now // 300 * 300), tape.previous or {})
+            f["underlying"] = ltp
+            self.consider(tape, f, now)
+            r = self.live
+            if not r or r.get("symbol") != sym:
+                why = f.get("reason") or "Setup உருவாகவில்லை"
+                if why.startswith("Needs fresh"):
+                    why += " — premium ₹%s capital / ₹%s risk-க்குள் பொருந்தவில்லை அல்லது option book மெலிது" % (int(self.cfg.capital), int(self.cfg.risk))
+                return dict(ok=False, msg=why)
+            out = self.manual("enter", now)
+            if not out.get("ok"):
+                out["msg"] = (out.get("msg") or "") + " · setup CONFIRMED ஆக காத்திருக்கிறது (ask trigger)"
+                out["ok"] = True
+            return out
+
     def disconnect(self, now):
         with self.lock:
             self.cancel("Feed interruption",now)
@@ -754,8 +792,9 @@ class Engine:
         if block or market(now,tape.contract.exchange,cfg)!="OPEN":
             f["reason"] = block or "Outside entry window"
             return
-        if now-tape.latest.t > cfg.entry_stale:
-            f["reason"] = "DATA DELAY"
+        dl = self.delay(tape, now)
+        if dl:
+            f["reason"] = "DATA DELAY • " + dl
             return
         d = 1 if f["side"]=="CE" else -1
         if (tape.latest.ltp-f["level"])*d <= 0 or abs(tape.latest.ltp-f["underlying"]) > 3*tape.width:
@@ -841,7 +880,7 @@ class Engine:
             del trail[:-300]
         tape = self.tapes.get(c.symbol)
         d = 1 if r["side"]=="CE" else -1
-        fresh = tape and 0 <= q.t-tape.latest.t <= cfg.stale and 0 <= q.t-tape.latest.trade_t <= cfg.stale*2
+        fresh = tape and not self.delay(tape, q.t) and 0 <= q.t-tape.latest.trade_t <= max(cfg.stale*2, 60)
         invalid = fresh and d*(tape.latest.ltp-r["invalidation"]) <= 0
         session = market(q.t,c.exchange,cfg)
         if r["status"]=="CONFIRMED":
@@ -985,7 +1024,7 @@ class Engine:
                         self.log.save(self.live,"INVALIDATED",q.t)
             if f is not None:
                 self.log.profile(tape)
-                if 0<=q.t-q.trade_t<=2*self.cfg.stale and received-f["t"]<=self.cfg.stale:
+                if 0<=q.t-q.trade_t<=max(2*self.cfg.stale, 60) and received-f["t"]<=self.cfg.close_late:
                     self.consider(tape,f,q.t)
                     # v246: volume-profile strategies (POC bounce / value-area reversal / breakout-retest) on the same
                     # closed 5-min bar, through the SAME risk + paper engine. Core FOOTDEX keeps priority.
@@ -998,7 +1037,7 @@ class Engine:
                     except Exception as exc:
                         self.error = "pro • " + type(exc).__name__
                 else:
-                    f.update(status="WARMING",reason="Stale futures print")
+                    f.update(status="WARMING",reason="5-min close-க்கு பிறகு tick %ds தாமதம்" % int(received-f["t"]))
             if f is not None:
                 try:
                     from krt import footdex_pro as FP
@@ -1027,12 +1066,30 @@ class Engine:
         self._ins = (key, v)
         return v
 
+    def delay(self, tape, now):
+        """v251: '' when data is usable, else a short reason. Real delay only: Angel feed silent, or ticks
+        arriving late. A symbol whose price simply did not change (quiet stock future) is NOT a delay —
+        SmartStream sends nothing when nothing changes."""
+        cfg, L = self.cfg, self.lat
+        if tape is None:
+            return "no data"
+        rx, feed = L.get("last_rx"), L.get("feed")
+        if rx is None:                                  # no live feed (tests / replay): old rule
+            return "" if 0 <= now-tape.latest.t <= cfg.entry_stale else "no tick %ds" % (now-tape.latest.t)
+        if now-rx > 2*cfg.entry_stale:
+            return "Angel feed silent %ds" % (now-rx)
+        if feed is not None and feed > cfg.entry_stale:
+            return "ticks %.1fs late" % feed
+        if now-tape.latest.t > cfg.quiet:
+            return "no tick for %d min" % ((now-tape.latest.t)//60)
+        return ""
+
     def state(self, now, symbol="", date="", window=60, mini=False, period="today"):
         with self.lock:
             active = self.live
-            if active and (now-active["quote_t"]>self.cfg.stale or
+            if active and (now-active["quote_t"]>self.cfg.quiet or
                            active["symbol"] not in self.tapes or
-                           now-self.tapes[active["symbol"]].latest.t>self.cfg.stale):
+                           self.delay(self.tapes[active["symbol"]], now)):
                 active = dict(active,stale=True,mark=None)
             if mini:
                 ins = self.insight(now, "", "today")
@@ -1052,7 +1109,7 @@ class Engine:
                         live=active, recent=last, chart=detail, stats=perf(rows),
                         history=[dict(r,option_path=[]) for r in rows[:100]], symbols=[
                         dict(symbol=s, contract=a.contract.contract, t=a.latest.t, ltp=a.latest.ltp,
-                             stale=not 0<=now-a.latest.t<=self.cfg.stale, decision=a.evaluation)
+                             stale=bool(self.delay(a, now)), decision=a.evaluation)
                         for s,a in self.tapes.items()])
             data["insight"] = self.insight(now, symbol if symbol in self.tapes else "", period)
             try:
@@ -1363,6 +1420,12 @@ def route_post(h, body):
     u = urlsplit(h.path)
     if u.path == "/api/footdex/paper":
         act = str((body or {}).get("action") or "")
+        if act == "pick":
+            sym = str((body or {}).get("symbol") or "").upper()
+            if not re.fullmatch(r"[A-Z0-9&_-]{1,32}", sym):
+                return h._send(400, json.dumps({"ok": False, "msg": "symbol"}))
+            return h._send(200, json.dumps(_ENGINE.pick_paper(sym, str((body or {}).get("side") or "").upper(), time.time()),
+                                           allow_nan=False, default=str, ensure_ascii=False))
         if act not in ("enter", "exit"):
             return h._send(400, json.dumps({"ok": False, "msg": "action must be enter or exit"}))
         return h._send(200, json.dumps(_ENGINE.manual(act, time.time()), allow_nan=False, default=str))

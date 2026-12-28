@@ -347,8 +347,9 @@ def score(engine, tape, bars, side, vp, oi=None, now=None):
         add("Liquidity and spread", 0, "liquid near-ATM option இல்லை")
     total = sum(r["pts"] for r in rows)
     block = None
-    if now is not None and now - tape.latest.t > engine.cfg.entry_stale:
-        block = "DATA DELAY"
+    dl = engine.delay(tape, now) if now is not None and hasattr(engine, "delay") else ""
+    if dl:
+        block = "DATA DELAY • " + dl
     elif engine.restricted(now or time.time()) and not engine.live:
         block = "RISK BLOCK • " + engine.restricted(now or time.time())
     return dict(side=side, score=total, grade=("BLOCKED • " + block) if block else grade(total), block=block, rows=rows,
@@ -636,7 +637,11 @@ def build(engine, now, sym, ins):
     age = now - tape.latest.t
     sess = F.market(now, tape.contract.exchange, engine.cfg)
     out.update(contract=tape.contract.contract, exchange=tape.contract.exchange, ltp=tape.latest.ltp, data_age=round(age, 1),
-               session=sess, data_delay=sess in ("OPEN", "MANAGE") and age > engine.cfg.entry_stale, width=tape.width)
+               session=sess, width=tape.width)
+    _dl = engine.delay(tape, now) if hasattr(engine, "delay") else ("late" if age > engine.cfg.entry_stale else "")
+    out.update(data_delay=sess in ("OPEN", "MANAGE") and bool(_dl), delay_why=_dl,
+               feed_age=round(now - engine.lat["last_rx"], 1) if getattr(engine, "lat", {}).get("last_rx") else None,
+               quiet=sess in ("OPEN", "MANAGE") and not _dl and age > engine.cfg.entry_stale)
     bars = five(tape, 40)
     lv = levels(tape)
     vp = {k: lv.get(k) for k in ("poc", "vah", "val")} if lv.get("poc") else None
