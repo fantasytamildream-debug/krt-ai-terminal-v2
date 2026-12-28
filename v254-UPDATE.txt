@@ -1,0 +1,12 @@
+KRT v254 — 🟠 HIGH-WIN strategy calls (28 Dec 19:23)
+- Every Rising card and Trident card now shows, on the side, which strategy gave the call and its REAL live record:
+  "<strategy> · 67% win (30 calls) · +₹1,816". Fewer than 10 calls → "sample குறைவு, நம்ப வேண்டாம்" (1/1 = 100% is not proof).
+- 🟠 HIGH-WIN = strategy won ≥ 60% of ≥ 10 closed live calls AND total P/L > 0 →
+  card glows/blinks orange, goes to the TOP of the list, full-screen ORANGE blinking border + orange banner + bell + voice.
+  Priority: 🚨 red danger > 🟠 high-win > 🎰 green jackpot. Click the banner = hide 10 min.
+  Sources: Rising strategy record (last 30 calls) + Trident "Strategy performance (live calls)" table (orange rows on top).
+  Same time rule: 09:15–15:30 Indian market only, MCX after 15:30.
+- Quality gates (fewer reversals):
+  · R:R: if T1 is closer than SL (reward < risk) → "R:R 1:0.9" warning, rating capped at 6.4 (not GOOD).
+  · Strategy with ≥ 15 calls and < 40% win → rating capped at 6.4, "பலவீனம்" warning.
+Win % = past live calls of that strategy, not a promise. Paper only. Upload outside market hours.

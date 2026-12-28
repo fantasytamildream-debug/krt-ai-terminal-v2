@@ -903,7 +903,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v253"
+APP_VERSION = "v254"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -5931,6 +5931,59 @@ def trident_backtest():
     TR.STATE.update(bt=bt, bt_time=real_hms())
 
 
+HOT = {"win": 60, "n": 10}       # v253 🟠 HIGH-WIN call: its strategy won ≥ 60 % of ≥ 10 closed live calls AND made money
+
+
+def edge_of(win, n, pnl):
+    n = n or 0
+    return {"win": win, "n": n, "pnl": round(pnl or 0), "hot": bool(n >= HOT["n"] and (win or 0) >= HOT["win"] and (pnl or 0) > 0),
+            "small": n < HOT["n"]}
+
+
+def trident_perf():
+    from krt import trident as TR
+    perf = {}
+    for c in (TR.STATE.get("log") or []):
+        if c.get("status") != "OPEN":
+            perf.setdefault(f"{c['engine']} · {c.get('lead')}", []).append(c)
+    out = {}
+    for k, v in perf.items():
+        w = sum(1 for c in v if c.get("pnl", 0) > 0)
+        out[k] = edge_of(round(w / len(v) * 100) if v else None, len(v), sum(c.get("pnl", 0) for c in v))
+    return out
+
+
+def hot_calls():
+    """v253 🟠 orange alert list: open, fresh calls whose strategy has a proven live record (≥ 60 % win, ≥ 10 calls, P/L > 0).
+    Rising (strategy record of the last 30 calls) + Trident (strategy performance table). Indian market 09:15–15:30, MCX after."""
+    out, day = [], str(now_ist().date())
+    for r in (_top_safe0().get("rows") or []):
+        E = r.get("edge") or {}
+        if E.get("hot"):
+            out.append({"k": f"RS|{r.get('id')}", "src": "Rising", "symbol": r["symbol"], "strike": r.get("strike"), "side": r.get("side"),
+                        "strategy": E.get("name") or r.get("src"), "win": E.get("win"), "n": E.get("n"), "pnl": E.get("net"),
+                        "entry": r.get("entry"), "sl": r.get("sl"), "ltp": r.get("ltp"), "time": r.get("time"), "clean": E.get("clean"),
+                        "warn": r.get("warn"), "q": r.get("q"), "mcx": r.get("exch") == "MCX", "exch": r.get("exch")})
+    try:
+        from krt import trident as TR
+        perf = trident_perf()
+        for c in (TR.STATE.get("log") or []):
+            if c.get("date") != day or c.get("status") != "OPEN":
+                continue
+            E = perf.get(f"{c['engine']} · {c.get('lead')}") or {}
+            if E.get("hot"):
+                out.append({"k": f"TR|{c.get('id') or c.get('time')}|{c.get('market')}", "src": "Trident", "symbol": c.get("market"),
+                            "strike": c.get("strike"), "side": c.get("side"), "strategy": f"{c['engine']} · {c.get('lead')}",
+                            "win": E["win"], "n": E["n"], "pnl": E["pnl"], "entry": c.get("entry"), "sl": c.get("sl"),
+                            "ltp": c.get("ltp"), "time": c.get("time"), "clean": True, "q": c.get("score"),
+                            "mcx": c.get("engine") == "COMMODITY", "exch": "MCX" if c.get("engine") == "COMMODITY" else "NFO"})
+    except Exception:
+        pass
+    out = alert_session_filter(out)
+    out.sort(key=lambda x: (not x.get("clean"), -(x.get("win") or 0), -(x.get("n") or 0)))
+    return out[:6]
+
+
 def trident_state():
     from krt import trident as TR
     S_ = dict(TR.STATE)
@@ -5947,7 +6000,17 @@ def trident_state():
     for c in done:
         perf.setdefault(f"{c['engine']} · {c.get('lead')}", []).append(c)
     S_["daily"] = {"today": agg(T), "by_engine": {e: agg([c for c in T if c["engine"] == e]) for e in ("INDEX", "STOCK", "COMMODITY")}}
-    S_["perf"] = {k: agg(v) for k, v in sorted(perf.items(), key=lambda kv: -len(kv[1]))}
+    S_["perf"] = {k: dict(agg(v), **{"hot": edge_of(agg(v)["win_pct"], len(v), agg(v)["pnl"])["hot"]}) for k, v in sorted(perf.items(), key=lambda kv: -len(kv[1]))}
+    for grp, eng in (("index", "INDEX"), ("stock", "STOCK"), ("comm", "COMMODITY")):      # v253: every live setup shows its strategy record
+        rows = []
+        for r in (S_.get(grp) or []):
+            k = f"{eng} · {TR.NAMES.get(r.get('lead'), r.get('lead'))}"
+            P_ = S_["perf"].get(k) or S_["perf"].get(f"{eng} · {r.get('lead')}")
+            rows.append(dict(r, edge=edge_of(P_["win_pct"], P_["n"], P_["pnl"]) if P_ else edge_of(None, 0, 0), edge_key=k))
+        rows.sort(key=lambda r: (not r["edge"]["hot"],))
+        S_[grp] = rows
+    S_["log"] = [dict(c, edge=(lambda P_: edge_of(P_["win_pct"], P_["n"], P_["pnl"]) if P_ else None)(S_["perf"].get(f"{c['engine']} · {c.get('lead')}")))
+                 for c in L]
     S_["cfg"] = TR.CFG
     S_["weights"] = {"INDEX": TR.W_INDEX, "STOCK": TR.W_STOCK, "COMMODITY": TR.W_COMM}
     S_["names"] = TR.NAMES
@@ -11593,7 +11656,11 @@ class H(BaseHTTPRequestHandler):
                 _ap = alert_picks()
             except Exception:
                 _ap = {}
-            return self._send(200, _json({**TICK, "v": APP_VERSION, "crash": _cr, "big": _big, "rise": _rise, "aip": _aip, "picks": _ap, "md": master_dir(), "yl": _yl_cached(), "chief": _chief_tick(), "spider": spider_tick(),
+            try:
+                _hot = hot_calls()
+            except Exception:
+                _hot = []
+            return self._send(200, _json({**TICK, "v": APP_VERSION, "crash": _cr, "big": _big, "rise": _rise, "aip": _aip, "picks": _ap, "hot": _hot, "md": master_dir(), "yl": _yl_cached(), "chief": _chief_tick(), "spider": spider_tick(),
                                           "sbusy": ({"s": int(time.time() - sb), "where": STB.get("where"), "lock": _lk} if sb and time.time() - sb > 20 else None),
                                           "lock": (_lk if _lk and _lk["s"] >= 15 else None)}))
         if self.path == "/api/status":

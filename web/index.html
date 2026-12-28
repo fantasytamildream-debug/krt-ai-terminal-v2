@@ -288,6 +288,13 @@ body.pg-jackpot::before{box-shadow:inset 0 0 0 6px #22c55e,inset 0 0 140px rgba(
 #pgBanner.on{display:block}
 #pgBanner.on.danger{background:#b91c1c;border:2px solid #fecaca}
 #pgBanner.on.jackpot{background:#15803d;border:2px solid #bbf7d0}
+#pgBanner.on.hot{background:#c2410c;border:2px solid #fed7aa;animation:hotPulse 1s ease-in-out infinite}
+body.pg-hot::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:9998;box-shadow:inset 0 0 0 7px #f97316,inset 0 0 160px rgba(249,115,22,.7);background:rgba(249,115,22,.06);animation:pgOrange .8s steps(2,start) infinite}
+@keyframes pgOrange{50%{box-shadow:inset 0 0 0 7px rgba(249,115,22,.15),inset 0 0 60px rgba(249,115,22,.2)}}
+@keyframes hotPulse{50%{box-shadow:0 0 34px #f97316}}
+.hottag{margin:0 4px 4px;padding:4px 10px;border-radius:9px;border:1px solid var(--c);color:var(--c);background:#0b1220;font-size:13px;font-weight:700}
+.hottag.on{color:#fff;background:linear-gradient(90deg,#9a3412,#c2410c);border:2px solid #fdba74;animation:hotPulse 1s ease-in-out infinite}
+.hotwin{box-shadow:0 0 0 3px #f97316,0 0 26px rgba(249,115,22,.75)!important;animation:hotPulse 1.1s ease-in-out infinite}
 @media (prefers-reduced-motion:no-preference){.hero.mood-crash{animation:danger 1s ease-in-out infinite}@keyframes danger{50%{box-shadow:0 0 34px rgba(239,68,68,.9);background:rgba(239,68,68,.28)}}
  .hero.mood-jackpot{animation:jgl 2.4s ease-in-out infinite}@keyframes jgl{50%{box-shadow:0 0 34px rgba(60,207,142,.6)}}}
 .moodtag{margin-top:8px;font-size:14px}.moodtag b{display:block;font-size:16px}.moodtag span{color:var(--muted)}
@@ -5888,13 +5895,13 @@ function rnAll(v){
   for(const x of v.top?.rows||[]){
     if(!x||!["CE","PE"].includes(x.side)||!x.token||!(x.q>=5&&x.ltp>0&&x.lot>0&&x.sl>0&&x.ltp>x.sl)||seen.has(rnKey(x)))continue;
     if(x.exch==="MCX"?v.mcx?.open!==true:v.active===false)continue;
-    seen.add(rnKey(x));out.push({q:x.q,tier:x.tier,side:x.side,kind:x.kind,top:x});
+    seen.add(rnKey(x));out.push({q:x.q,tier:x.tier,side:x.side,kind:x.kind,top:x,hot:!!(x.edge&&x.edge.hot)});
   }
   for(const y of rnLocal(v)){
     if(seen.has(rnKey(y.r)))continue;
     seen.add(rnKey(y.r));out.push({q:y.J.q,tier:y.J.tier,side:y.r.side,kind:"RISING",loc:y});
   }
-  return out.sort((a,b)=>b.q-a.q);
+  return out.sort((a,b)=>(b.hot?1:0)-(a.hot?1:0)||b.q-a.q);      // v253: 🟠 high-win strategy calls first
 }
 function rnMoves(v,RMT,all=rnAll(v)){
   const L=all.filter(x=>RNF==="BEST"?x.q>=8:RNF==="GOOD"?x.q>=6.5:true);
@@ -5909,7 +5916,14 @@ function rnMoves(v,RMT,all=rnAll(v)){
       }
       const x=o.top, up=x.side!=="PE", tc=x.tier==="FIRE"?" fire":x.tier==="WEAK"?" soft":"", cls="rmove"+(up?"":" dn")+tc+(x.tier==="FIRE"&&up?" jk":"");
       const lab=`<span class="rmlab${up?(x.tier==="FIRE"?" jk":""):" dn"}">${x.tier==="FIRE"?fire+fire+fire+" ":""}${x.kind==="EARLY"?"🐋 INSTITUTION ENTRY":up?"🎰 JACKPOT SETUP":"🚨 CRASH SETUP"} · ${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)} · ${esc(x.segment||x.exch)} · ${esc(String(x.src||"").slice(0,60))}${x.hw?" · 🏅 high-win":""} <b class="jkq">${x.q}/10 · ${x.conf}</b>${x.mom?` · moving +${x.mom}%/3m`:""}</span>${x.warn?`<span class="rmlab off">${esc(x.warn)}</span>`:""}`;
-      return `<div class="${cls}" style="border-radius:12px;padding:4px;margin-top:6px">${lab}${rnChips(x)}${bestCard(rnTopCard(x))}</div>`; })).join("")}</div>`; }
+      return `<div class="${cls}${x.edge&&x.edge.hot?" hotwin":""}" style="border-radius:12px;padding:4px;margin-top:6px">${hotTag(x.edge,x.src)}${lab}${rnChips(x)}${bestCard(rnTopCard(x))}</div>`; })).join("")}</div>`; }
+/* v253 🟠 strategy + its real live win % on every card (side tag) · HOT = ≥60 % win, ≥10 calls, P/L > 0 */
+function hotTag(E,src){ if(!E) return "";
+  const w=E.win, nn=E.n||0, pl=E.net!=null?E.net:E.pnl, hot=E.hot, small=nn<10;
+  const c=hot?"#f97316":w==null||small?"#64748b":w>=50?"#22c55e":w>=40?"#eab308":"#ef4444";
+  const t=hot?`🟠 HIGH-WIN STRATEGY · ${w}% win (${nn} calls) · ${pl>=0?"+":"−"}₹${Math.abs(pl||0).toLocaleString("en-IN")} — இதை try பண்ணலாம் (paper)`:
+    w==null?"📊 Strategy record இன்னும் இல்லை":small?`📊 ${w}% win · ${nn} calls மட்டும் — sample குறைவு, நம்ப வேண்டாம்`:`📊 Strategy ${w}% win (${nn} calls) · ${pl>=0?"+":"−"}₹${Math.abs(pl||0).toLocaleString("en-IN")}${w<40?" — பலவீனம், skip":""}`;
+  return `<div class="hottag${hot?" on":""}" style="--c:${c}"><b>${esc(E.name||src||"strategy")}</b> · ${t}</div>`; }
 /* v253: institution / volume / buyers / momentum chips + ⭐ stars + confidence bar on every Rising card */
 function rnChips(x){ const txt=String(x.src||"")+" "+((x.parts||[]).map(p=>p[2]).join(" ")), vm=(txt.match(/vol(?:ume)?\s*([0-9.]+)\s*×/i)||[])[1], v=vm?+vm:null;
   const part=n=>(x.parts||[]).find(p=>p[0]===n), mom=part("Momentum now"), mk=part("Market"), sc=part("Sector");
@@ -7180,7 +7194,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v253";
+const APPV="v254";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -7245,7 +7259,7 @@ function symIcon(sym,sz=18){ sym=String(sym||"").toUpperCase().replace(/\s.*$/,"
 /* 🔱 v142 KRT TRIDENT AI — Triple Market Alpha (Index · Stock · Commodity) */
 let TRD=null;
 function triCall(r){ const o=r.opt||{}, p=r.plan||{}, ce=r.side==="CE", c=r.score>=90?"#facc15":ce?"#22c55e":"#ef4444";
-  return `<div class="nscard" style="--c:${c}"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+  return `<div class="nscard${r.edge&&r.edge.hot?" hotwin":""}" style="--c:${c}">${r.edge?hotTag({...r.edge,name:r.edge_key},r.edge_key):""}<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
     <b style="font-size:16px;color:${ce?"#4ade80":"#f87171"}">${symIcon(r.market,22)}${esc(r.market)} ${o.strike!=null?Number(o.strike).toLocaleString("en-IN"):""} ${r.side} <small class="hint">${esc(String(o.expiry||"").slice(0,10))}</small></b>
     <span class="nbadge" style="--c:${c};font-size:11px">${r.score>=90?"ELITE":r.score>=85?"HIGH QUALITY":"ACTIVE · HALF SIZE"} · ${r.score}/100</span></div>
     <div class="nkv"><span>Entry zone <b>₹${n2((p.entry_zone||[])[0])} – ₹${n2((p.entry_zone||[])[1])}</b></span><span style="border-color:#ef4444">SL <b class="dn">₹${n2(p.sl)}</b></span></div>
@@ -7280,7 +7294,7 @@ function triHTML(){ const T=TRD||{}, L=T.log||[], day=String(T.time||""), today=
    ${sec("👀 Early entry watchlist (75–79)","#a78bfa",(T.watch||[]).length?(T.watch||[]).map(triRow).join(""):'<div class="hint">nothing near the line right now.</div>')}
    ${sec("📡 Live trade tracker","#22c55e",today.length?simpleTbl(today.slice().reverse(),[["Time",c=>esc(c.time)],["Call",c=>`${symIcon(c.market,16)}<b class="${c.side==="CE"?"up":"dn"}">${esc(c.market)} ${n2(c.strike)} ${c.side}</b><div class="hint">${esc(c.engine)} · ${esc(c.lead||"")}</div>`],["Score",c=>c.score],["Entry",c=>"₹"+n2(c.entry)],["SL",c=>"₹"+n2(c.sl)],["Targets",c=>(c.targets||[]).map(n2).join(" / ")],["LTP",c=>"₹"+n2(c.ltp)],["P/L lot",c=>`<b class="${c.pnl>=0?"up":"dn"}">${c.pnl>=0?"+":"−"}₹${Math.abs(c.pnl||0).toLocaleString("en-IN")}</b>`],["Status",c=>esc(c.status)+(c.hit&&c.hit.length?` · ${c.hit.join(",")}`:"")]]):'<div class="hint">no Trident calls today yet.</div>')}
    ${sec("💰 Daily P&amp;L report","#facc15",`<div class="nkv" style="font-size:14px"><span>Today calls <b>${dT.n||0}</b></span><span>Wins <b class="up">${dT.wins||0}</b></span><span>P/L (1 lot each) <b class="${(dT.pnl||0)>=0?"up":"dn"}">${(dT.pnl||0)>=0?"+":"−"}₹${Math.abs(dT.pnl||0).toLocaleString("en-IN")}</b></span>${Object.entries(D.by_engine||{}).map(([e,x])=>`<span>${esc(e)} ${x.n} · ${(x.pnl||0)>=0?"+":"−"}₹${Math.abs(x.pnl||0).toLocaleString("en-IN")}</span>`).join("")}</div>`)}
-   ${sec("📊 Strategy performance (live calls)","#38bdf8",Object.keys(T.perf||{}).length?simpleTbl(Object.entries(T.perf).map(([k,v])=>({k,...v})),[["Engine · lead strategy",x=>esc(x.k)],["Calls",x=>x.n],["Wins",x=>x.wins],["Win %",x=>x.win_pct==null?"–":x.win_pct+"%"],["P/L",x=>`<b class="${x.pnl>=0?"up":"dn"}">${x.pnl>=0?"+":"−"}₹${Math.abs(x.pnl).toLocaleString("en-IN")}</b>`]]):'<div class="hint">builds as Trident calls close — real results only.</div>')}
+   ${sec("📊 Strategy performance (live calls)","#38bdf8",Object.keys(T.perf||{}).length?simpleTbl(Object.entries(T.perf).map(([k,v])=>({k,...v})).sort((a,b)=>(b.hot?1:0)-(a.hot?1:0)),[["Engine · lead strategy",x=>(x.hot?'<b style="color:#fb923c">🟠 HIGH-WIN · </b>':x.n<10?'<small class="hint">(sample குறைவு) </small>':'')+esc(x.k)],["Calls",x=>x.n],["Wins",x=>x.wins],["Win %",x=>x.win_pct==null?"–":x.win_pct+"%"],["P/L",x=>`<b class="${x.pnl>=0?"up":"dn"}">${x.pnl>=0?"+":"−"}₹${Math.abs(x.pnl).toLocaleString("en-IN")}</b>`]]):'<div class="hint">builds as Trident calls close — real results only.</div>')}
    ${sec("🧪 Backtest results","#a78bfa",!bt.time?'<div class="hint">runs once a day (evening, or at the first start) — takes a few minutes.</div>':`<div class="hint" style="font-size:12px">Run ${esc(bt.time)}. Walk-forward: first 60 % of days in-sample (weights learned), last 40 % out-of-sample. Underlying candles only — expired option prices are not available, so results are in R (1R = distance to the stop) after 0.05R slippage. Research targets (70 % win, PF 2) are targets, not results.</div>
      <b style="display:block;margin-top:8px">Index engine (5-min, ~6 months)</b>${btT(Object.entries(bi).map(([k,v])=>btRow(k+" in-sample",v.in_sample)+btRow(k+" OUT-OF-SAMPLE",v.out_of_sample)).join(""))}
      ${Object.keys((bt.index||{}).by_strategy||{}).length?`<div class="hint" style="margin-top:4px">By lead strategy: ${Object.entries(bt.index.by_strategy).map(([k,v])=>`${esc(k)} ${v.trades} trades · ${v.win_pct}% · ${v.net_r>0?"+":""}${v.net_r}R`).join(" · ")}</div>`:""}
@@ -7653,6 +7667,9 @@ function pageAlert(T){ const C=T.crash||{}, mcxOn=RN_DATA?.mcx?.open===true, all
   } else NIDX.on=null;
   if((C.level==="ALERT"||C.level==="WATCH")&&C.side==="DOWN") ev.push([`R|DOWN`,"danger",`🚨 DANGER — MARKET ${C.level==="ALERT"?"CRASH":"selling"} · CE வேண்டாம், SL tight — radar நிக்குற வரை light எரியும்`,()=>{},true]);
   else if(C.level==="ALERT"&&C.side==="UP") ev.push([`R|UP`,"jackpot","🎰 JACKPOT MOVE — market வேகமா ஏறுது · PE வேண்டாம் — move நிக்குற வரை light எரியும்",()=>bellSound(3),true]);
+  (T.hot||[]).filter(h=>alertOK(h)).forEach(h=>ev.push([`HOT|${h.k}`,"hot",`🟠 HIGH-WIN CALL — ${h.symbol} ${h.strike!=null?n2(h.strike):""} ${h.side||""} · ${h.strategy} · ${h.win}% win (${h.n} calls)${h.clean?"":" · ⚠ "+(h.warn||"check")} · paper`,
+    ()=>{ try{ bellSound(3); }catch(e){} try{ toast(`<b style="color:#fb923c">🟠 HIGH-WIN CALL · ${esc(h.time||"")}</b><br>${esc(h.symbol)} ${esc(h.strike??"")} ${esc(h.side||"")} · entry ₹${n2(h.entry)} · SL ₹${n2(h.sl)}<br>${esc(h.strategy)} — ${h.win}% win · ${h.n} calls · ₹${(h.pnl||0).toLocaleString("en-IN")}${h.clean?"":"<br>⚠ "+esc(h.warn||"")}`); }catch(e){}
+      try{ pgSay(`High win call. ${h.symbol} ${h.side==="CE"?"call":"put"}. ${h.win} percent win strategy.`); }catch(e){} },true]));
   if(MOOD_K==="crash") ev.push(["M|crash","danger",MOOD_T||"🚨 MARKET CRASH — DANGER",()=>{},true]);
   else if(MOOD_K==="jackpot") ev.push(["M|jackpot","jackpot","🎰 JACKPOT MOVE POSSIBLE — "+(MOOD_T||"trend + strong setups"),()=>bellSound(2),true]);
   const first=PG_SEEN===null; if(first) PG_SEEN=new Set();
@@ -7661,8 +7678,8 @@ function pageAlert(T){ const C=T.crash||{}, mcxOn=RN_DATA?.mcx?.open===true, all
   const run=ev.filter(e=>e[1]&&e[4]), nowOn={}; run.forEach(e=>nowOn[e[0]]=e);
   Object.keys(PG_ON).forEach(k=>{ if(!nowOn[k]&&k.startsWith("MCX|")){ const b=all.find(x=>x.k===k); if(b) try{ toast(`<b>✅ ${esc(b.symbol)} ${b.side==="CRASH"?"crash நின்னுடுச்சு":"jackpot move நின்னுடுச்சு"}</b><br>பாதி திரும்பிடுச்சு — light off. Hold பண்ணியிருந்தா SL tight பண்ணுங்க / profit book.`); }catch(x){} } });
   PG_ON=nowOn;
-  const D=run.find(e=>e[1]==="danger"), J=run.find(e=>e[1]==="jackpot"), top=D||J, muted=Date.now()<PG_MUTE;   // danger always wins
-  document.body.classList.toggle("pg-danger",!!D&&!muted); document.body.classList.toggle("pg-jackpot",!D&&!!J&&!muted);
+  const D=run.find(e=>e[1]==="danger"), H=run.find(e=>e[1]==="hot"), J=run.find(e=>e[1]==="jackpot"), top=D||H||J, muted=Date.now()<PG_MUTE;   // danger > 🟠 high-win > jackpot
+  document.body.classList.toggle("pg-danger",!!D&&!muted); document.body.classList.toggle("pg-hot",!D&&!!H&&!muted); document.body.classList.toggle("pg-jackpot",!D&&!H&&!!J&&!muted);
   let bn=$("pgBanner"); if(!bn){ bn=document.createElement("div"); bn.id="pgBanner"; bn.title="click = hide 10 min"; bn.onclick=()=>{ PG_MUTE=Date.now()+600000; pageAlert(T); }; document.body.appendChild(bn); }
   bn.className=top&&!muted?("on "+top[1]):""; bn.textContent=top&&!muted?top[2]+"  ✕":""; }
 function pgSay(t){ try{ if(!voiceOn()) return; VALLOW++; speak(t,true); }catch(e){} finally{ try{ VALLOW--; }catch(e){} } }

@@ -95,7 +95,8 @@ class F(S.H):
         self.out = {"code": code, "body": body}
 
 
-def test_ticks_carry_crash_and_big_and_behaviour_endpoint():
+def test_ticks_carry_crash_and_big_and_behaviour_endpoint(monkeypatch):
+    monkeypatch.setattr(S, "alert_session_filter", lambda rows, now=None: rows)   # v253 time rule tested in test_v253
     from krt import bigvol as BV, crash as CR
     CR.STATE.update(level="WATCH", side="DOWN", signals=["NIFTY 5 நிமிடத்தில் -0.45%"], time="09:28:00")
     td = S.now_ist().strftime("%Y-%m-%d")

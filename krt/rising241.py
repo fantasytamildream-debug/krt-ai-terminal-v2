@@ -154,6 +154,17 @@ def board(calls, early, now, *, nse, mcx, duplicate, observed, proven, live,
                 reasons.append("record under review")
             if tr.get("losing"):
                 reasons.append(f"{tr.get('win')}% win · ₹{tr['net']:,} / {tr['n']} · negative P/L")
+            # v253 quality gates (user: fewer reversals): reward must beat risk, weak strategies demoted
+            rr = (target[0]-p)/(p-sl) if target and p > sl else None
+            if rr is not None and rr < 1:
+                reasons.append(f"R:R 1:{rr:.1f} — T1 SL-ஐ விட நெருக்கம்")
+                q = min(q, 6.4)
+                tier, conf = ("WEAK", "LOW") if q >= 5 else (tier, conf)
+            w_, n_, net_ = tr.get("win"), tr.get("n") or 0, tr.get("net") or 0
+            if n_ >= 15 and w_ is not None and w_ < 40:
+                reasons.append(f"strategy {w_}% win ({n_} calls) — பலவீனம்")
+                q = min(q, 6.4)
+                tier, conf = ("WEAK", "LOW") if q >= 5 else (tier, conf)
             if q < 6.5:
                 reasons.append("rating < 6.5")
             if reasons and q >= 8:
@@ -167,7 +178,10 @@ def board(calls, early, now, *, nse, mcx, duplicate, observed, proven, live,
                        expiry=exp,contract=c.get("contract"),token=token,exch=ex,
                        time=str(c.get("time") or "")[:5],src=src,status="OPEN",
                        q=q,tier=tier,conf=conf,parts=parts,fe=round(fe,1),age=age,mom=m,
-                       hw=tr["hw"],warn=" · ".join(reasons) or None,watch=bool(reasons),
+                       hw=tr["hw"],warn=" · ".join(reasons) or None,watch=bool(reasons),rr=None if rr is None else round(rr,2),
+                       edge=dict(name=tr.get("record"),win=w_,n=n_,net=round(net_),
+                                 hot=bool(not event and n_>=10 and (w_ or 0)>=60 and net_>0),
+                                 clean=not any(x.startswith(("R:R","1 lot","desk","against","entry window","record under")) for x in reasons)),
                        hold=c.get("hold_until"),exit=eod if com else "15:20")
             key = ex,token
             old = best.get(key)

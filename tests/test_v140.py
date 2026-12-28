@@ -64,7 +64,8 @@ class F(S.H):
         self.out = {"code": code, "body": body}
 
 
-def test_ticks_carry_crash_and_index_flow():
+def test_ticks_carry_crash_and_index_flow(monkeypatch):
+    monkeypatch.setattr(S, "alert_session_filter", lambda rows, now=None: rows)   # v253 time rule tested in test_v253
     from krt import footprint as FP
     day = S.now_ist().strftime("%Y-%m-%d")
     BV.SCR["TMPV|13:20|CRASH"] = {"symbol": "TMPV", "date": day, "time": "13:20", "full": f"{day} 13:20:05", "side": "CRASH", "m10": -2.1, "vol": 5.0,
