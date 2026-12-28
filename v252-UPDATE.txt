@@ -1,0 +1,17 @@
+KRT v252 — FOOTDEX (28 Dec 11:48 screenshots)
+1. "80/100 · BLOCKED · RISK BLOCK · Unresolved fill today. Entries suspended" fixed
+   - Cause: a paper trade was entered, then option data stopped (data gap / server restart / reconnect)
+     → trade marked UNRESOLVED → rule blocked every entry for the rest of the day.
+   - Now: paper trade is closed at its last marked value (or counted as full planned risk loss if
+     no mark) → counted in daily loss → new calls continue. Old UNRESOLVED rows are cleared on start.
+   - A quiet option (no quote change for 30 s) is no longer treated as a gap. Real gap = whole Angel
+     feed silent > 30 s, or that option has no quote for 10 min.
+   - A quick WebSocket reconnect no longer kills an entered paper trade.
+2. Auto picks:
+   - 🎯 strike to take: "BUY <contract> · ₹premium × lot = ₹cost" (warns when above ₹12,000 capital).
+   - 9 lights (Flow, 5m candle, Today, Volume, VWAP, 🏦, Sector, Score, Option): green dots.
+   - ✅ GOOD = 5+ lights (green) · 🔥 BEST = 7+ lights + score 70+ (orange glow, alert).
+   - ▶ one-line plan: "5-min close X above → CE buy · SL · T1".
+3. ⚡ STRONG VOLUME BREAKOUT ▲ / BREAKDOWN ▼ banner at top (any symbol): completed 5-min candle closes
+   beyond today's high/low with ≥2× volume and delta on the same side; alert sound; tap = open.
+Score / lights = rule agreement, NOT win %. Paper only. Upload outside market hours.

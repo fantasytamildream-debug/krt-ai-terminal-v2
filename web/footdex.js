@@ -42,6 +42,14 @@ panel.innerHTML='<style>'+
 '.fd-purple{border-color:#a855f7!important;background:#200f36}.fd-grey{border-color:#475569!important;background:#0f1a2a}'+
 '.t-green{color:#4ade80}.t-red{color:#f87171}.t-yellow{color:#facc15}.t-purple{color:#c084fc}.t-grey{color:#94a3b8}'+
 '#p-footdex .flash{animation:fdxf 1s ease-in-out infinite}@keyframes fdxf{50%{box-shadow:0 0 0 6px rgba(168,85,247,.55)}}'+
+'#p-footdex .fd-best{background:#f97316;color:#1a0b00;font-weight:900;border-radius:999px;padding:1px 8px;box-shadow:0 0 10px #f97316;animation:fdglow 1.4s ease-in-out infinite}'+
+'#p-footdex .fd-good{background:#16a34a;color:#03140a;font-weight:900;border-radius:999px;padding:1px 8px;box-shadow:0 0 8px #22c55e}'+
+'@keyframes fdglow{50%{box-shadow:0 0 20px #fb923c}}'+
+'#p-footdex .fd-pkbest{box-shadow:0 0 0 1px #f97316,0 0 14px rgba(249,115,22,.45)}#p-footdex .fd-pkgood{box-shadow:0 0 0 1px #16a34a}'+
+'#p-footdex .fd-lights{display:inline-flex;gap:3px}#p-footdex .fd-lights i{width:10px;height:10px;border-radius:50%;display:inline-block}'+
+'#p-footdex .fd-lights .lg{background:#22c55e;box-shadow:0 0 6px #22c55e}#p-footdex .fd-lights .lb{background:#f97316;box-shadow:0 0 7px #f97316}#p-footdex .fd-lights .lo{background:#334155}'+
+'#p-footdex .fd-bo{display:flex;flex-direction:column;gap:5px;margin:0 0 8px}#p-footdex .fd-bo1{text-align:left;font-weight:800;font-size:14px;padding:7px 10px;border-radius:10px;animation:fdglow 1.4s ease-in-out infinite}'+
+'#p-footdex .fd-bo1.up{background:#052e16;border:2px solid #22c55e;color:#bbf7d0}#p-footdex .fd-bo1.dn{background:#2a0a0a;border:2px solid #ef4444;color:#fecaca}'+
 '#p-footdex .meter{display:flex;height:24px;border-radius:8px;overflow:hidden;border:1px solid #334155}#p-footdex .meter div{display:flex;align-items:center;justify-content:center;font-weight:800;color:#04130b;font-size:12.5px;min-width:0;white-space:nowrap;overflow:hidden}'+
 '#p-footdex .pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:700;border:1px solid currentColor}'+
 '#p-footdex .big{font-size:22px;font-weight:800}#p-footdex .warn{background:#3a2a05;border:1px solid #eab308;color:#fde68a;border-radius:10px;padding:8px;font-weight:700}'+
@@ -146,24 +154,32 @@ function breakHTML(d){ const P=d.pro||{}, C=P.card||{}, r=d.live&&d.live.symbol=
    '<small>Break = அடுத்த முடிந்த 5-min candle level-ஐ தாண்டி close ஆனால் மட்டும். Signal candle '+time(r.bar_t)+' · repaint இல்லை.</small></div>'; }
 /* ───────── 12b smart alerts & edge ───────── */
 /* ───────── v251 Auto picks: top 5 CE + top 5 PE across all live symbols ───────── */
-function picksHTML(d){ const P=(d.insight||{}).picks; if(!ST.auto) return '';
+function boHTML(P){ const B=(P&&P.breakouts)||[]; if(!B.length) return '';
+  return '<div class="fd-bo">'+B.map(x=>'<button class="fd-go fd-bo1 '+(x.kind==='BREAKOUT'?'up':'dn')+'" data-s="'+e(x.symbol)+'" title="'+e(x.ta)+'">⚡ STRONG VOLUME '+(x.kind==='BREAKOUT'?'BREAKOUT ▲':'BREAKDOWN ▼')+' · <b>'+e(x.symbol)+'</b> '+n(x.price)+' · vol '+x.vx+'× · '+time(x.t+300).slice(0,5)+'</button>').join('')+'</div>'; }
+function picksHTML(d){ const P=(d.insight||{}).picks; if(!ST.auto) return boHTML(P);
   if(!P) return sec('pk','🎯 Auto CE / PE picks','<p class="fdh">Picks இன்னும் தயார் இல்லை.</p>');
-  const row=(r,i)=>{ const c=r.side==='CE'?'up':'dn';
-    return '<div class="fd-pk" data-s="'+e(r.symbol)+'" style="border-left:4px solid '+(r.side==='CE'?'#22c55e':'#ef4444')+';background:#0b1626;border-radius:8px;padding:4px 6px;margin:3px 0;cursor:pointer;font-size:12.5px;line-height:1.35">'+
-     '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b style="min-width:94px">'+(i+1)+'. '+e(r.symbol)+'</b>'+
+  const row=(r,i)=>{ const c=r.side==='CE'?'up':'dn', T=r.tier||'WATCH', o=r.opt, pl=r.plan;
+    const tierB=T==='BEST'?'<span class="fd-best">🔥 BEST</span>':T==='GOOD'?'<span class="fd-good">✅ GOOD</span>':'<span class="fdh">WATCH</span>';
+    const lights='<span class="fd-lights" title="'+e((r.lights||[]).map(x=>(x.ok?'🟢 ':'⚫ ')+x.ta).join('\n'))+'">'+(r.lights||[]).map(x=>'<i class="'+(x.ok?(T==='BEST'?'lb':'lg'):'lo')+'"></i>').join('')+'</span>';
+    const strike=o?'<div style="font-size:12.5px;margin-top:2px">🎯 <b class="'+c+'">BUY '+e(o.contract)+'</b>'+(o.premium?' · ₹'+n(o.premium):'')+(o.lot?' × '+o.lot+(o.cost?' = ₹'+Math.round(o.cost).toLocaleString('en-IN'):''):'')+
+      (o.cost&&o.cost>12000?' <span class="dn">(₹12,000 capital-க்கு மேல்)</span>':'')+(o.liquid?'':' <span class="fdh">(quote / liquidity இன்னும் இல்லை)</span>')+'</div>':'<div class="fdh" style="font-size:12px">🎯 Strike: 🦶 அழுத்தினால் '+e(r.symbol)+' option chain load ஆகி strike வரும்</div>';
+    const plan=pl?'<div class="fdh" style="font-size:12px;color:#e2ecf7">▶ '+e(pl.ta)+'</div>':'';
+    return '<div class="fd-pk'+(T==='BEST'?' fd-pkbest':T==='GOOD'?' fd-pkgood':'')+'" data-s="'+e(r.symbol)+'" style="border-left:4px solid '+(T==='BEST'?'#f97316':r.side==='CE'?'#22c55e':'#ef4444')+';background:#0b1626;border-radius:8px;padding:5px 7px;margin:4px 0;cursor:pointer;font-size:12.5px;line-height:1.4">'+
+     '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><b style="min-width:90px">'+(i+1)+'. '+e(r.symbol)+'</b>'+tierB+lights+
      '<span>'+n(r.ltp)+' <span class="'+(r.chg>=0?'up':'dn')+'">'+(r.chg>=0?'+':'')+n(r.chg)+'%</span></span>'+
      '<span class="'+c+'">'+(r.side==='CE'?'B ':'S ')+(r.buy_pct==null?'–':(r.side==='CE'?r.buy_pct:100-r.buy_pct)+'%')+'</span>'+(r.vx!=null?'<span>vol '+r.vx+'×</span>':'')+
-     '<span class="fdh">'+n(r.score)+'</span>'+(r.inst?'<span title="institution activity">🏦</span>':'')+
+     (r.inst?'<span title="institution activity">🏦</span>':'')+
      '<span style="margin-left:auto;display:flex;gap:4px"><button class="fd-pkfp" data-s="'+e(r.symbol)+'" style="padding:1px 7px;font-size:12px" title="Footprint பார்">🦶</button>'+
      '<button class="fd-pkpt" data-s="'+e(r.symbol)+'" data-side="'+r.side+'" style="padding:1px 7px;font-size:12px">📝 '+r.side+'</button></span></div>'+
-     '<div class="fdh" style="font-size:11.5px">'+e(r.sector)+' · '+e(r.why.filter(w=>!/^buyers|^sellers/.test(w)).join(' · '))+'</div></div>'; };
+     strike+plan+'<div class="fdh" style="font-size:11px">'+e(r.sector)+' · '+r.lit+'/'+(r.lights||[]).length+' lights · score '+n(r.score)+'</div></div>'; };
   const col=(t,a,c)=>'<div style="flex:1;min-width:280px"><b class="'+c+'">'+t+'</b>'+(a.length?a.map(row).join(''):'<p class="fdh">இப்போ தகுதியான setup இல்லை — காத்திரு.</p>')+'</div>';
   const S=(P.sectors||[]).filter(x=>x.sector!=='Others'||x.n>1);
   const h='<div style="display:flex;gap:10px;flex-wrap:wrap">'+col('🟢 CE setups (top 5)',P.ce||[],'up')+col('🔴 PE setups (top 5)',P.pe||[],'dn')+'</div>'+
    (S.length?'<div style="margin-top:8px"><b>🏭 Sector படி (live)</b><div class="chips" style="margin-top:4px">'+S.map(x=>'<span class="pill '+(x.mood==='BUYERS'?'up':x.mood==='SELLERS'?'dn':'yl')+'">'+e(x.sector)+' '+(x.buy_pct==null?'–':x.buy_pct+'%')+' · '+(x.chg>=0?'+':'')+n(x.chg)+'%</span>').join('')+'</div></div>':'')+
    '<small>B/S = buyers/sellers % (கடைசி 5 நிமிஷம்) · vol = சாதாரணத்தை விட volume · எண் = score (win % இல்லை) · 🏦 = institution activity · 🦶 = footprint திற · 📝 = paper trade. '+n(P.scanned)+' symbols live scan · '+e(P.note||'')+'</small>';
-  return sec('pk','🎯 Auto CE / PE picks — நானே தேடி கொடுக்கிறேன்',h,true); }
+  return boHTML(P)+sec('pk','🎯 Auto CE / PE picks — நானே தேடி கொடுக்கிறேன்','<div class="fdh" style="margin-bottom:4px"><span class="fd-best">🔥 BEST</span> = 7+ lights + score 70+ · <span class="fd-good">✅ GOOD</span> = 5+ lights · ஒவ்வொரு lights-ம் ஒரு rule (Flow, 5m candle, Today, Volume, VWAP, 🏦, Sector, Score, Option) — dots-ஐ தொட்டால் விவரம்.</div>'+h,true); }
 function bindPicks(){ const b=$('picks'); if(!b) return;
+  b.querySelectorAll('.fd-bo1').forEach(x=>x.onclick=()=>pick(x.dataset.s));
   b.querySelectorAll('.fd-pk,.fd-pkfp').forEach(x=>x.onclick=ev=>{ if(ev.target.closest('.fd-pkpt')) return; ev.stopPropagation(); pick(x.dataset.s);
     setTimeout(()=>{ const f=$('fp'); if(f){ const dd=f.querySelector('details'); if(dd) dd.open=true; f.scrollIntoView({behavior:'smooth',block:'start'}); } },900); });
   b.querySelectorAll('.fd-pkpt').forEach(x=>x.onclick=async ev=>{ ev.stopPropagation(); x.disabled=true; const r=await post('/api/footdex/paper',{action:'pick',symbol:x.dataset.s,side:x.dataset.side});
@@ -517,6 +533,8 @@ function fire(key,kind,text,t){ if(SEEN.has(key)) return; SEEN.add(key); ls.set(
   if(ST.alerts.notif&&window.Notification&&Notification.permission==='granted') try{new Notification('FOOTDEX · PAPER',{body:text,tag:key})}catch(_){}
   if(panel.hidden&&kind!=='pre'){const b=document.querySelector('#tabs [data-p="footdex"]'); if(b&&!b.querySelector('.fdx-badge')){const s=document.createElement('span');s.className='fdx-badge';s.textContent='NEW';b.append(s)}} }
 function alerts(d){ const I=d.insight||d, P=d.pro||{}, now=Date.now()/1000;
+  (((I.picks||{}).breakouts)||[]).forEach(x=>fire('bo|'+x.symbol+'|'+x.t,'entry',x.ta,x.t+300));
+  [...(((I.picks||{}).ce)||[]),...(((I.picks||{}).pe)||[])].filter(r=>r.tier==='BEST').forEach(r=>fire('best|'+r.symbol+'|'+r.side+'|'+Math.floor(now/900),'pre','🔥 BEST '+r.side+' setup · '+r.symbol+(r.opt?' · '+r.opt.contract:''),now));
   (I.prealerts||d.prealerts||[]).forEach(p=>fire('pre|'+p.key,'pre','Setup forming · '+p.symbol+' '+p.side+' · '+p.k,p.t));
   (I.events||d.events||[]).forEach(v=>{ const nm=v.symbol+' '+(v.contract||'');
     if(v.status) fire('cf|'+v.id,'entry',(v.side==='CE'?'CE':'PE')+' entry available · '+(v.strong?'STRONG ':'')+(v.label||'')+' · '+nm,v.t);

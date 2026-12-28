@@ -135,14 +135,114 @@ def picks(engine, per, now, k=5):
                          sector=sec, inst=bool(ins), why=agree, option=(rd.get("option") or {}).get("contract"),
                          status=st, pending=[r["name"] for r in rd.get("rows", []) if not r.get("ok")][:3],
                          dir=(x.get("dir") or {}).get("label")))
-    ce = sorted([r for r in rows if r["side"] == "CE"], key=lambda r: -r["rank"])[:k]
-    pe = sorted([r for r in rows if r["side"] == "PE"], key=lambda r: -r["rank"])[:k]
     board = []
     for s in secs.values():
         b = round(statistics.mean(s["bp"]), 1) if s["bp"] else None
         board.append(dict(sector=s["sector"], n=s["n"], buy_pct=b, chg=round(statistics.mean(s["chg"]), 2) if s["chg"] else 0,
                           up=s["up"], dn=s["dn"], mood="BUYERS" if b and b >= 55 else "SELLERS" if b and b <= 45 else "MIXED"))
     board.sort(key=lambda r: -(r["buy_pct"] or 50))
-    return dict(ce=ce, pe=pe, sectors=board, scanned=sum(1 for x in per.values() if x.get("fresh") and not x.get("error")),
+    mood = {x["sector"]: x["mood"] for x in board}
+    for r in rows:                                     # v252: lights + tier + strike + plan
+        x = per[r["symbol"]]
+        sec_ok = mood.get(r["sector"]) == ("BUYERS" if r["side"] == "CE" else "SELLERS")
+        _finish(engine, r, x["tape"], x.get("bars") or [], x.get("rd") or {}, sec_ok, now)
+    order = {"BEST": 0, "GOOD": 1, "WATCH": 2}
+    key = lambda r: (order[r["tier"]], -r["rank"])
+    ce = sorted([r for r in rows if r["side"] == "CE"], key=key)[:k]
+    pe = sorted([r for r in rows if r["side"] == "PE"], key=key)[:k]
+    return dict(ce=ce, pe=pe, sectors=board, breakouts=breakouts(engine, per, now), scanned=sum(1 for x in per.values() if x.get("fresh") and not x.get("error")),
                 t=now, note="Auto picks = rules agreeing right now (estimated order flow + Angel prices). "
                             "Rank / score ≠ win %. Click = footprint திறக்கும். Paper only.")
+
+
+def _vwap(tape):
+    num = den = 0.0
+    for a in list(tape.minutes) + [tape.current]:
+        if a.c is not None and a.total:
+            num += (a.h + a.l + a.c) / 3 * a.total
+            den += a.total
+    return num / den if den else None
+
+
+def _option(engine, tape, side, rd):
+    """Strike to take: the liquid near-ATM option FOOTDEX already priced; else the nearest-expiry ATM contract."""
+    o = rd.get("option")
+    if o and o.get("contract"):
+        pl = o.get("plan") or {}
+        ask = o.get("ask") or o.get("ltp")
+        return dict(contract=o["contract"], strike=o.get("strike"), expiry=o.get("expiry"), premium=ask, lot=o.get("lot"),
+                    cost=round(ask * o["lot"]) if ask and o.get("lot") else None, sl=pl.get("sl"), targets=pl.get("targets"),
+                    liquid=True)
+    und, best = tape.latest.ltp, None
+    for c in engine.catalog.values():
+        if c.symbol != tape.contract.symbol or c.side != side or c.exchange != tape.contract.exchange or not und:
+            continue
+        k = (c.expiry, abs(c.strike - und))
+        if best is None or k < best[0]:
+            best = (k, c)
+    if not best:
+        return None
+    c = best[1]
+    q = engine.quotes.get(c.key)
+    px = (q.ask or q.ltp) if q else None
+    return dict(contract=c.contract, strike=c.strike, expiry=c.expiry, premium=px, lot=c.lot,
+                cost=round(px * c.lot) if px and c.lot else None, sl=None, targets=None, liquid=False)
+
+
+def _finish(engine, r, tape, bars, rd, sec_ok, now):
+    d = 1 if r["side"] == "CE" else -1
+    bp, ltp = r.get("buy_pct"), tape.latest.ltp
+    vw = _vwap(tape)
+    b = bars[-1] if bars else None
+    L = [("Flow", bp is not None and (bp - 50) * d >= 10, f"{'buyers' if d > 0 else 'sellers'} {bp if d > 0 else 100 - (bp or 50)}%"),
+         ("5m candle", bool(b) and (b.c - b.o) * d > 0, "5m candle " + ("பச்சை" if d > 0 else "சிவப்பு")),
+         ("Today", r["chg"] * d > 0, f"இன்று {r['chg']:+.2f}%"),
+         ("Volume", (r.get("vx") or 0) >= 1.3, f"volume {r.get('vx') or '–'}×"),
+         ("VWAP", vw is not None and (ltp - vw) * d > 0, f"VWAP {vw:,.1f} " + ("மேலே" if d > 0 else "கீழே") if vw else "VWAP"),
+         ("Institution", bool(r.get("inst")), "🏦 institution"),
+         ("Sector", sec_ok, r["sector"] + (" buyers" if d > 0 else " sellers")),
+         ("Score", (r.get("score") or 0) >= 70, f"score {r.get('score')}"),
+         ("Option", bool((rd.get("option") or {}).get("contract")), "liquid option")]
+    lit = sum(1 for x in L if x[1])
+    r["lights"] = [dict(k=k, ok=bool(ok), ta=ta) for k, ok, ta in L]
+    r["lit"] = lit
+    r["tier"] = "BEST" if lit >= 7 and (r.get("score") or 0) >= 70 else "GOOD" if lit >= 5 else "WATCH"
+    r["opt"] = _option(engine, tape, r["side"], rd)
+    if b:
+        w = tape.width
+        trig = (b.h + w) if d > 0 else (b.l - w)
+        sl = (b.l - w) if d > 0 else (b.h + w)
+        R = abs(trig - sl) or w
+        r["plan"] = dict(trigger=round(trig, 2), sl=round(sl, 2), t1=round(trig + d * 1.5 * R, 2), t2=round(trig + d * 2.5 * R, 2),
+                         ta=(f"5-min close {trig:,.2f} " + ("மேலே" if d > 0 else "கீழே") + f" → {r['side']} வாங்கு · SL {sl:,.2f} · "
+                             f"T1 {trig + d * 1.5 * R:,.2f}"))
+
+
+def breakouts(engine, per, now, vx_min=2.0):
+    """Strong-volume BREAKOUT / BREAKDOWN of today's range on a completed 5-min candle (last 15 min)."""
+    out = []
+    for sym, x in per.items():
+        if x.get("error") or not x.get("fresh"):
+            continue
+        tape, bars = x["tape"], x.get("bars") or []
+        if len(bars) < 7:
+            continue
+        for i in range(len(bars) - 1, max(5, len(bars) - 4), -1):
+            b, prev = bars[i], bars[:i]
+            if now - (b.start + 300) > 900:
+                break
+            med = statistics.median([a.total for a in prev[-20:]]) or 0
+            if not med or not b.total:
+                continue
+            vx, dp = b.total / med, 100 * b.delta / b.total
+            hi, lo = max(a.h for a in prev), min(a.l for a in prev)
+            kind = "BREAKOUT" if b.c > hi and dp > 10 else "BREAKDOWN" if b.c < lo and dp < -10 else None
+            if kind and vx >= vx_min:
+                up = kind == "BREAKOUT"
+                out.append(dict(symbol=sym, kind=kind, side="CE" if up else "PE", t=b.start, price=b.c, level=hi if up else lo,
+                                vx=round(vx, 1), dp=round(dp, 1),
+                                ta=f"⚡ STRONG VOLUME {'BREAKOUT ▲' if up else 'BREAKDOWN ▼'} {sym} {b.c:,.2f} — இன்றைய "
+                                   f"{'high' if up else 'low'} {(hi if up else lo):,.2f} உடைந்தது · volume {vx:.1f}× · delta {dp:+.0f}%"))
+                break
+    out.sort(key=lambda z: (-z["t"], -z["vx"]))
+    return out[:8]

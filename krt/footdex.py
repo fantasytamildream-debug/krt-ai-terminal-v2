@@ -642,16 +642,49 @@ class Engine:
         self.universe = {}
         self.oi = {}
         for r in self.log.pending():
-            r.update(status="UNRESOLVED" if r.get("entered") else "EXPIRED", reason="Restart gap")
-            self.log.save(r,r["status"],now or time.time())
+            if r.get("entered"):
+                self._resolve(r, now or time.time(), "Restart gap")
+            else:
+                r.update(status="EXPIRED", reason="Restart gap")
+                self.log.save(r,r["status"],now or time.time())
         self.history = self.log.rows(self.today)
+        self._fix_unresolved(now or time.time())
+
+    def _resolve(self, r, ts, why):
+        """v252: a PAPER trade whose option data stopped is closed at its last marked value
+        (or at the full planned risk when no mark exists — worst case, counted in the daily loss).
+        Before v252 it stayed UNRESOLVED and blocked every entry for the rest of the day."""
+        mark = r.get("mark")
+        net = price(mark) if mark is not None else -price(r.get("risk") or self.cfg.risk)
+        lot = r.get("lot") or 1
+        ex = r.get("entry", 0) + (net + (r.get("fees") or 0)) / lot if r.get("entry") is not None else None
+        r.update(status="CLOSED", reason=why + " — paper closed at last quote (estimate)" if mark is not None else why + " — counted as full risk loss",
+                 exited=ts, exit=None if ex is None else round(ex, 2), net=net, estimated_exit=True,
+                 result="WIN" if net > 0 else "LOSS" if net < 0 else "FLAT")
+        self.log.save(r, "EXIT", ts)
+
+    def _opt_gap(self, r, now):
+        """v252: real gap = Angel feed silent > 30 s, or this option had no quote for 10 min."""
+        rx = self.lat.get("last_rx")
+        if rx is not None and now - rx > self.cfg.gap:
+            return True
+        return now - r["quote_t"] > max(self.cfg.gap, 600 if rx is not None else self.cfg.gap)
+
+    def _fix_unresolved(self, ts):
+        for r in self.history:
+            if r.get("status") == "UNRESOLVED":
+                self._resolve(r, r.get("ended") or ts, str(r.get("reason") or "Data gap"))
 
     def cancel(self, reason, ts):
         r = self.live
         if r:
-            r.update(status="UNRESOLVED" if r.get("entered") else "EXPIRED", reason=reason, ended=ts)
-            self.log.save(r,r["status"],ts)
-            self._note(r,r["status"])
+            if r.get("entered"):
+                self._resolve(r, ts, reason)
+                self._note(r, "EXIT")
+            else:
+                r.update(status="EXPIRED", reason=reason, ended=ts)
+                self.log.save(r,r["status"],ts)
+                self._note(r,r["status"])
             self.live = None
 
     def _note(self, r, event):
@@ -741,8 +774,9 @@ class Engine:
 
     def disconnect(self, now):
         with self.lock:
-            self.cancel("Feed interruption",now)
-            for tape in self.tapes.values():
+            if self.live and not self.live.get("entered"):
+                self.cancel("Feed interruption",now)   # v252: an entered paper trade survives a quick reconnect;
+            for tape in self.tapes.values():            # expire() closes it if data stays away > 30 s
                 tape.current.bad = True
                 self.log.profile(tape)
             self.quotes.clear()
@@ -758,13 +792,14 @@ class Engine:
                     self.cancel("No executable closing quote",now)
                 elif r["status"]=="CONFIRMED" and now >= r["until"]:
                     self.cancel("Trigger timed out",now)
-                elif now-r["quote_t"] > self.cfg.gap:
+                elif self._opt_gap(r, now):
                     self.cancel("Option data gap",now)
             if day(now) != self.today:
                 for tape in self.tapes.values():
                     self.log.profile(tape)
                 self.today = day(now)
                 self.history = self.log.rows(self.today)
+                self._fix_unresolved(now)
                 self.quotes.clear()
                 self.samples.clear()
                 self.tapes.clear()
@@ -864,8 +899,7 @@ class Engine:
         r, cfg = self.live, self.cfg
         if not r or (r["exchange"],r["token"]) != (c.exchange,c.token) or q.t <= r["created"]:
             return
-        if q.t-r["quote_t"] > cfg.gap:
-            return self.cancel("Option data gap",q.t)
+        # v252: a quiet option (no quote change for 30 s) is not a gap — the new quote is valid; keep managing.
         if not q.book():
             return
         r.update(quote_t=q.t, ltp=q.ltp)

@@ -43,8 +43,13 @@ def test_disconnect_cancels_pending_and_keeps_profile():
     tape = e.tapes["NIFTY"]; n = len(tape.minutes)
     was = e.live["status"]
     e.disconnect(now)
-    assert e.ws == "RECONNECTING" and e.live is None and e.tapes["NIFTY"] is tape and len(tape.minutes) == n
-    assert e.history[0]["status"] == ("UNRESOLVED" if was == "ACTIVE" else "EXPIRED")
+    assert e.ws == "RECONNECTING" and e.tapes["NIFTY"] is tape and len(tape.minutes) == n
+    if was == "ACTIVE":                       # v252: entered trade stays; closed at last mark only if data stays away
+        assert e.live and e.live["status"] == "ACTIVE"
+        e.expire(now + 40)
+        assert e.live is None and e.history[0]["status"] == "CLOSED" and e.history[0]["estimated_exit"]
+    else:
+        assert e.live is None and e.history[0]["status"] == "EXPIRED"
 
 
 def test_stale_data_blocks_entry_and_shows_delay():
