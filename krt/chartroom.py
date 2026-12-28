@@ -374,6 +374,31 @@ def smart_entry(a, st, lq, mtf, cdl, fib, px, atr, vol_x):
             "grade": "A" if score >= 75 else "B" if score >= 55 else "C"}
 
 
+def fdx_df(sym, now=None, mins=5):
+    """5-min OHLCV built from FOOTDEX's own live futures ticks (today). Used when Angel getCandleData is rate-limited,
+    so Chart Room (Fibonacci / golden zone / patterns) still draws. Futures price ≈ spot (small basis)."""
+    try:
+        from krt import footdex as F
+        eng = getattr(F, "_ENGINE", None)
+        tape = eng.tapes.get(str(sym).upper()) if eng else None
+        if tape is None:
+            return None
+        rows = [a for a in list(tape.minutes) if a.c is not None and a.total is not None]
+        if len(rows) < 30:
+            return None
+        idx = pd.to_datetime([a.start + 19800 for a in rows], unit="s")
+        d = pd.DataFrame({"open": [a.o for a in rows], "high": [a.h for a in rows], "low": [a.l for a in rows],
+                          "close": [a.c for a in rows], "volume": [float(a.total) for a in rows]}, index=idx)
+        d = d.resample(f"{mins}min", label="left", closed="left").agg(
+            {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}).dropna()
+        if now is not None:
+            nn = pd.Timestamp(now).tz_localize(None) if getattr(pd.Timestamp(now), "tz", None) else pd.Timestamp(now)
+            d = d[d.index + pd.Timedelta(minutes=mins) <= nn]
+        return d if len(d) else None
+    except Exception:
+        return None
+
+
 def _underlying(inst, c):
     s = c["symbol"]
     if s in INDEX_SPOT:
@@ -570,11 +595,13 @@ def run_once(ag, inst, store, now, extra=None, indices=None):
         if not u:
             continue
         try:
-            df = ag.candles(u[0], u[1], "FIVE_MINUTE", now - pd.Timedelta(days=4), now)
+            df = None if getattr(ag, "paused", lambda *_: False)("candle") else ag.candles(u[0], u[1], "FIVE_MINUTE", now - pd.Timedelta(days=4), now)
             df = df[df.index + pd.Timedelta(minutes=5) <= now] if df is not None and not df.empty else df
         except Exception as e:
             STATE["err"] = str(e)[:120]
-            continue
+            df = None
+        if df is None or len(df) < 30:                    # v253: Angel candle limit busy → FOOTDEX live futures ticks (5-min)
+            df = fdx_df(c["symbol"], now)
         if df is None or len(df) < 30:
             continue
         a = analyse(df)

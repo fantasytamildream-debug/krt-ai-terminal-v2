@@ -903,7 +903,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v252"
+APP_VERSION = "v253"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -3048,6 +3048,10 @@ def fa_stock(sym, R=None, df=None, option=True):
     s = R["stocks"][sym]
     if df is None:
         df, _ = hist_daily(sym)
+    if df is None or len(df) < 60:                     # v253: Angel candle lane busy / new listing → clear message, not a TypeError
+        return {"ok": False, "msg": f"{sym}: daily candles இப்போ Angel-இலிருந்து கிடைக்கல (market நேரத்தில் candle limit busy / புதிய stock). "
+                                    "Card-ல் உள்ள plan சரியானது — விவரம் சில நிமிஷம் கழித்து அல்லது 15:45-க்கு பிறகு திறக்கும்.",
+                "stock": _fa_row(s), "live": _fa_live(sym)}
     d = FAm.frame(df)
     tail = d.iloc[-500:]
     bars = [[str(i.date()), round(float(r.open), 2), round(float(r.high), 2), round(float(r.low), 2), round(float(r.close), 2), float(r.volume)]
@@ -3075,9 +3079,9 @@ def fa_stock(sym, R=None, df=None, option=True):
     lp_ = _fa_live(sym) or _fa_quote_fill([sym]).get(sym)
     if lp_:
         lp_["st"] = _fa_live_state(s, lp_)
-    return {"ok": True, "live": lp_, "stock": _fa_row(s), "trend": FAm.trendlines(d), "strike": strike, "story": st_, "smc": sm_, "monitor": FAm.monitor(d, st_, sm_), "acc_parts": s["acc_parts"], "projection": FAm.projection(d),
-            "match": FAm.match(s.get("vec"), [x for x in R["lib"] if x[0] != sym]),
-            "bt_today": {k: R["bt"].get(k) for k in list(s["recent"])}, "bars": bars, "res": lv[0], "sup": lv[1],
+    return {"ok": True, "live": lp_, "stock": _fa_row(s), "trend": FAm.trendlines(d), "strike": strike, "story": st_, "smc": sm_, "monitor": FAm.monitor(d, st_, sm_), "acc_parts": s.get("acc_parts"), "projection": FAm.projection(d),
+            "match": FAm.match(s.get("vec"), [x for x in (R.get("lib") or []) if x[0] != sym]),
+            "bt_today": {k: (R.get("bt") or {}).get(k) for k in list(s.get("recent") or {})}, "bars": bars, "res": lv[0], "sup": lv[1],
             "ema": {"ema20": [round(float(x), 2) for x in tail["ema20"]], "ema50": [round(float(x), 2) for x in tail["ema50"]]},
             "marks": [[str(i.date()), k] for k in (s.get("proven_recent") or list(s["recent"]))[:2] for i in [pd.Timestamp(s["recent"].get(k, s["date"]))]]}
 
@@ -9388,6 +9392,23 @@ def strike_watch_loop():
         time.sleep(300)
 
 
+MCX_NAMES = {"GOLD", "GOLDM", "GOLDPETAL", "SILVER", "SILVERM", "SILVERMIC", "CRUDEOIL", "CRUDEOILM", "NATURALGAS", "NATGASMINI",
+             "COPPER", "ZINC", "ALUMINIUM", "LEAD", "NICKEL", "MENTHAOIL", "COTTON"}
+
+
+def is_mcx_alert(r):
+    return bool(r.get("mcx")) or str(r.get("exch") or "").upper() == "MCX" or str(r.get("symbol") or "").upper() in MCX_NAMES
+
+
+def alert_session_filter(rows, now=None):
+    """v253 user rule: 09:15–15:30 → only Indian market (NSE/BSE indices, stocks, stock options) alerts;
+    after 15:30 → only commodity (MCX) alerts. Weekends / before 09:15 → MCX only."""
+    t = now or now_ist()
+    hm = t.hour * 60 + t.minute
+    nse = t.weekday() < 5 and 9 * 60 + 15 <= hm < 15 * 60 + 30
+    return [r for r in rows if (not is_mcx_alert(r)) == nse]
+
+
 def candles_api(sym, tf):
     """📈 Chart Room multi-timeframe: 1 / 5 / 15 min candles (30 sec cache)."""
     from krt.instruments import INDEX_SPOT, load as load_inst
@@ -9408,7 +9429,11 @@ def candles_api(sym, tf):
           "D": "ONE_DAY", "W": "ONE_DAY"}.get(tf, "FIVE_MINUTE")
     t = now_ist()
     days = {"ONE_MINUTE": 2, "THREE_MINUTE": 3, "FIVE_MINUTE": 4, "FIFTEEN_MINUTE": 10, "THIRTY_MINUTE": 15, "ONE_HOUR": 30, "ONE_DAY": 900 if tf == "W" else 250}[iv]
-    df = get_angel().candles(ex, tok, iv, t - pd.Timedelta(days=days), t)
+    ag_ = get_angel()
+    df = None if getattr(ag_, "paused", lambda *_: False)("candle") else ag_.candles(ex, tok, iv, t - pd.Timedelta(days=days), t)
+    if (df is None or df.empty) and tf in ("1", "3", "5", "15", "30", "60"):      # v253: Angel candle limit busy → FOOTDEX live ticks
+        from krt.chartroom import fdx_df
+        df = fdx_df(sym, None, int(tf))
     if df is None or df.empty:
         return None
     if tf == "W":                                            # weekly = real daily bars resampled (Mon–Fri)
@@ -11549,6 +11574,7 @@ class H(BaseHTTPRequestHandler):
                               "price": r.get("now") or r.get("price")} for r in big_flows(_td)]
                 except Exception:
                     pass
+                _big = alert_session_filter(_big)                    # v253: 09:15–15:30 Indian market only · after 15:30 MCX only
                 from krt import riser as _RS
                 _rise = [{"k": f"{a['id']}|{a['ltp']}", "symbol": a["symbol"], "strike": a.get("strike"), "side": a.get("side"), "chg3m": a.get("chg3m"),
                           "state": a.get("state"), "hidden": a.get("hidden"), "ltp": a.get("ltp"), "time": a.get("time"), "act": a.get("act")}

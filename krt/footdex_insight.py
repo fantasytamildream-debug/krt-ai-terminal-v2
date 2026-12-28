@@ -613,6 +613,14 @@ def build(engine, now, focus="", period="today"):
             fresh = not (engine.delay(tape, now) if hasattr(engine, "delay") else not 0 <= now - tape.latest.t <= cfg.stale)
             pre = prealerts(tape, bars, prof, press, pats, now) if fresh else []
             k5 = tape.current.start // 300
+            k1 = tape.current.start // 60
+            if tape.__dict__.get("_adv_k") != k1:          # v253: advance buy / sell level, once a minute
+                tape._adv_k = k1
+                try:
+                    from krt import footdex_picks as FX
+                    tape._adv = FX.advance(tape, now)
+                except Exception:
+                    tape._adv = None
             if tape.__dict__.get("_inst_k") != k5:          # v251: institution marks, once per 5-min close
                 tape._inst_k = k5
                 try:

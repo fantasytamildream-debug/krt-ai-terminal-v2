@@ -7,6 +7,7 @@ picks(engine, per)   → top 5 CE + top 5 PE setups across every live FOOTDEX sy
 Scores are rule agreement, never a win probability. Paper only.
 """
 import statistics
+import time
 
 from krt import footdex as F
 
@@ -83,10 +84,21 @@ def _pace(tape, bars):
     return round(bars[-1].total / med, 1) if med and bars else None
 
 
+def nse_hours(now):
+    t = time.gmtime(now + 19800)
+    m = t.tm_hour * 60 + t.tm_min
+    return t.tm_wday < 5 and 555 <= m < 930
+
+
+def session_ok(sym, now):
+    """v253 user rule: 09:15–15:30 → Indian market symbols only · after 15:30 / weekends → MCX only."""
+    return (sym in MCX) != nse_hours(now)
+
+
 def picks(engine, per, now, k=5):
     rows, secs = [], {}
     for sym, x in per.items():
-        if x.get("error") or not x.get("fresh"):
+        if x.get("error") or not x.get("fresh") or not session_ok(sym, now):
             continue
         tape, rd, press = x["tape"], x.get("rd") or {}, x.get("press") or {}
         if F.market(now, tape.contract.exchange, engine.cfg) != "OPEN":
@@ -150,7 +162,10 @@ def picks(engine, per, now, k=5):
     key = lambda r: (order[r["tier"]], -r["rank"])
     ce = sorted([r for r in rows if r["side"] == "CE"], key=key)[:k]
     pe = sorted([r for r in rows if r["side"] == "PE"], key=key)[:k]
-    return dict(ce=ce, pe=pe, sectors=board, breakouts=breakouts(engine, per, now), scanned=sum(1 for x in per.values() if x.get("fresh") and not x.get("error")),
+    for r in ce + pe:
+        r["adv"] = per[r["symbol"]]["tape"].__dict__.get("_adv")
+    return dict(ce=ce, pe=pe, sectors=board, breakouts=breakouts(engine, per, now), mood=market_mood(engine, per, now),
+                advance=[a for a in (x["tape"].__dict__.get("_adv") for s_, x in per.items() if session_ok(s_, now)) if a][:6], scanned=sum(1 for x in per.values() if x.get("fresh") and not x.get("error")),
                 t=now, note="Auto picks = rules agreeing right now (estimated order flow + Angel prices). "
                             "Rank / score ≠ win %. Click = footprint திறக்கும். Paper only.")
 
@@ -222,7 +237,7 @@ def breakouts(engine, per, now, vx_min=2.0):
     """Strong-volume BREAKOUT / BREAKDOWN of today's range on a completed 5-min candle (last 15 min)."""
     out = []
     for sym, x in per.items():
-        if x.get("error") or not x.get("fresh"):
+        if x.get("error") or not x.get("fresh") or not session_ok(sym, now):
             continue
         tape, bars = x["tape"], x.get("bars") or []
         if len(bars) < 7:
@@ -246,3 +261,89 @@ def breakouts(engine, per, now, vx_min=2.0):
                 break
     out.sort(key=lambda z: (-z["t"], -z["vx"]))
     return out[:8]
+
+
+def advance(tape, now):
+    """v253 ADVANCE BUY / SELL level — big players absorbing BEFORE the move: the last 6 completed minutes trade in a tight
+    range (≤ 0.6 × 5-min ATR) while cumulative delta is strongly one-sided (≥ 2.5 × median |1-min delta| and ≥ 20 % of the
+    volume) and price has NOT yet broken the last hour's high (low). Level = range high (low) + 1 tick; zone = the range.
+    ESTIMATED order flow — a level to watch, not an order."""
+    from krt import footdex_pro as FP
+    m = [a for a in list(tape.minutes)[-36:] if a.c is not None and not a.bad]
+    b5 = FP.five(tape, 20)
+    if len(m) < 18 or len(b5) < 13:
+        return None
+    w6 = m[-6:]
+    hi, lo = max(a.h for a in w6), min(a.l for a in w6)
+    trs = [max(b.h - b.l, abs(b.h - a.c), abs(b.l - a.c)) for a, b in zip(b5[-15:-1], b5[-14:])]
+    atr = sum(trs) / len(trs) if trs else 0
+    med = statistics.median([abs(a.delta) for a in m[:-6]]) or 0
+    cd, vol = sum(a.delta for a in w6), sum(a.total for a in w6) or 1
+    if not atr or not med or hi - lo > .6 * atr or abs(cd) < 2.5 * med or abs(cd) < .2 * vol:
+        return None
+    d = 1 if cd > 0 else -1
+    hh, ll = max(b.h for b in b5[-12:]), min(b.l for b in b5[-12:])
+    ltp, w = tape.latest.ltp, tape.width
+    if (d > 0 and ltp > hh) or (d < 0 and ltp < ll):
+        return None                                        # already broke out — not "advance" any more
+    ev = [e for e in tape.__dict__.get("edge_events", []) if e["kind"] == ("BIG BUYERS" if d > 0 else "BIG SELLERS") and now - e["t"] <= 900]
+    trig = round((hi + w) if d > 0 else (lo - w), 2)
+    sl = round((lo - w) if d > 0 else (hi + w), 2)
+    up = d > 0
+    return dict(symbol=tape.contract.symbol, side="CE" if up else "PE", kind="ADVANCE BUY" if up else "ADVANCE SELL", t=w6[-1].start,
+                zone=[round(lo, 2), round(hi, 2)], trigger=trig, sl=sl, cd=round(cd), share=round(100 * cd / vol), bursts=len(ev),
+                ta=(f"🟠 {'ADVANCE BUY' if up else 'ADVANCE SELL'} {tape.contract.symbol}: கடைசி 6 நிமிஷம் விலை {lo:g}–{hi:g}-க்குள் "
+                    f"நிற்கிறது, ஆனால் {'buyers' if up else 'sellers'} delta {cd:+.0f} ({100 * cd / vol:+.0f}% volume)"
+                    + (f" · 🐋 burst ×{len(ev)}" if ev else "") + f" — பெரிய player முன்கூட்டியே {'வாங்குகிறார்' if up else 'விற்கிறார்'}. "
+                    f"Zone {lo:g}–{hi:g} · {trig:g} {'மேலே' if up else 'கீழே'} போனால் move தொடங்கும் · SL {sl:g}. (estimated, paper)"))
+
+
+MOODS = {
+    "EUPHORIA": ("🤩", "#22c55e", "மிக மகிழ்ச்சி — எல்லாம் ஏறுது. Late entry ஆபத்து; pullback-ல் மட்டும் CE."),
+    "HAPPY": ("😊", "#4ade80", "மகிழ்ச்சி — buyers முன்னிலை. CE setups-க்கு ஆதரவு; dips-ல் வாங்கலாம்."),
+    "CONFUSED": ("😕", "#eab308", "குழப்பம் — signals ஒன்றுக்கொன்று எதிர். Range trade / காத்திரு; size குறை."),
+    "FEAR": ("😨", "#f97316", "பயம் — sellers முன்னிலை. PE setups-க்கு ஆதரவு; CE-ல் கவனம்."),
+    "PANIC": ("😱", "#ef4444", "பீதி / crash — வேகமான விற்பனை. PE மட்டும்; CE வேண்டாம். SL கண்டிப்பா."),
+}
+
+
+def market_mood(engine, per, now):
+    """v253 Market Mood from live FOOTDEX data: index move, breadth (up vs down symbols), buyers % (last 5 min),
+    institution STRONG BUY vs SELL (30 min). Indian market 09:15–15:30, MCX after."""
+    nse = nse_hours(now)
+    rows = [(s, x) for s, x in per.items() if not x.get("error") and x.get("fresh") and session_ok(s, now)]
+    if not rows:
+        return None
+    chg = {}
+    for s, x in rows:
+        t = x["tape"]
+        o = next((a.o for a in t.minutes if a.o), None) or t.latest.ltp
+        chg[s] = (t.latest.ltp / o - 1) * 100 if o else 0
+    lead = [s for s in (("NIFTY", "BANKNIFTY", "SENSEX") if nse else ("CRUDEOIL", "GOLD", "SILVER")) if s in chg]
+    idx = statistics.mean([chg[s] for s in lead]) if lead else statistics.mean(chg.values())
+    up = sum(1 for v in chg.values() if v > .05)
+    dn = sum(1 for v in chg.values() if v < -.05)
+    br = round(100 * up / max(1, up + dn))
+    bps = [x["press"].get("buy_pct") for s, x in rows if (x.get("press") or {}).get("buy_pct") is not None]
+    bp = round(statistics.mean(bps), 1) if bps else 50
+    ib = sum(1 for s, x in rows for i in x["tape"].__dict__.get("_inst", []) if now - i["t"] <= 1800 and i["side"] == "CE")
+    isl = sum(1 for s, x in rows for i in x["tape"].__dict__.get("_inst", []) if now - i["t"] <= 1800 and i["side"] == "PE")
+    votes = (1 if idx > .15 else -1 if idx < -.15 else 0) + (1 if br >= 60 else -1 if br <= 40 else 0) + \
+            (1 if bp >= 55 else -1 if bp <= 45 else 0) + (1 if ib > isl + 1 else -1 if isl > ib + 1 else 0)
+    if idx <= -.8 or (br <= 20 and isl >= 3) or (idx <= -.5 and votes <= -3):
+        k = "PANIC"
+    elif idx >= .8 and br >= 80:
+        k = "EUPHORIA"
+    elif votes >= 2:
+        k = "HAPPY"
+    elif votes <= -2:
+        k = "FEAR"
+    else:
+        k = "CONFUSED"
+    em, col, ta = MOODS[k]
+    parts = [dict(k=("Index " + "/".join(lead)) if lead else "Average", v=f"{idx:+.2f}%", ok=idx > .15, bad=idx < -.15),
+             dict(k="Breadth", v=f"{up}↑ / {dn}↓ ({br}%)", ok=br >= 60, bad=br <= 40),
+             dict(k="Buyers (5 min)", v=f"{bp}%", ok=bp >= 55, bad=bp <= 45),
+             dict(k="🏦 Institution 30 min", v=f"{ib} buy / {isl} sell", ok=ib > isl + 1, bad=isl > ib + 1)]
+    return dict(mood=k, emoji=em, color=col, ta=ta, parts=parts, votes=votes, session="NSE" if nse else "MCX", n=len(rows),
+                note="Mood = live rule summary of FOOTDEX symbols (estimated order flow). Not a prediction.")

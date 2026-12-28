@@ -1,0 +1,28 @@
+KRT v253 — 28 Dec 13:18 requests
+FOOTDEX
+- Auto picks: 🔥 BEST CE → lights blink + "🎰 JACKPOT CE" banner + sound + green page flash;
+  BEST PE → "🚨 CRASH PE" banner + sound + red flash. 📝 Paper button moved to the right side of each row.
+- Sector circles → compact bars (buyers % bar + today %).
+- 😊 Market Mood: EUPHORIA / HAPPY / CONFUSED / FEAR / PANIC from index move, breadth, buyers %, institution buy/sell.
+- 🟠 ADVANCE BUY / SELL level: tight 6-min range + strongly one-sided delta before the breakout (estimated) →
+  zone, trigger, SL; orange blinking line on the chart; alert.
+- NO TRADE card → "⏸ காத்திரு": clear lock reason (SL cooldown with live countdown / daily loss / trade cap),
+  remaining risk, "🧭 அடுத்து என்ன செய்யணும்" (both break lines with T1–T3 + history %), mood, other good setups.
+  Setup quality line shows the lock in Tamil.
+- Alerts: every alert has a "👉 meaning" line; "மற்ற symbols" table with time · LTP · BUYERS/SELLERS அதிகம்.
+- Signal history: summary (trades, wins/losses, win %, net) + per trade time in/out, duration, R multiple, why it
+  closed, 💡 lesson.
+- Chart: ⭐ key lines blink; after a confirmed break an indication board "🚀 மேலே போகிறது / 🔻 கீழே போகிறது"
+  with T1/T2/T3 + "போக வாய்ப்பு %" = how often the same kind of break reached 1R/2R/3R before −1R in ~20 days of
+  Angel 5-min history (n shown; "–" when history is not available yet). Institution candles blink purple (buy) /
+  pink (sell). New timeframes 1h and 1D. 30m/1h candles now start at 09:15 like Angel (MCX 09:00).
+- Angel chart candles cached 2–30 min (was 15 s → used up the candle quota) + last good candles reused.
+OTHER TABS
+- Alerts rule: 09:15–15:30 only Indian market (NSE/BSE) alerts; MCX crash/surge alerts only after 15:30.
+- Chart Room: when the Angel candle limit is busy, charts (Fibonacci / golden zone) are built from FOOTDEX live
+  futures ticks instead of staying "chart queue"; Chart Room search uses the same fallback.
+- F&O Advanced: "TypeError 'NoneType' object is not subscriptable" → clear message when daily candles are not available.
+- 📐 Patterns tab now next to FOOTDEX.
+- Rising cards: ★ stars, confidence bar, chips (🐋 Institution ↑↑ HIGH, Volume HIGH/LOW ×, Buyers/Sellers side,
+  Moving now, Market OK, Sector OK).
+% / score / stars = past frequency / rule agreement, NOT a promise or win %. Paper only. Upload outside market hours.

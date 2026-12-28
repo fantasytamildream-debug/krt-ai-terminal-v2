@@ -151,8 +151,12 @@ def guide(engine, sym, now=None):
                 "நடுவில் இருக்கும்வரை trade வேண்டாம்.")
     flow_ta = (f"கடைசி 5 நிமிஷம்: buyers {100 * bp / cls:.0f}% / sellers {100 * sp / cls:.0f}% · delta {'+' if b.delta >= 0 else '−'}{_k(b.delta)} → "
                + {"BUYERS": "வாங்கும் அழுத்தம்.", "SELLERS": "விற்கும் அழுத்தம்.", "BALANCED": "சமநிலை — காத்திரு."}[flow])
+    try:
+        board = break_board(engine, tape, up_line, dn_line, now)
+    except Exception:
+        board = None
     return dict(ok=True, symbol=sym, ltp=ltp, head=head, flow=flow, flow_ta=flow_ta, messages=msgs[:7], lines=lines, marks=marks,
-                zones=bz + sz, stacks=st, verdict=verdict, t=now,
+                zones=bz + sz, stacks=st, verdict=verdict, t=now, board=board,
                 note="Rule guide from ESTIMATED footprint (Angel snap quote). Lines = conditions, not orders. Paper only.")
 
 
@@ -225,3 +229,49 @@ def ask(engine, sym, q, now=None, _post=None):
                label="🤖 Claude AI read of the FOOTDEX facts — estimated footprint, paper only, not advice")
     AI["last"][sym] = out
     return out
+
+
+def _atr5(bars, n=14):
+    trs = [max(b.h - b.l, abs(b.h - a.c), abs(b.l - a.c)) for a, b in zip(bars[-n - 1:-1], bars[-n:])]
+    return sum(trs) / len(trs) if trs else 0
+
+
+def break_board(engine, tape, up_line, dn_line, now):
+    """v253 indication board: after a CONFIRMED 5-min break → direction + T1/T2/T3 (1R/2R/3R, R = ATR14) with the historical
+    reach % of the same kind of break (footdex_reach). Before a break → both sides' preview at the key lines."""
+    from krt import footdex_pro as FP, footdex_reach as FR
+    bars = FP.five(tape, 30)
+    R = _atr5(bars)
+    if not bars or not R:
+        return None
+    od = FR.odds(engine, tape.contract.symbol, now)
+    ltp = tape.latest.ltp
+
+    def plan(side, base, entry):
+        d = 1 if side == "UP" else -1
+        o = od.get(side) or {}
+        T = []
+        for k in range(3):
+            px = round(entry + d * (k + 1) * R, 2)
+            T.append(dict(k=k + 1, price=px, p=(o.get("p") or [None] * 3)[k], hit=(ltp - px) * d >= 0))
+        return dict(side=side, opt="CE" if d > 0 else "PE", level=round(base, 2), entry=round(entry, 2), sl=round(entry - d * R, 2),
+                    R=round(R, 2), targets=T, n=o.get("n", 0), enough=bool(o.get("enough")), stop=o.get("stop"))
+    ev = [e for e in tape.__dict__.get("edge_events", []) if e["kind"] == "CONFIRMED BREAK" and now - (e["t"] + 300) <= 1800]
+    if ev:
+        e = ev[-1]
+        side = "UP" if e["side"] == "CE" else "DN"
+        P = plan(side, e["price"], e["close"])
+        d = 1 if side == "UP" else -1
+        failed = (ltp - P["sl"]) * d < 0
+        P.update(state="FAILED" if failed else "ACTIVE", t=e["t"], line=e.get("line"),
+                 ta=("❌ Break தோல்வி — விலை SL-க்கு திரும்பியது" if failed else
+                     ("🚀 மேலே போகிறது" if d > 0 else "🔻 கீழே போகிறது") + f" — {e.get('line')} {e['price']:g} உடைந்தது (5-min close {e['close']:g})"))
+        return dict(mode="BREAK", active=P, src=od.get("src"), days=od.get("days"), rule=od.get("rule"),
+                    odds={k: (od.get(k) or {}).get("p") for k in ("UP", "DN")})
+    pre = []
+    if up_line:
+        pre.append(dict(plan("UP", up_line, up_line), ta=f"▲ {up_line:g}-க்கு மேல் 5-min close ஆனால்"))
+    if dn_line:
+        pre.append(dict(plan("DN", dn_line, dn_line), ta=f"▼ {dn_line:g}-க்கு கீழ் 5-min close ஆனால்"))
+    return dict(mode="WAIT", pre=pre, src=od.get("src"), days=od.get("days"), rule=od.get("rule"),
+                odds={k: (od.get(k) or {}).get("p") for k in ("UP", "DN")})

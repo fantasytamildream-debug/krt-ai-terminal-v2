@@ -44,7 +44,16 @@ except Exception:
     pass
 
 GRADE = [(90, "Exceptional setup"), (80, "Strong setup"), (70, "Confirmed setup"), (60, "Watchlist"), (0, "No trade")]
-TF = {"1": 60, "3": 180, "5": 300, "15": 900, "30": 1800}
+TF = {"1": 60, "3": 180, "5": 300, "15": 900, "30": 1800, "60": 3600, "D": 86400}
+
+
+def bucket(start, sec, exch="NFO"):
+    """v253: candle start aligned like Angel's: NSE/BSE sessions from 09:15 IST, MCX from 09:00, daily at IST midnight."""
+    if sec <= 900:
+        return start // sec * sec
+    ist = start + 19800
+    origin = 0 if sec >= 86400 else (32400 if exch == "MCX" else 33300)
+    return start - ((ist - origin) % sec)
 
 
 def grade(score):
@@ -53,13 +62,15 @@ def grade(score):
 
 def _bars(tape, sec, n=120):
     groups = defaultdict(list)
+    ex = getattr(tape.contract, "exchange", "NFO")
     for a in list(tape.minutes) + ([tape.current] if tape.current.c is not None else []):   # v249: + the forming minute
-        groups[a.start // sec * sec].append(a)
+        groups[bucket(a.start, sec, ex)].append(a)
     out = []
     for t in sorted(groups)[-n:]:
         b = F.merge(groups[t])
         if b.c is not None:
-            out.append((t, b, len(groups[t]) == sec // 60 and t + sec <= tape.current.start))
+            full = t + sec <= tape.current.start and (sec >= 3600 or len(groups[t]) == sec // 60)
+            out.append((t, b, full))
     return out
 
 
@@ -120,7 +131,7 @@ def footprint(engine, tape, tf="5", n=40):
     arrows = []
     for r in engine.history:
         if r.get("symbol") == tape.contract.symbol and r.get("bar_t") is not None:
-            arrows.append(dict(t=r["bar_t"] // sec * sec, side=r.get("side"), label=("BUY" if r.get("side") == "CE" else "SELL"),
+            arrows.append(dict(t=bucket(r["bar_t"], sec, getattr(tape.contract, "exchange", "NFO")), side=r.get("side"), label=("BUY" if r.get("side") == "CE" else "SELL"),
                                strong=bool(r.get("strong")), id=r.get("id"), level=r.get("break_level"), state=r.get("break_state")))
     return dict(symbol=tape.contract.symbol, contract=tape.contract.contract, tf=str(tf), width=w, candles=out,
                 profile=[[F.price(k * w), v] for k, v in sorted(hist.items())], vp=vp, arrows=arrows,
@@ -639,6 +650,10 @@ def build(engine, now, sym, ins):
     out.update(contract=tape.contract.contract, exchange=tape.contract.exchange, ltp=tape.latest.ltp, data_age=round(age, 1),
                session=sess, width=tape.width)
     _dl = engine.delay(tape, now) if hasattr(engine, "delay") else ("late" if age > engine.cfg.entry_stale else "")
+    try:
+        out["block_info"] = engine.block_info(now)
+    except Exception:
+        out["block_info"] = None
     out.update(data_delay=sess in ("OPEN", "MANAGE") and bool(_dl), delay_why=_dl,
                feed_age=round(now - engine.lat["last_rx"], 1) if getattr(engine, "lat", {}).get("last_rx") else None,
                quiet=sess in ("OPEN", "MANAGE") and not _dl and age > engine.cfg.entry_stale)
@@ -704,8 +719,11 @@ def fut_plan(tape, side, brk, inval, nodes, opt=None, now=None):
 
 
 # ───────────────────────── Angel One candles for the FOOTDEX futures contract ─────────────────────────
-AIV = {"1": ("ONE_MINUTE", 1), "3": ("THREE_MINUTE", 2), "5": ("FIVE_MINUTE", 3), "15": ("FIFTEEN_MINUTE", 7), "30": ("THIRTY_MINUTE", 12)}
+AIV = {"1": ("ONE_MINUTE", 1), "3": ("THREE_MINUTE", 2), "5": ("FIVE_MINUTE", 3), "15": ("FIFTEEN_MINUTE", 7), "30": ("THIRTY_MINUTE", 12),
+       "60": ("ONE_HOUR", 30), "D": ("ONE_DAY", 400)}
 _CH = {}
+_CH_GOOD = {}          # v253: last successful Angel rows per (sym, tf) — reused when the candle lane is busy
+_CH_TTL = {"1": 60, "3": 90, "5": 120, "15": 300, "30": 300, "60": 600, "D": 1800}
 
 
 def fut_contract(engine, sym):
@@ -731,7 +749,7 @@ def angel_chart(engine, sym, tf="5", now=None):
     key = (sym, tf)
     hit = _CH.get(key)
     base = None
-    if hit and now - hit[0] < 15:
+    if hit and now - hit[0] < (_CH_TTL.get(tf, 120) if hit[1].get("rows") else 45):   # v253: was 15 s → burned the Angel candle quota
         base = hit[1]
     fc = fut_contract(engine, sym)
     if not fc:
@@ -749,18 +767,22 @@ def angel_chart(engine, sym, tf="5", now=None):
                 for ix, r in df.tail(400).iterrows():
                     t = int(pd.Timestamp(ix).tz_localize("UTC").timestamp())      # IST wall clock shown as-is on the chart
                     rows.append([t, float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), float(r.get("volume") or 0)])
+        if rows:
+            _CH_GOOD[key] = (now, rows)
+        elif key in _CH_GOOD and now - _CH_GOOD[key][0] < 6 * 3600:          # candle lane busy → last good Angel rows + live ticks
+            rows, src = [list(x) for x in _CH_GOOD[key][1]], "Angel One candles (cached %d min ago)" % ((now - _CH_GOOD[key][0]) // 60)
         base = dict(rows=rows, src=src if rows else None)
         _CH[key] = (now, base)
     rows = [list(x) for x in base["rows"]]
     tape = engine.tapes.get(sym)
     live = False
     tick_only = not rows and tape is not None
+    sec = TF[tf]
     if tick_only:                                  # Angel candles unavailable → the session built from FOOTDEX ticks
-        for t, b, full in _bars(tape, int(tf) * 60, 120):
+        for t, b, full in _bars(tape, sec, 120):
             rows.append([int(t + 19800), b.o, b.h, b.l, b.c, b.total])
     if tape and tape.current.c is not None and now - tape.latest.t <= 60:
-        sec = int(tf) * 60
-        t0 = tape.current.start // sec * sec
+        t0 = bucket(tape.current.start, sec, getattr(tape.contract, "exchange", "NFO"))
         dev = [a for a in tape.minutes if a.start >= t0 and a.c is not None] + [tape.current]
         b = F.merge(dev)
         if b.c is not None:
@@ -768,6 +790,9 @@ def angel_chart(engine, sym, tf="5", now=None):
             if rows and rows[-1][0] == T:
                 r = rows[-1]
                 rows[-1] = [T, r[1], max(r[2], b.h), min(r[3], b.l), b.c, r[5]]
+            elif rows and rows[-1][0] < T < rows[-1][0] + sec:              # Angel bar boundary differs → extend it
+                r = rows[-1]
+                rows[-1] = [r[0], r[1], max(r[2], b.h), min(r[3], b.l), b.c, r[5]]
             elif not rows or T > rows[-1][0]:
                 rows.append([T, b.o, b.h, b.l, b.c, b.total])
             live = True
@@ -780,7 +805,6 @@ def angel_chart(engine, sym, tf="5", now=None):
     marks = []
     for r in engine.history:
         if r.get("symbol") == sym and r.get("bar_t"):
-            sec = int(tf) * 60
-            marks.append(dict(t=int(r["bar_t"] // sec * sec + 19800), side=r.get("side"), strong=bool(r.get("strong")), id=r.get("id")))
+            marks.append(dict(t=int(bucket(r["bar_t"], sec, getattr(fc, "get", lambda *_: "NFO")("exch")) + 19800), side=r.get("side"), strong=bool(r.get("strong")), id=r.get("id")))
     return dict(ok=True, symbol=sym, tf=tf, contract=fc, candles=rows, source=base_src, marks=marks,
                 note="Times are IST. Candles from Angel One getCandleData for " + fc["contract"] + ".")

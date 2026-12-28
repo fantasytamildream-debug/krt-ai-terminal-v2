@@ -675,6 +675,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
     <button role="tab" data-p="cl" aria-selected="false">📢 Calls <span id="clCount"></span></button>
     <button role="tab" data-p="pt">📝 Paper Trade</button>
     <button role="tab" data-p="footdex">🦶 FOOTDEX Volume Profile</button>
+    <button role="tab" data-p="pat">📐 Patterns</button>
     <a href="#risingTop" style="color:#4ade80;white-space:nowrap;padding:10px 12px;text-decoration:none;font-weight:700" onclick="rnRefresh();rnFetch()">↑ Rising Now</a>
     <button role="tab" data-p="tri">🔱 AI Triple Market Alpha</button>
     <button role="tab" data-p="cc" aria-selected="true">🏛 Command Center</button>
@@ -688,7 +689,6 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
     <button role="tab" data-p="mm">👑 Money Machine</button>
     <button role="tab" data-p="gm">💥 Gamma Blast</button>
     <button role="tab" data-p="hd">📦 Holding</button>
-    <button role="tab" data-p="pat">📐 Patterns</button>
     <button role="tab" data-p="spw">🕸 Spider Web</button>
 <button role="tab" data-p="mn">👑 Jackpot Mannan <span id="mnCount"></span></button>
     <button role="tab" data-p="gk">👑 Goki Mannan</button>
@@ -5725,6 +5725,11 @@ function rnAdaptive(D){
     </section>`;
 }
 let RN_EVENTS=new Map(), RN_MARKET_BELL=true;
+/* v253 user rule: 09:15–15:30 IST → Indian market alerts only · after 15:30 (and weekends) → MCX alerts only */
+const MCXN=new Set(["GOLD","GOLDM","GOLDPETAL","SILVER","SILVERM","SILVERMIC","CRUDEOIL","CRUDEOILM","NATURALGAS","NATGASMINI","COPPER","ZINC","ALUMINIUM","LEAD","NICKEL","MENTHAOIL","COTTON"]);
+function nseHrs(){ const t=new Date(Date.now()+(330+new Date().getTimezoneOffset())*60000), m=t.getHours()*60+t.getMinutes(), d=t.getDay(); return d>0&&d<6&&m>=555&&m<930; }
+function isMcxA(x){ return !!(x&&(x.mcx||String(x.exch||"").toUpperCase()==="MCX"||MCXN.has(String(x.symbol||"").toUpperCase()))); }
+function alertOK(x){ return isMcxA(x)!==nseHrs(); }
 try{ RN_MARKET_BELL=localStorage.getItem("krt_mkt_bell")!=="0" }catch(e){}
 function rnSoundToggle(){
   RN_MARKET_BELL=!RN_MARKET_BELL;
@@ -5740,10 +5745,10 @@ function rnAlert(D){
     RN_EVENTS.set(key,now);
   };
   for(const e of D.events||[]){
-    if(e?.id&&e.symbol&&["CRASH","SURGE"].includes(e.kind)) add(e.id,e.symbol+" "+e.kind+" WATCH");
+    if(e?.id&&e.symbol&&["CRASH","SURGE"].includes(e.kind)&&alertOK(e)) add(e.id,e.symbol+" "+e.kind+" WATCH");
   }
   for(const r of [...(D.live||[]),...(D.mcx?.watch||[])]){
-    if(r.token&&r.exch==="MCX"&&r.chg3m>=3) add("M"+r.token,r.symbol+" "+r.side+" premium WATCH");
+    if(r.token&&r.exch==="MCX"&&r.chg3m>=3&&!nseHrs()) add("M"+r.token,r.symbol+" "+r.side+" premium WATCH");
   }
   if(D.radar?.level==="ALERT") add("IDX"+D.radar.side,"Index "+D.radar.side+" WATCH");
   const danger=batch.some(msg=>msg.includes(" CRASH "));
@@ -5904,7 +5909,23 @@ function rnMoves(v,RMT,all=rnAll(v)){
       }
       const x=o.top, up=x.side!=="PE", tc=x.tier==="FIRE"?" fire":x.tier==="WEAK"?" soft":"", cls="rmove"+(up?"":" dn")+tc+(x.tier==="FIRE"&&up?" jk":"");
       const lab=`<span class="rmlab${up?(x.tier==="FIRE"?" jk":""):" dn"}">${x.tier==="FIRE"?fire+fire+fire+" ":""}${x.kind==="EARLY"?"🐋 INSTITUTION ENTRY":up?"🎰 JACKPOT SETUP":"🚨 CRASH SETUP"} · ${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)} · ${esc(x.segment||x.exch)} · ${esc(String(x.src||"").slice(0,60))}${x.hw?" · 🏅 high-win":""} <b class="jkq">${x.q}/10 · ${x.conf}</b>${x.mom?` · moving +${x.mom}%/3m`:""}</span>${x.warn?`<span class="rmlab off">${esc(x.warn)}</span>`:""}`;
-      return `<div class="${cls}" style="border-radius:12px;padding:4px;margin-top:6px">${lab}${bestCard(rnTopCard(x))}</div>`; })).join("")}</div>`; }
+      return `<div class="${cls}" style="border-radius:12px;padding:4px;margin-top:6px">${lab}${rnChips(x)}${bestCard(rnTopCard(x))}</div>`; })).join("")}</div>`; }
+/* v253: institution / volume / buyers / momentum chips + ⭐ stars + confidence bar on every Rising card */
+function rnChips(x){ const txt=String(x.src||"")+" "+((x.parts||[]).map(p=>p[2]).join(" ")), vm=(txt.match(/vol(?:ume)?\s*([0-9.]+)\s*×/i)||[])[1], v=vm?+vm:null;
+  const part=n=>(x.parts||[]).find(p=>p[0]===n), mom=part("Momentum now"), mk=part("Market"), sc=part("Sector");
+  const up=x.side!=="PE", ins=x.kind==="EARLY"||/institution|big player|🐋/i.test(txt);
+  const chip=(t,c,tt)=>`<span title="${esc(tt||"")}" style="display:inline-block;margin:2px 3px 2px 0;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:800;background:${c}22;border:1px solid ${c};color:${c}">${t}</span>`;
+  const C=[];
+  if(ins) C.push(chip(v>=4?"🐋 Institution ↑↑ HIGH":"🐋 Institution ↑ entry",v>=4?"#a855f7":"#c084fc","பெரிய player volume திடீர் அதிகரிப்பு"));
+  if(v!=null) C.push(chip(v>=3?`📊 Volume HIGH ${v}×`:v>=1.5?`📊 Volume ${v}×`:`📊 Volume LOW ${v}×`,v>=3?"#22c55e":v>=1.5?"#eab308":"#64748b","சாதாரண volume-ஐ விட"));
+  C.push(chip(up?"🟢 Buyers side":"🔴 Sellers side",up?"#22c55e":"#ef4444","call side"));
+  if(mom) C.push(chip(mom[3]===true?"🚀 Moving now":"⏳ Not moving yet",mom[3]===true?"#22c55e":"#f59e0b",mom[2]));
+  if(mk) C.push(chip(mk[3]===true?"✅ Market OK":"⚠ Market against",mk[3]===true?"#38bdf8":"#ef4444",mk[2]));
+  if(sc) C.push(chip(sc[3]===true?"✅ Sector OK":"⚠ Sector weak",sc[3]===true?"#38bdf8":"#f59e0b",sc[2]));
+  const q=+x.q||0, st=Math.max(0,Math.min(5,Math.round(q/2))), pc=Math.round(q*10);
+  const stars=`<span style="color:#facc15;font-size:15px;letter-spacing:1px" title="rating ${q}/10 (setup quality, not win %)">${"★".repeat(st)}<span style="color:#475569">${"★".repeat(5-st)}</span></span>`;
+  const bar=`<span style="display:inline-flex;align-items:center;gap:5px;font-size:12px">confidence <b>${esc(x.conf||"")}</b><span style="width:80px;height:8px;border-radius:5px;background:#1e293b;overflow:hidden;display:inline-block"><span style="display:block;height:100%;width:${pc}%;background:${q>=8?"#22c55e":q>=6.5?"#eab308":"#f97316"}"></span></span></span>`;
+  return `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:3px 6px">${stars} <b>${q}/10</b> ${bar} ${C.join("")}<small class="hint">rating = setup quality, win % இல்லை</small></div>`; }
 function rnGoki(G,RMT){
   return `<div style="margin:6px 0;border:2px solid #f59e0b;border-radius:12px;background:#1c140633;padding:6px 8px">
     <b style="color:#fbbf24;font-size:15px">👑 GOKI MANNAN ALERT</b> <small class="hint">உங்க Goki scanners-ல இன்னைக்கு வந்த நல்ல setups · ENTRY = எல்லா check-உம் pass · score ≠ win %</small>
@@ -7159,7 +7180,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v252";
+const APPV="v253";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
@@ -7608,7 +7629,7 @@ function pgLtp(T,sym){ const x=((T||{}).items||{})[sym]; return x&&x.ltp?+x.ltp:
 /* still running? crash: price below the half-way point between the crash bar price and the pre-crash high (b.sl) */
 function pgRunning(T,b){ if(pgAge(b)>60) return false; const p=pgLtp(T,b.symbol); if(p==null||!b.price||!b.sl) return pgFresh(b);
   const half=b.price+(b.sl-b.price)/2; return b.side==="CRASH"?p<half:p>half; }
-function pageAlert(T){ const C=T.crash||{}, mcxOn=RN_DATA?.mcx?.open===true, all=(T.big||[]).filter(b=>b.mcx&&b.crash&&pgAge(b)<=60&&mcxOn);   // Open MCX session
+function pageAlert(T){ const C=T.crash||{}, mcxOn=RN_DATA?.mcx?.open===true, all=(T.big||[]).filter(b=>b.mcx&&b.crash&&pgAge(b)<=60&&mcxOn&&!nseHrs());   // Open MCX session
   MCXBLOCK={}; all.forEach(b=>{ if(!MCXBLOCK[b.symbol]&&(pgFresh(b)||(pgReal(b)&&pgRunning(T,b)))) MCXBLOCK[b.symbol]=b; });
   const ev=[];   // [id, kind ("danger" | "jackpot" | ""), banner text, sound fn, running?]
   all.forEach(b=>{ const real=pgReal(b), dn=b.side==="CRASH", pc=`${b.m10>0?"+":""}${b.m10}% / 10 min`, run=real&&pgRunning(T,b), p=pgLtp(T,b.symbol), now=p?` · இப்போ ₹${n2(p)}`:"";

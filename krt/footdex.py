@@ -818,6 +818,32 @@ class Engine:
             return "Stoploss cooldown"
         return ""
 
+    def block_info(self, now):
+        """v253: why new entries are blocked, in Tamil, with time left and remaining daily risk."""
+        cfg = self.cfg
+        net = sum(r.get("net", 0) or 0 for r in self.history)
+        left = cfg.daily_loss + net
+        code, ta, until = self.restricted(now), "", None
+        if code == "Stoploss cooldown":
+            ex = max(r["exited"] for r in self.history if r.get("reason") == "SL" and r.get("exited"))
+            until = ex + cfg.cooldown
+            ta = "🛑 SL hit ஆனதால் %d நிமிஷ ஓய்வு — %s வரை (இன்னும் %d நிமிஷம்). அவசரப்பட்டு மறு entry வேண்டாம் என்பதற்காக." % (
+                cfg.cooldown // 60, time.strftime("%H:%M", time.gmtime(until + 19800)), max(1, (until - now + 59) // 60))
+        elif code == "Daily loss limit":
+            ta = "⛔ இன்றைய நஷ்ட வரம்பு ₹%s முடிந்தது — இன்று புதிய paper entry இல்லை (நாளை reset). பார்த்து கற்றுக்கொள்ளும் நாள்." % int(cfg.daily_loss)
+        elif code == "Daily trade cap":
+            ta = "✋ இன்று %d trades முடிந்தது (வரம்பு) — நாளை reset." % cfg.daily_entries
+        elif code == "One setup already in progress":
+            ta = "📝 ஒரு paper trade ஏற்கனவே ஓடுது (%s) — ஒரு நேரத்தில் ஒன்று மட்டும்." % (self.live or {}).get("symbol", "")
+        elif code:
+            ta = code
+        warn = None
+        if not code and left < cfg.risk:
+            warn = "⚠ இன்றைய மீதி risk ₹%d மட்டும் — ஒரு lot SL கூட இதற்குள் வராவிட்டால் entry நிற்கும்." % max(0, int(left))
+        return dict(code=code, ta=ta, until=until, left_s=max(0, int(until - now)) if until else None,
+                    risk_left=round(max(0, left), 1), net=round(net, 1), trades=sum(bool(r.get("entered")) for r in self.history),
+                    max_trades=cfg.daily_entries, warn=warn)
+
     def consider(self, tape, f, now):
         cfg, sym = self.cfg, tape.contract.symbol
         if f.get("status") != "CANDIDATE":

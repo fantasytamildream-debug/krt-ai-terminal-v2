@@ -188,7 +188,8 @@ def build(engine, sym, now):
     inst = list(tape.__dict__.get("_inst", [])) if tape else []
     inst_others = sorted([i for s, tp in engine.tapes.items() if s != sym for i in tp.__dict__.get("_inst", []) if now - i["t"] <= 1800],
                          key=lambda i: -i["t"])[:6]
-    return dict(events=mine, others=others, inst=inst, inst_others=inst_others, heavy=heavyweights(engine, sym, now),
+    adv = tape.__dict__.get("_adv") if tape else None
+    return dict(events=mine, others=others, inst=inst, inst_others=inst_others, adv=adv, heavy=heavyweights(engine, sym, now),
                 timing=timing(now, tape.contract.exchange if tape else "NFO"),
                 reach=reach(tape, (live or {}).get("fut_plan")) if tape and live else None,
                 note="ESTIMATED order flow. Alerts are conditions to watch, not orders. Paper only.")
