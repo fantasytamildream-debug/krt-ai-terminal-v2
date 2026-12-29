@@ -48,7 +48,7 @@ def test_picks_lights_tier_strike_plan_and_breakouts():
     e, now = run(95)
     P = e.insight(now, "NIFTY", "today")["picks"]
     r = P["ce"][0]
-    assert r["tier"] in ("BEST", "GOOD", "WATCH") and len(r["lights"]) == 9 and r["lit"] == sum(x["ok"] for x in r["lights"])
+    assert r["tier"] in ("BEST", "GOOD", "WATCH") and len(r["lights"]) == 10 and r["lit"] == sum(x["ok"] for x in r["lights"])
     assert r["opt"] and r["opt"]["contract"].endswith("CE") and r["plan"]["trigger"] > r["plan"]["sl"]
     assert any(b["kind"] == "BREAKOUT" and b["vx"] >= 2 for b in P["breakouts"])
     for k in ("fd-best", "🔥 BEST", "✅ GOOD", "fd-lights", "STRONG VOLUME", "🎯 <b", "'bo|'"):

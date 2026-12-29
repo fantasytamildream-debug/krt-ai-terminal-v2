@@ -90,9 +90,9 @@ def test_server_and_ui_wiring():
     assert "def pat_option_plan" in SRC and '"/api/patterns/plan"' in SRC and "SP.silver_calls" in SRC and "SP.pulse(cur, t)" in SRC
     assert "\"min_score\": 6" in SRC and "SP.sug_plan" in SRC
     for k in ("function advChart", "function advSignals", "function silverBlock", "function patPlanOpen", "TRADE PLAN", "BUY SIGNAL",
-              "blinkbuy", "blinksell", ".silverbox", "advChart(\"lk\"", "HIGH-WIN CALLS", "எந்த call எடுக்கலாம்?"):
+              "blinkbuy", "blinksell", ".silverbox", "advChart(\"lk\"", "HIGH-WIN CALLS"):          # v255: Spider ask chips removed (user request)
         assert k in HTML, k
 
 
 def test_version():
-    assert 'APP_VERSION = "v1' in SRC and 'const APPV="v1' in HTML
+    assert 'APP_VERSION = "v' in SRC and 'const APPV="v' in HTML

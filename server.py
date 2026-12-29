@@ -903,7 +903,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v254"
+APP_VERSION = "v255"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -10304,9 +10304,79 @@ def fdx_start():
         traceback.print_exc()
 
 
+def fdx_flow(sym):
+    """v255: FOOTDEX order flow of the underlying futures (last 5 completed minutes): buyers / sellers share, delta,
+    institution marks (30 min), history odds of T1 (1R). None when FOOTDEX does not watch that symbol."""
+    try:
+        from krt import footdex as F, footdex_reach as FR
+        eng = F._ENGINE
+        tape = eng.tapes.get(str(sym).upper()) if eng else None
+        if tape is None:
+            return None
+        m = [a for a in list(tape.minutes)[-5:] if a.c is not None and a.total]
+        tot = sum(a.total for a in m)
+        if not tot:
+            return None
+        d = sum(a.delta for a in m)
+        buy = (tot + d) / 2
+        now = time.time()
+        inst = [i for i in tape.__dict__.get("_inst", []) if now - i["t"] <= 1800]
+        od = FR._C.get(tape.contract.symbol)
+        od = od[1] if od else None
+        return {"buy_pct": round(100 * buy / tot), "sell_pct": round(100 - 100 * buy / tot), "delta": round(d), "vol5": round(tot),
+                "inst_buy": sum(1 for i in inst if i["side"] == "CE"), "inst_sell": sum(1 for i in inst if i["side"] == "PE"),
+                "odds_up": (od or {}).get("UP"), "odds_dn": (od or {}).get("DN")}
+    except Exception:
+        return None
+
+
+def rise_enrich(rows, ctx):
+    """v255 Rising cards: sector status, buyers/sellers (FOOTDEX), institution share, profit chance, priority
+    (MUST WATCH / IMPORTANT / WATCHABLE). A surging sector on the call's side lifts its calls to the top."""
+    import re as _re
+    sec, symsec = (ctx or {}).get("sec") or {}, (ctx or {}).get("symsec") or {}
+    out = []
+    for r in rows:
+        r = dict(r)
+        up = r.get("side") != "PE"
+        sn = symsec.get(r.get("symbol"))
+        S = sec.get(sn) if sn else None
+        if S:
+            surge = S.get("surge")
+            r["sector"] = {"name": sn, "pct": S.get("pct"), "up": S.get("up"), "n": S.get("n"), "move10": S.get("move10"), "surge": surge,
+                           "with": (S.get("pct") or 0) * (1 if up else -1) > 0, "surge_with": bool(surge) and (surge == "UP") == up}
+        fl = fdx_flow(r.get("symbol"))
+        if fl:
+            r["flow"] = dict(fl, agree=(fl["buy_pct"] >= 55) if up else (fl["sell_pct"] >= 55))
+        mm = _re.search(r"vol(?:ume)?\s*([0-9.]+)\s*×", str(r.get("src") or "") + " " + " ".join(str(p[2]) for p in (r.get("parts") or [])))
+        if mm:
+            mult = float(mm.group(1))
+            r["inst_share"] = max(0, min(99, round(100 * (1 - 1 / mult)))) if mult > 1 else 0      # share of volume above normal
+            r["vol_mult"] = mult
+        E = r.get("edge") or {}
+        if (E.get("n") or 0) >= 10 and E.get("win") is not None:
+            r["chance"] = {"p": E["win"], "n": E["n"], "src": "strategy live record"}
+        elif fl and (fl.get("odds_up" if up else "odds_dn") or {}).get("enough"):
+            o = fl["odds_up" if up else "odds_dn"]
+            r["chance"] = {"p": o["p"][0], "n": o["n"], "src": "same-type breaks, ~20 days (T1 = 1R)"}
+        pr = (r.get("q") or 0) + (0.8 if (r.get("sector") or {}).get("surge_with") else 0.3 if (r.get("sector") or {}).get("with") else -0.5 if r.get("sector") else 0) \
+            + (0.6 if (r.get("flow") or {}).get("agree") else -0.6 if r.get("flow") else 0) + (1.0 if E.get("hot") else 0) - (0.8 if r.get("warn") else 0)
+        r["prio"] = round(pr, 2)
+        r["level"] = "MUST WATCH" if pr >= 8.6 and not r.get("warn") else "IMPORTANT" if pr >= 7.6 else "WATCHABLE" if pr >= 6.5 else None
+        out.append(r)
+    out.sort(key=lambda r: -r["prio"])
+    return out
+
+
 def _top_safe():
     """v242: + the live FOOTDEX paper setup (its own fresh websocket quote) on top of the strategy rows."""
     X = _top_safe0()
+    _re_ = globals().get("rise_enrich")                     # v255 (tests run this function standalone)
+    if _re_:
+        try:
+            X = dict(X, rows=_re_(X.get("rows") or [], X.get("ctx") or {}))
+        except Exception:
+            pass
     try:
         from krt import footdex as FDX
         rows = FDX.krt_rows()
@@ -10564,7 +10634,12 @@ def riser_state():
     except Exception:
         traceback.print_exc()
     try:
-        R = dict(R, ctx=rise_ctx([r.get("symbol") for r in (R.get("live") or []) + (R.get("alerts") or [])]))
+        R = dict(R, ctx=rise_ctx([r.get("symbol") for r in (R.get("live") or []) + (R.get("alerts") or []) + (R.get("early") or []) + (R.get("ai") or [])]))
+    except Exception:
+        traceback.print_exc()
+    try:                                                     # v255: FOOTDEX buyers / sellers for every symbol on the Rising page
+        syms = {r.get("symbol") for r in (R.get("live") or []) + (R.get("alerts") or []) + (R.get("early") or []) + (R.get("ai") or []) if r.get("symbol")}
+        R = dict(R, oflow={x: f for x in syms for f in [fdx_flow(x)] if f})
     except Exception:
         traceback.print_exc()
     return R

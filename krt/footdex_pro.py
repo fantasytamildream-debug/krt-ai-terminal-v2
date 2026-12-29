@@ -741,46 +741,170 @@ def fut_contract(engine, sym):
     return None
 
 
-def angel_chart(engine, sym, tf="5", now=None):
-    """Real Angel One candles of the futures contract (+ the developing candle from live FOOTDEX ticks). Cached 15 s."""
+_DISK = None
+_CAP = {"1": 1200, "3": 900, "5": 1600, "15": 1200, "30": 900, "60": 900, "D": 500}
+
+
+def _disk_dir():
+    global _DISK
+    if _DISK is None:
+        import pathlib
+        _DISK = pathlib.Path(__file__).resolve().parents[1] / "data" / "cache" / "fdx_chart"
+        try:
+            _DISK.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+    return _DISK
+
+
+def _disk_load(sym, tf):
+    import json
+    try:
+        return json.loads((_disk_dir() / f"{sym}_{tf}.json").read_text())
+    except Exception:
+        return []
+
+
+def _disk_save(sym, tf, rows):
+    """v255: Angel candles kept on disk (merged by time) → yesterday's / last month's candles survive restarts and
+    rate-limit pauses; 1h / 1D show history, not one candle."""
+    import json
+    try:
+        old = {int(r[0]): r for r in _disk_load(sym, tf)}
+        for r in rows:
+            old[int(r[0])] = r
+        keep = [old[k] for k in sorted(old)][-_CAP.get(tf, 900):]
+        f = _disk_dir() / f"{sym}_{tf}.json"
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(keep, separators=(",", ":")))
+        tmp.replace(f)
+        return keep
+    except Exception:
+        return rows
+
+
+def _derive(rows, sec, exch):
+    """Higher timeframe candles from lower ones (IST-shifted times)."""
+    out = {}
+    for r in rows:
+        k = int(bucket(int(r[0]) - 19800, sec, exch) + 19800)
+        if k in out:
+            o = out[k]
+            out[k] = [k, o[1], max(o[2], r[2]), min(o[3], r[3]), r[4], o[5] + (r[5] or 0)]
+        else:
+            out[k] = [k, r[1], r[2], r[3], r[4], r[5] or 0]
+    return [out[k] for k in sorted(out)]
+
+
+def _base(engine, sym, tf, now, fc):
     import pandas as pd
-    now = now or time.time()
-    tf = tf if tf in AIV else "5"
     key = (sym, tf)
     hit = _CH.get(key)
-    base = None
     if hit and now - hit[0] < (_CH_TTL.get(tf, 120) if hit[1].get("rows") else 45):   # v253: was 15 s → burned the Angel candle quota
-        base = hit[1]
+        return hit[1]
+    rows, src = [], "Angel One candles"
+    if engine.candles:
+        iv, days = AIV[tf]
+        end = pd.Timestamp(F.clock(now).replace(tzinfo=None)).floor("min")
+        try:
+            df = engine.candles(fc["exch"], fc["token"], iv, end - pd.Timedelta(days=days), end)
+        except Exception:
+            df = None
+        if df is not None and len(df):
+            for ix, r in df.tail(_CAP.get(tf, 900)).iterrows():
+                t = int(pd.Timestamp(ix).tz_localize("UTC").timestamp())      # IST wall clock shown as-is on the chart
+                rows.append([t, float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), float(r.get("volume") or 0)])
+    if rows:
+        rows = _disk_save(sym, tf, rows)
+        _CH_GOOD[key] = (now, rows)
+    elif key in _CH_GOOD and now - _CH_GOOD[key][0] < 6 * 3600:          # candle lane busy → last good Angel rows + live ticks
+        rows, src = [list(x) for x in _CH_GOOD[key][1]], "Angel One candles (cached %d min ago)" % ((now - _CH_GOOD[key][0]) // 60)
+    else:
+        rows = _disk_load(sym, tf)
+        if rows:
+            src = "Angel One candles (saved history)"
+        elif tf in ("15", "30", "60", "D"):
+            for lo in ("5", "1"):
+                lr = _disk_load(sym, lo) or (list(_CH_GOOD.get((sym, lo), (0, []))[1]))
+                if lr:
+                    rows, src = _derive(lr, TF[tf], fc.get("exch", "NFO")), f"built from saved {lo}m Angel candles"
+                    break
+    base = dict(rows=rows, src=src if rows else None)
+    _CH[key] = (now, base)
+    return base
+
+
+def key_levels(engine, sym, rows, tf, now, fc):
+    """v255 key levels for the chart: previous day / week / month high-low + today's first 5-min high-low,
+    and every 5-min-close break of them today (Angel candles; FOOTDEX ticks for today's first 5 min when needed)."""
+    import datetime as _dt
+    D = [r for r in (_base(engine, sym, "D", now, fc).get("rows") or [])]
+    today = _dt.datetime.utcfromtimestamp(now + 19800).date()
+    day = lambda r: _dt.datetime.utcfromtimestamp(r[0]).date()
+    past = [r for r in D if day(r) < today]
+    L = []
+    if past:
+        pd_ = past[-1]
+        L += [dict(k="PDH", label="Prev day high", price=pd_[2]), dict(k="PDL", label="Prev day low", price=pd_[3])]
+        wk = today.isocalendar()[:2]
+        pw = [r for r in past if day(r).isocalendar()[:2] < wk]
+        if pw:
+            lw = day(pw[-1]).isocalendar()[:2]
+            pw = [r for r in pw if day(r).isocalendar()[:2] == lw]
+            L += [dict(k="PWH", label="Prev week high", price=max(r[2] for r in pw)), dict(k="PWL", label="Prev week low", price=min(r[3] for r in pw))]
+        pm = [r for r in past if (day(r).year, day(r).month) < (today.year, today.month)]
+        if pm:
+            lm = (day(pm[-1]).year, day(pm[-1]).month)
+            pm = [r for r in pm if (day(r).year, day(r).month) == lm]
+            L += [dict(k="PMH", label="Prev month high", price=max(r[2] for r in pm)), dict(k="PML", label="Prev month low", price=min(r[3] for r in pm))]
+    else:
+        prev = (engine.tapes.get(sym).previous or {}) if engine.tapes.get(sym) else {}
+        if prev.get("high"):
+            L += [dict(k="PDH", label="Prev day high", price=prev["high"]), dict(k="PDL", label="Prev day low", price=prev["low"])]
+    tape = engine.tapes.get(sym)
+    if tape:
+        m = [a for a in tape.minutes if a.c is not None]
+        if m:
+            f5 = [a for a in m if a.start < m[0].start + 300]
+            if len(f5) >= 3:
+                L += [dict(k="OR5H", label="First 5-min high", price=max(a.h for a in f5)), dict(k="OR5L", label="First 5-min low", price=min(a.l for a in f5))]
+    for x in L:
+        x["price"] = round(float(x["price"]), 2)
+    br = []
+    sec = TF.get(tf, 300)
+    tday = [r for r in rows if day(r) == today]
+    closed = tday[:-1] if tday and (tday[-1][0] - 19800 + sec) > now else tday
+    for x in L:
+        for a, b in zip(closed, closed[1:]):
+            if a[4] <= x["price"] < b[4]:
+                br.append(dict(t=b[0], k=x["k"], dir="UP", price=x["price"], close=b[4]))
+            elif a[4] >= x["price"] > b[4]:
+                br.append(dict(t=b[0], k=x["k"], dir="DN", price=x["price"], close=b[4]))
+    br.sort(key=lambda z: z["t"])
+    return L, br[-12:]
+
+
+def angel_chart(engine, sym, tf="5", now=None):
+    """Real Angel One candles of the futures contract (+ the developing candle from live FOOTDEX ticks).
+    v255: cached on disk → multi-day history for every timeframe; key levels + their breaks."""
+    now = now or time.time()
+    tf = tf if tf in AIV else "5"
     fc = fut_contract(engine, sym)
     if not fc:
         return dict(ok=False, msg=f"{sym}: futures contract not found in the instrument master")
-    if base is None:
-        rows, src = [], "Angel One candles"
-        if engine.candles:
-            iv, days = AIV[tf]
-            end = pd.Timestamp(F.clock(now).replace(tzinfo=None)).floor("min")
-            try:
-                df = engine.candles(fc["exch"], fc["token"], iv, end - pd.Timedelta(days=days), end)
-            except Exception:
-                df = None
-            if df is not None and len(df):
-                for ix, r in df.tail(400).iterrows():
-                    t = int(pd.Timestamp(ix).tz_localize("UTC").timestamp())      # IST wall clock shown as-is on the chart
-                    rows.append([t, float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), float(r.get("volume") or 0)])
-        if rows:
-            _CH_GOOD[key] = (now, rows)
-        elif key in _CH_GOOD and now - _CH_GOOD[key][0] < 6 * 3600:          # candle lane busy → last good Angel rows + live ticks
-            rows, src = [list(x) for x in _CH_GOOD[key][1]], "Angel One candles (cached %d min ago)" % ((now - _CH_GOOD[key][0]) // 60)
-        base = dict(rows=rows, src=src if rows else None)
-        _CH[key] = (now, base)
+    base = _base(engine, sym, tf, now, fc)
     rows = [list(x) for x in base["rows"]]
     tape = engine.tapes.get(sym)
     live = False
     tick_only = not rows and tape is not None
     sec = TF[tf]
-    if tick_only:                                  # Angel candles unavailable → the session built from FOOTDEX ticks
-        for t, b, full in _bars(tape, sec, 120):
-            rows.append([int(t + 19800), b.o, b.h, b.l, b.c, b.total])
+    if tape is not None:                           # today's FOOTDEX bars after the last Angel / saved candle (keeps history)
+        last = rows[-1][0] if rows else 0
+        for t, b, full in _bars(tape, sec, 400):
+            T = int(t + 19800)
+            if T > last and (full or True):
+                rows.append([T, b.o, b.h, b.l, b.c, b.total])
+                last = T
     if tape and tape.current.c is not None and now - tape.latest.t <= 60:
         t0 = bucket(tape.current.start, sec, getattr(tape.contract, "exchange", "NFO"))
         dev = [a for a in tape.minutes if a.start >= t0 and a.c is not None] + [tape.current]
@@ -806,5 +930,9 @@ def angel_chart(engine, sym, tf="5", now=None):
     for r in engine.history:
         if r.get("symbol") == sym and r.get("bar_t"):
             marks.append(dict(t=int(bucket(r["bar_t"], sec, getattr(fc, "get", lambda *_: "NFO")("exch")) + 19800), side=r.get("side"), strong=bool(r.get("strong")), id=r.get("id")))
-    return dict(ok=True, symbol=sym, tf=tf, contract=fc, candles=rows, source=base_src, marks=marks,
+    try:
+        kl, kb = key_levels(engine, sym, rows, tf, now, fc)
+    except Exception:
+        kl, kb = [], []
+    return dict(ok=True, symbol=sym, tf=tf, contract=fc, candles=rows, source=base_src, marks=marks, keylv=kl, kbreaks=kb,
                 note="Times are IST. Candles from Angel One getCandleData for " + fc["contract"] + ".")

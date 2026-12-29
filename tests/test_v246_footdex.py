@@ -234,7 +234,7 @@ def test_angel_chart_uses_futures_token_and_merges_live():
     e.candles = lambda ex, tk, iv, a, b: (calls.append((ex, tk, iv)), df)[1]
     FP._CH.clear()
     c = FP.angel_chart(e, "NIFTY", "5", now)
-    assert calls == [("NFO", "1001", "FIVE_MINUTE")] and c["source"].startswith("Angel One candles")
+    assert calls[0] == ("NFO", "1001", "FIVE_MINUTE") and set(calls) <= {("NFO", "1001", "FIVE_MINUTE"), ("NFO", "1001", "ONE_DAY")} and c["source"].startswith("Angel One candles")
     assert c["candles"][-1][0] - 19800 == tape.current.start // 300 * 300 and c["marks"]
     e2 = F.Engine(now=0)
     assert FP.angel_chart(e2, "NIFTY", "5", now)["ok"] is False

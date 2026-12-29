@@ -1,0 +1,21 @@
+KRT v255 — 29 Dec 10:36 requests
+RISING
+- Every Rising card: 🐋 Institution ≈N% of volume (share above normal = 1 − 1/×; 24.5× → ≈96%, estimate),
+  Volume VERY HIGH / HIGH / LOW ×, 🟢 Buyers % · 🔴 Sellers % (FOOTDEX futures order flow, last 5 min, when watched),
+  🏭 sector % (up/total, ⚡ SURGE) ✓/✗, 🎯 Profit chance ≈% (strategy live record ≥10 calls, or same-type break history),
+  and one clear advice line: ✅ BEST — இப்போ எடுக்கலாம் / 👍 GOOD / ⏳ காத்திரு / 👀 பார் மட்டும் (with reason).
+- 🔴 MUST WATCH · 🟠 IMPORTANT · 🟡 WATCHABLE priority bar at the top. Priority = rating + sector surge on the same side
+  (+) + buyers/sellers agree (+) + high-win strategy (+) − warnings. Sector surging calls jump to the top.
+- Big-lots (early) cards and 🩷 AI pick: sector line + buyers/sellers + strategy record; AI pick shows JACKPOT LEVEL / TAKE / WAIT.
+- F&O Market movers: 🏭 top 5 sectors ▲ and ▼ (⚡ surge glow).
+- Spider: messages feed, "Suggested calls — every 5 min" and the ask box removed (High-win / Spider call records kept).
+FOOTDEX
+- Angel candles saved to disk (merged by time) → 1h / 1D / all timeframes show yesterday's and older candles, survive
+  restarts and Angel rate-limit pauses; missing higher TF built from saved 5m candles.
+- Key levels on the chart: PDH/PDL (prev day), PWH/PWL (prev week), PMH/PML (prev month), OR5H/OR5L (first 5 min);
+  ⬆/⬇ markers on every 5-min-close break + alert "PDH மேலே உடைந்தது → CE பக்கம் பார்"; list with above/below status.
+- Market Mood: 10-minute average + a new mood must hold 3 minutes before it changes (no more flip-flop); shows "→ X ஆக மாறலாம்".
+- Auto picks stricter (Auto picks were losing): 10th light = History (T1 hit % of this kind of break on this symbol).
+  🔥 BEST only when no gate is against: mood opposite, last 2 × 5-min candles not same side, 9:30 முன் / lunch 12:00–13:30 /
+  14:45 பின், opening range not broken, too far from VWAP (late), history T1 < 40%. "⛔ BEST இல்லை ஏன்" shows the gate.
+% / rating = past frequency / rule agreement, not a promise. Paper only. Upload outside market hours.

@@ -154,7 +154,9 @@ def picks(engine, per, now, k=5):
                           up=s["up"], dn=s["dn"], mood="BUYERS" if b and b >= 55 else "SELLERS" if b and b <= 45 else "MIXED"))
     board.sort(key=lambda r: -(r["buy_pct"] or 50))
     mood = {x["sector"]: x["mood"] for x in board}
+    mo = market_mood(engine, per, now)
     for r in rows:                                     # v252: lights + tier + strike + plan
+        r["_mood"] = (mo or {}).get("mood")
         x = per[r["symbol"]]
         sec_ok = mood.get(r["sector"]) == ("BUYERS" if r["side"] == "CE" else "SELLERS")
         _finish(engine, r, x["tape"], x.get("bars") or [], x.get("rd") or {}, sec_ok, now)
@@ -164,7 +166,9 @@ def picks(engine, per, now, k=5):
     pe = sorted([r for r in rows if r["side"] == "PE"], key=key)[:k]
     for r in ce + pe:
         r["adv"] = per[r["symbol"]]["tape"].__dict__.get("_adv")
-    return dict(ce=ce, pe=pe, sectors=board, breakouts=breakouts(engine, per, now), mood=market_mood(engine, per, now),
+    for r in rows:
+        r.pop("_mood", None)
+    return dict(ce=ce, pe=pe, sectors=board, breakouts=breakouts(engine, per, now), mood=mo,
                 advance=[a for a in (x["tape"].__dict__.get("_adv") for s_, x in per.items() if session_ok(s_, now)) if a][:6], scanned=sum(1 for x in per.values() if x.get("fresh") and not x.get("error")),
                 t=now, note="Auto picks = rules agreeing right now (estimated order flow + Angel prices). "
                             "Rank / score ≠ win %. Click = footprint திறக்கும். Paper only.")
@@ -204,6 +208,14 @@ def _option(engine, tape, side, rd):
                 cost=round(px * c.lot) if px and c.lot else None, sl=None, targets=None, liquid=False)
 
 
+def FP_levels(tape):
+    try:
+        from krt import footdex_pro as FP
+        return FP.levels(tape) or {}
+    except Exception:
+        return {}
+
+
 def _finish(engine, r, tape, bars, rd, sec_ok, now):
     d = 1 if r["side"] == "CE" else -1
     bp, ltp = r.get("buy_pct"), tape.latest.ltp
@@ -218,10 +230,41 @@ def _finish(engine, r, tape, bars, rd, sec_ok, now):
          ("Sector", sec_ok, r["sector"] + (" buyers" if d > 0 else " sellers")),
          ("Score", (r.get("score") or 0) >= 70, f"score {r.get('score')}"),
          ("Option", bool((rd.get("option") or {}).get("contract")), "liquid option")]
+    # v255: 10th light = history (how often this kind of break reached 1R on this symbol, ~20 days)
+    try:
+        from krt import footdex_reach as FR
+        od = (FR._C.get(tape.contract.symbol) or (0, {}))[1].get("UP" if d > 0 else "DN") or {}
+    except Exception:
+        od = {}
+    hp = (od.get("p") or [None])[0] if od.get("enough") else None
+    L.append(("History", hp is not None and hp >= 55, f"history T1 {hp}% (n {od.get('n')})" if hp is not None else "history குறைவு"))
     lit = sum(1 for x in L if x[1])
     r["lights"] = [dict(k=k, ok=bool(ok), ta=ta) for k, ok, ta in L]
     r["lit"] = lit
-    r["tier"] = "BEST" if lit >= 7 and (r.get("score") or 0) >= 70 else "GOOD" if lit >= 5 else "WATCH"
+    # v255 quality gates — BEST only when nothing important is against the trade (user: Auto picks were losing)
+    gates = []
+    mood_k = (r.get("_mood") or "")
+    if (d > 0 and mood_k in ("FEAR", "PANIC")) or (d < 0 and mood_k in ("HAPPY", "EUPHORIA")):
+        gates.append(f"market mood {mood_k} — எதிர் பக்கம்")
+    two = bars[-2:] if len(bars) >= 2 else []
+    if len(two) < 2 or not all((x.c - x.o) * d > 0 for x in two):
+        gates.append("கடைசி 2 × 5-min candles ஒரே பக்கம் இல்லை")
+    tm = time.gmtime(now + 19800)
+    hm = tm.tm_hour * 60 + tm.tm_min
+    if tape.contract.exchange != "MCX" and (hm < 570 or 720 <= hm < 810 or hm >= 885):
+        gates.append("நேரம்: 9:30 முன் / lunch 12:00–13:30 / 14:45 பின்")
+    lv = FP_levels(tape)
+    orh, orl = lv.get("or_high"), lv.get("or_low")
+    if orh and orl and not ((d > 0 and ltp > orh) or (d < 0 and ltp < orl)):
+        gates.append("Opening range (15 min) இன்னும் உடைக்கவில்லை")
+    atr = (sum(x.h - x.l for x in bars[-14:]) / len(bars[-14:])) if bars else 0
+    if vw is not None and atr and (ltp - vw) * d > 2.5 * atr:
+        gates.append("VWAP-இலிருந்து ரொம்ப தூரம் — late, chase வேண்டாம்")
+    if hp is not None and hp < 40:
+        gates.append(f"history: இதே மாதிரி break {hp}% தான் T1 போனது")
+    r["gates"] = gates
+    sc_ = r.get("score") or 0
+    r["tier"] = "BEST" if lit >= 7 and sc_ >= 70 and not gates else "GOOD" if lit >= 6 and len(gates) <= 1 and not any("mood" in g or "history" in g for g in gates) else "WATCH"
     r["opt"] = _option(engine, tape, r["side"], rd)
     if b:
         w = tape.width
@@ -298,6 +341,7 @@ def advance(tape, now):
                     f"Zone {lo:g}–{hi:g} · {trig:g} {'மேலே' if up else 'கீழே'} போனால் move தொடங்கும் · SL {sl:g}. (estimated, paper)"))
 
 
+_MOOD = {}
 MOODS = {
     "EUPHORIA": ("🤩", "#22c55e", "மிக மகிழ்ச்சி — எல்லாம் ஏறுது. Late entry ஆபத்து; pullback-ல் மட்டும் CE."),
     "HAPPY": ("😊", "#4ade80", "மகிழ்ச்சி — buyers முன்னிலை. CE setups-க்கு ஆதரவு; dips-ல் வாங்கலாம்."),
@@ -330,20 +374,36 @@ def market_mood(engine, per, now):
     isl = sum(1 for s, x in rows for i in x["tape"].__dict__.get("_inst", []) if now - i["t"] <= 1800 and i["side"] == "PE")
     votes = (1 if idx > .15 else -1 if idx < -.15 else 0) + (1 if br >= 60 else -1 if br <= 40 else 0) + \
             (1 if bp >= 55 else -1 if bp <= 45 else 0) + (1 if ib > isl + 1 else -1 if isl > ib + 1 else 0)
-    if idx <= -.8 or (br <= 20 and isl >= 3) or (idx <= -.5 and votes <= -3):
+    # v255 smoothing: votes averaged over ~10 min (EMA) and a new mood must hold 3 minutes before it shows → no flip-flop
+    M = _MOOD.setdefault("NSE" if nse else "MCX", dict(ema=float(votes), t=now, k=None, cand=None, since=now))
+    a = min(1.0, max(0.0, (now - M["t"]) / 600.0))
+    M["ema"], M["t"] = M["ema"] + a * (votes - M["ema"]), now
+    v = M["ema"]
+    if idx <= -.8 or (br <= 20 and isl >= 3) or (idx <= -.5 and v <= -2.5):
         k = "PANIC"
     elif idx >= .8 and br >= 80:
         k = "EUPHORIA"
-    elif votes >= 2:
+    elif v >= 1.5:
         k = "HAPPY"
-    elif votes <= -2:
+    elif v <= -1.5:
         k = "FEAR"
     else:
         k = "CONFUSED"
+    if M["k"] is None or k in ("PANIC",):
+        M["k"], M["cand"] = k, None
+    elif k != M["k"]:
+        if M["cand"] != k:
+            M["cand"], M["since"] = k, now
+        elif now - M["since"] >= 180:
+            M["k"], M["cand"] = k, None
+    else:
+        M["cand"] = None
+    k = M["k"]
     em, col, ta = MOODS[k]
     parts = [dict(k=("Index " + "/".join(lead)) if lead else "Average", v=f"{idx:+.2f}%", ok=idx > .15, bad=idx < -.15),
              dict(k="Breadth", v=f"{up}↑ / {dn}↓ ({br}%)", ok=br >= 60, bad=br <= 40),
              dict(k="Buyers (5 min)", v=f"{bp}%", ok=bp >= 55, bad=bp <= 45),
              dict(k="🏦 Institution 30 min", v=f"{ib} buy / {isl} sell", ok=ib > isl + 1, bad=isl > ib + 1)]
-    return dict(mood=k, emoji=em, color=col, ta=ta, parts=parts, votes=votes, session="NSE" if nse else "MCX", n=len(rows),
+    nxt = (f"→ {M['cand']} ஆக மாறலாம் ({int(now - M['since'])} s)" if M.get("cand") else None)
+    return dict(mood=k, emoji=em, color=col, ta=ta, parts=parts, votes=votes, avg=round(v, 2), next=nxt, session="NSE" if nse else "MCX", n=len(rows),
                 note="Mood = live rule summary of FOOTDEX symbols (estimated order flow). Not a prediction.")
