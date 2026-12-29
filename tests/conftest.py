@@ -14,6 +14,7 @@ def _fdx_chart_tmp(monkeypatch):
     import pathlib
     d = pathlib.Path(tempfile.mkdtemp(prefix="fdxchart_"))
     monkeypatch.setattr(FP, "_DISK", d)
+    monkeypatch.setenv("FDX_INST_FILE", str(d / "fdx_inst.json"))
     FP._CH.clear()
     FP._CH_GOOD.clear()
     yield

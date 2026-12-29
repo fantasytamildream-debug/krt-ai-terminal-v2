@@ -61,13 +61,89 @@ def institutional(tape, n=24):
         if (b.c - b.o) * d > 0 and pos >= .7:
             pts += 1
             why.append("close " + ("high" if d > 0 else "low") + " அருகில்")
-        if pts >= 4 and vx >= 1.5 and abs(dp) >= 20 and (b.c - b.o) * d > 0:
+        # v256 stricter (user: "STRONG BUY வந்ததும் next candle crash"): no big opposite wick (absorption at the extreme),
+        # close on the right side of session VWAP, not straight into the last hour's opposite extreme, 15-min context not against.
+        wick = ((b.h - max(b.o, b.c)) if d > 0 else (min(b.o, b.c) - b.l)) / rng
+        upto = bars[:i + 1]
+        pv = sum(((a.h + a.l + a.c) / 3) * a.total for a in upto)
+        tv = sum(a.total for a in upto) or 1
+        vw = pv / tv
+        ctx3 = bars[max(0, i - 3):i]
+        trend3 = (b.c - ctx3[0].o) * d if ctx3 else 0
+        blocked = []
+        if wick > .35:
+            blocked.append("எதிர் பக்க wick பெரியது (மேலே seller absorption)" if d > 0 else "கீழே buyer absorption wick")
+        if (b.c - vw) * d < 0:
+            blocked.append("VWAP-க்கு எதிர் பக்கம் close")
+        if trend3 < -(rng * .5):
+            blocked.append("15 நிமிஷ trend எதிர்")
+        if pts >= 4 and vx >= 1.5 and abs(dp) >= 20 and (b.c - b.o) * d > 0 and pos >= .65 and not blocked:
             up = d > 0
+            # follow-through: the NEXT completed candle decides — holds above the mark's midpoint (buy) = CONFIRMED,
+            # closes back through it / beyond its low = FAILED, no next candle yet = WAIT
+            mid = (b.h + b.l) / 2
+            nb = bars[i + 1] if i + 1 < len(bars) else None
+            if nb is None:
+                st = "WAIT"
+            elif (nb.c - mid) * d < 0 or (d > 0 and nb.c < b.l) or (d < 0 and nb.c > b.h):
+                st = "FAILED"
+            else:
+                st = "CONFIRMED"
+            fav = None
+            fw = bars[i + 1:i + 4]
+            if fw:
+                fav = round((max(x.h for x in fw) - b.c) if d > 0 else (b.c - min(x.l for x in fw)), 2)
             out.append(dict(t=b.start, side="CE" if up else "PE", kind="STRONG BUY" if up else "STRONG SELL", score=pts,
-                            price=b.c, low=b.l, high=b.h, vx=round(vx, 1), dp=round(dp, 1), why=why, symbol=tape.contract.symbol,
+                            price=b.c, low=b.l, high=b.h, mid=round(mid, 2), vx=round(vx, 1), dp=round(dp, 1), why=why,
+                            symbol=tape.contract.symbol, status=st, fav=fav, R=round(rng, 2),
                             ta=f"🏦 {tape.contract.symbol} {'STRONG BUY' if up else 'STRONG SELL'} @ {b.c:g} — " + " · ".join(why) +
+                               (" · ✅ அடுத்த candle confirm செய்தது" if st == "CONFIRMED" else " · ❌ அடுத்த candle தோல்வி — entry வேண்டாம்"
+                                if st == "FAILED" else f" · ⏳ அடுத்த 5-min candle {mid:g}-க்கு {'மேல்' if up else 'கீழ்'} close ஆனால் மட்டும் entry") +
                                " (institution மாதிரி activity, estimated)."))
+        elif pts >= 4 and vx >= 1.5 and abs(dp) >= 20 and blocked:
+            tape.__dict__.setdefault("_inst_skip", {})[b.start] = blocked
     return out[-n:]
+
+
+_ACC = {"file": None, "rows": None}
+
+
+def inst_accuracy(marks, path=None):
+    """v256: follow-through record of STRONG BUY / SELL marks (CONFIRMED vs FAILED on the next candle, and ≥ 1 candle-range
+    move within 3 candles = WORKED). Kept in logs/fdx_inst.json so the number is over many days, not just today."""
+    import json, pathlib
+    import os
+    f = pathlib.Path(path or os.environ.get("FDX_INST_FILE") or pathlib.Path(__file__).resolve().parents[1] / "logs" / "fdx_inst.json")
+    if _ACC["rows"] is None or _ACC["file"] != str(f):
+        try:
+            _ACC["rows"] = json.loads(f.read_text())
+        except Exception:
+            _ACC["rows"] = {}
+        _ACC["file"] = str(f)
+    R = _ACC["rows"]
+    changed = False
+    for m in marks:
+        if m.get("status") in ("CONFIRMED", "FAILED") and m.get("fav") is not None:
+            k = f"{m['symbol']}|{m['t']}|{m['side']}"
+            v = dict(s=m["status"], w=bool(m["fav"] >= (m.get("R") or 0) and m["status"] == "CONFIRMED"), side=m["side"])
+            if R.get(k) != v:
+                R[k] = v
+                changed = True
+    if changed:
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            keep = dict(list(R.items())[-3000:])
+            f.write_text(json.dumps(keep))
+            _ACC["rows"] = keep
+            R = keep
+        except Exception:
+            pass
+    vals = list(R.values())
+    n = len(vals)
+    conf = sum(1 for v in vals if v["s"] == "CONFIRMED")
+    work = sum(1 for v in vals if v["w"])
+    return dict(n=n, confirmed=round(100 * conf / n) if n else None, worked=round(100 * work / n) if n else None,
+                worked_after_confirm=round(100 * work / conf) if conf else None)
 
 
 def _pace(tape, bars):
@@ -110,7 +186,7 @@ def picks(engine, per, now, k=5):
         chg = (ltp / day_o - 1) * 100 if day_o else 0
         mv5 = (bars[-1].c - bars[-1].o) if bars else 0
         vx = _pace(tape, bars)
-        inst = [i for i in tape.__dict__.get("_inst", []) if now - i["t"] <= 1800]
+        inst = [i for i in tape.__dict__.get("_inst", []) if now - i["t"] <= 1800 and i.get("status") != "FAILED"]
         sec = sector(sym)
         s = secs.setdefault(sec, dict(sector=sec, n=0, bp=[], chg=[], up=0, dn=0))
         s["n"] += 1
@@ -370,8 +446,8 @@ def market_mood(engine, per, now):
     br = round(100 * up / max(1, up + dn))
     bps = [x["press"].get("buy_pct") for s, x in rows if (x.get("press") or {}).get("buy_pct") is not None]
     bp = round(statistics.mean(bps), 1) if bps else 50
-    ib = sum(1 for s, x in rows for i in x["tape"].__dict__.get("_inst", []) if now - i["t"] <= 1800 and i["side"] == "CE")
-    isl = sum(1 for s, x in rows for i in x["tape"].__dict__.get("_inst", []) if now - i["t"] <= 1800 and i["side"] == "PE")
+    ib = sum(1 for s, x in rows for i in x["tape"].__dict__.get("_inst", []) if now - i["t"] <= 1800 and i["side"] == "CE" and i.get("status") != "FAILED")
+    isl = sum(1 for s, x in rows for i in x["tape"].__dict__.get("_inst", []) if now - i["t"] <= 1800 and i["side"] == "PE" and i.get("status") != "FAILED")
     votes = (1 if idx > .15 else -1 if idx < -.15 else 0) + (1 if br >= 60 else -1 if br <= 40 else 0) + \
             (1 if bp >= 55 else -1 if bp <= 45 else 0) + (1 if ib > isl + 1 else -1 if isl > ib + 1 else 0)
     # v255 smoothing: votes averaged over ~10 min (EMA) and a new mood must hold 3 minutes before it shows → no flip-flop

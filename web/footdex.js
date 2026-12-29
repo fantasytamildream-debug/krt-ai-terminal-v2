@@ -241,7 +241,8 @@ function edgeHTML(d){ const E=(d.pro||{}).edge||{}; if(E.error) return '';
   const ev=(E.events||[]).slice(0,6), ot=(E.others||[]).slice(0,4), ic=x=>x.kind==='CONFIRMED BREAK'?'⚡':x.kind==='WEAK BREAK'?'⚠':'🐋';
   h+='<div style="margin-top:8px"><b>⚡ '+e(ST.sym)+' alerts (கடைசி 1 மணி)</b>'+(ev.length?ev.map(x=>'<div style="padding:4px 0;border-bottom:1px dashed #22384f"><span class="'+(x.kind==='WEAK BREAK'?'yl':x.side==='CE'?'up':'dn')+'"><b>'+ic(x)+' '+e(x.kind)+'</b> '+time(x.t+(x.kind.startsWith('BIG')?60:300)).slice(0,5)+'</span> — '+e(x.ta)+'<div class="fdh" style="color:#cbd5e1">👉 '+e(MEAN(x))+'</div></div>').join(''):'<div class="fdh">இன்னும் break / burst இல்லை.</div>')+'</div>';
   const I=(E.inst||[]).slice(-5).reverse(), IO=E.inst_others||[];
-  h+='<div style="margin-top:8px"><b>🏦 Institution activity · '+e(ST.sym)+'</b>'+(I.length?I.map(x=>'<div style="padding:3px 0"><span class="'+(x.side==='CE'?'up':'dn')+'"><b>'+e(x.kind)+'</b> '+time(x.t).slice(0,5)+'–'+time(x.t+300).slice(0,5)+'</span> @ '+n(x.price)+' — '+e(x.why.join(' · '))+'</div>').join(''):'<div class="fdh">இன்று இதுவரை strong institution candle இல்லை.</div>')+
+  const AC=E.inst_acc; h+='<div style="margin-top:8px"><b>🏦 Institution activity · '+e(ST.sym)+'</b>'+(AC&&AC.n?' <small class="fdh">record: '+AC.n+' marks · next candle confirm '+AC.confirmed+'% · 1R move '+AC.worked+'%'+(AC.worked_after_confirm!=null?' (confirm ஆனவற்றில் '+AC.worked_after_confirm+'%)':'')+'</small>':'')+
+    '<div class="fdh">🏦 STRONG BUY/SELL = அந்த candle-ல் பெரிய player activity. <b>அதே candle-ல் entry வேண்டாம்</b> — அடுத்த 5-min candle midpoint-க்கு மேல் (கீழ்) close ஆகி ✓ ஆனால் மட்டும். ✗ = failed.</div>'+(I.length?I.map(x=>'<div style="padding:3px 0"><span class="'+(x.status==='FAILED'?'fdh':x.side==='CE'?'up':'dn')+'"><b>'+(x.status==='CONFIRMED'?'✅ ':x.status==='FAILED'?'❌ ':'⏳ ')+e(x.kind)+'</b> '+time(x.t).slice(0,5)+'–'+time(x.t+300).slice(0,5)+'</span> @ '+n(x.price)+' — '+e(x.why.join(' · '))+'</div>').join(''):'<div class="fdh">இன்று இதுவரை strong institution candle இல்லை.</div>')+
     (IO.length?'<div class="chips" style="margin-top:4px">'+IO.map(x=>'<button class="fd-go" data-s="'+e(x.symbol)+'" style="padding:2px 8px">🏦 '+e(x.symbol)+' <span class="'+(x.side==='CE'?'up':'dn')+'">'+e(x.kind)+'</span></button>').join('')+'</div>':'')+'</div>';
   if(ot.length) h+='<div style="margin-top:8px"><b>மற்ற symbols (கடைசி 1 மணி)</b>'+tbl(['நேரம்','Symbol','என்ன','LTP @','யார்'],ot.map(x=>tr([time(x.t+(x.kind.startsWith('BIG')?60:300)).slice(0,5),
       '<button class="fd-go" data-s="'+e(x.symbol)+'" style="padding:2px 8px">'+e(x.symbol)+'</button>','<span class="'+(x.side==='CE'?'up':'dn')+'">'+ic(x)+' '+e(x.kind)+'</span>'+(x.x?' <small>'+x.x+'× normal</small>':''),
@@ -365,7 +366,7 @@ async function drawChart(d){ chartShell(); chartTF(); await Promise.all([loadCha
   CH.ib=null;
   if(O.type==='line') CH.series.setData(B.map(c=>({time:c[0],value:c[4]})));
   else { const base=O.type==='ha'?ha(B):B.map(c=>({time:c[0],open:c[1],high:c[2],low:c[3],close:c[4]})), IM=new Map();
-    (((d.pro||{}).edge||{}).inst||[]).forEach(x=>IM.set(bt(x.t),x.side==='CE'?'#a855f7':'#ff00aa'));
+    (((d.pro||{}).edge||{}).inst||[]).filter(x=>x.status!=='FAILED').forEach(x=>IM.set(bt(x.t),x.side==='CE'?'#a855f7':'#ff00aa'));
     if(IM.size){ const sp=base.map(x=>IM.has(x.time)?{...x,color:IM.get(x.time),wickColor:IM.get(x.time),borderColor:'#ffffff'}:x); CH.series.setData(sp); CH.ib={a:sp,b:base,on:true}; }
     else CH.series.setData(base); }
   if(CH.vol) CH.vol.setData(B.map(c=>({time:c[0],value:c[5],color:c[4]>=c[1]?'rgba(34,197,94,.35)':'rgba(239,68,68,.35)'})));
@@ -377,7 +378,9 @@ async function drawChart(d){ chartShell(); chartTF(); await Promise.all([loadCha
   if(O.guide){ (((d.pro||{}).edge||{}).events||[]).filter(x=>x.kind!=='WEAK BREAK').slice(0,6).forEach(x=>{ const t=bt(x.t); if(!B.some(c=>c[0]===t)) return;
       mk.push({time:t,position:x.side==='CE'?'belowBar':'aboveBar',color:x.kind==='WEAK BREAK'?'#facc15':x.side==='CE'?'#4ade80':'#f87171',shape:'square',text:x.kind==='CONFIRMED BREAK'?'⚡'+n(x.price):x.kind==='WEAK BREAK'?'⚠':'🐋'}); }); }
   { (((d.pro||{}).edge||{}).inst||[]).forEach(x=>{ const t=bt(x.t); if(!B.some(c=>c[0]===t)) return;
-      mk.unshift({time:t,position:x.side==='CE'?'belowBar':'aboveBar',color:x.side==='CE'?'#00e676':'#ff1744',shape:x.side==='CE'?'arrowUp':'arrowDown',size:2,text:'🏦 '+x.kind}); }); }
+      const st=x.status||'WAIT', bad=st==='FAILED';
+      mk.unshift({time:t,position:x.side==='CE'?'belowBar':'aboveBar',color:bad?'#64748b':st==='CONFIRMED'?(x.side==='CE'?'#00e676':'#ff1744'):'#fbbf24',shape:bad?'circle':x.side==='CE'?'arrowUp':'arrowDown',size:bad?1:2,
+        text:bad?'✗ '+x.kind+' failed':st==='CONFIRMED'?'🏦 '+x.kind+' ✓':'🏦 '+x.kind+'? confirm காத்திரு'}); }); }
   (((CH.data||{}).kbreaks)||[]).forEach(x=>{ if(!B.some(c=>c[0]===x.t)) return; const up=x.dir==='UP';
     mk.push({time:x.t,position:up?'belowBar':'aboveBar',color:up?'#22d3ee':'#fb7185',shape:up?'arrowUp':'arrowDown',text:(up?'⬆ ':'⬇ ')+x.k}); });
   myLineAlerts(B);

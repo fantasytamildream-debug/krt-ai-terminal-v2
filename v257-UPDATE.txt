@@ -1,0 +1,17 @@
+KRT v257 — 🚀 NEW TAB "KRT Momentum — Before the Move"  (includes v256 📡 Sector Radar + STRONG BUY confirm fix)
+1. Top Option Movers (Historical Jackpot Scanner): same strike & same expiry, 1D / 3D / 1W / 10D / 13D / 1M premium %,
+   2X / 3X / 5X / 10X tags, All / CE / PE filter. Data = Angel ONE_DAY candles of the current-series ATM ± 1 strikes (CE+PE) of
+   every F&O stock, collected ONLY after 15:45 / before 09:00 / weekends (~350 contracts per 10-min run, stops when the candle lane
+   pauses) → saved in data/cache/momentum/. First evening needs about an hour to fill.
+2. Before the Move replay: stock daily candles + the option premium line, "Early watch" day (tight range + volume / level),
+   "Breakout close" day, after-trigger zone, ✅ Tight range / Volume pickup / Level breakout.
+3. Past Pattern Learning: every contract-day → did the premium reach 2× within 10 sessions? For tight consolidation, volume
+   accumulation, near resistance/support, 20-day breakout, 20-DMA (VWAP proxy), sector strength, premium compression:
+   hit % WITH vs WITHOUT + lift, combos, winners AND "same shape but FAILED". OI history is not in Angel daily candles → shown
+   as not available (no guessing).
+4. Early Jackpot Watchlist (live, from Sector Radar): 🟡 FORMING → 🟠 ALMOST READY → 🟢 CONFIRMED → 🔵 BEST SETUP (entry / SL /
+   T1–T3), pattern, % to level, waiting for…, voice on CONFIRMED / BEST.
+5. Self-learning record: watchlist saved each evening; later sessions check if those names moved ≥ 3 % within 5 sessions → hit %
+   by stage. Learning re-runs every evening with the new data.
+Tabs: FOOTDEX → 📐 Patterns → 📡 Sector Radar → 🚀 KRT Momentum.
+Past patterns do NOT guarantee the next move. % = stored history. Paper only. Upload outside market hours.

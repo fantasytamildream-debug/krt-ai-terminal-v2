@@ -1,0 +1,20 @@
+KRT v256 — 29 Dec 21:11 requests
+1. FOOTDEX "STRONG BUY வந்ததும் next candle crash" fix
+   - Stricter 🏦 STRONG BUY / SELL: also needs no big opposite wick (absorption at the top), close on the right side of VWAP,
+     close in the top 35% of the candle, 15-min trend not against.
+   - Follow-through rule: the mark candle itself is NOT an entry. ⏳ "confirm காத்திரு" until the NEXT 5-min candle closes beyond
+     the mark's midpoint → ✅ CONFIRMED; closes back → ❌ FAILED (grey, candle stops blinking, not used by picks / mood).
+   - Accuracy record kept in logs/fdx_inst.json: next-candle confirm % and 1R-move % across days, shown in Smart alerts.
+2. 📡 NEW TAB "Sector Radar" (your demo design, live data, paper)
+   Sector Rotation Map (avg %, above-VWAP count, sparkline, ⚡ 10-min surge, exclude-biggest-mover toggle, broad/narrow) ·
+   Sleeping Stocks · Breakout Distance · Market Domino Effect · Premium Speedometer + CE vs PE Battle ·
+   ⭐ Best Setups (ALL PASS: weekly level + first 5 min + VWAP + volume + sector + market) with spot entry / SL / T1–T3 and
+   option strike + premium (≈ delta 0.5) · 👑 Almost Ready Calls (5/6, pending checks) ·
+   🟡 FORMING → 🟠 ALMOST READY → 🟢 CONFIRMED (voice + beep) → 🔵 TARGET HIT / 🔴 SL HIT ·
+   Stock to Strike Scanner · Breakout & Breakdown Alerts (PWH/PWL, first 5/15/30 min, PDH/PDL, PMH/PML, 52-week) ·
+   🔁 Breakout Retest Scanner · 🔥 Strike Heatmap (ATM ± 3, 5-min %, day %, volume, ΔOI) + Premium Compression +
+   Spot vs Premium divergence · Sector Leader vs Laggard · Market Strength Meter · Money Flow Bubbles ·
+   Index Contribution (≈ weights) · Market Reversal Radar.
+   Data: live quotes of all F&O stocks (VWAP = Angel avgPrice), cached daily history for PDH/PW/PM/52W (no extra candle calls),
+   first 5/15/30-min range ≈ day high/low from the first quote after 09:20/09:30/09:45. Checks = rules, not win %.
+Upload outside market hours (after 23:30 or before 09:00).

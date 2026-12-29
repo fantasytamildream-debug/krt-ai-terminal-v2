@@ -903,7 +903,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v255"
+APP_VERSION = "v257"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -9472,6 +9472,121 @@ def alert_session_filter(rows, now=None):
     return [r for r in rows if (not is_mcx_alert(r)) == nse]
 
 
+MOMU = {"day": None, "d": {}}
+
+
+def mom_under(syms):
+    """Closed daily candles [[date,o,h,l,c,v]] per symbol from the cached ~5-year history (no Angel call). Cached per day."""
+    day = str(now_ist().date())
+    if MOMU["day"] != day:
+        MOMU.update(day=day, d={})
+    out = {}
+    for s_ in syms:
+        if s_ in MOMU["d"]:
+            out[s_] = MOMU["d"][s_]
+            continue
+        fp = ROOT / "data" / "cache" / "h5y" / f"{re.sub(r'[^A-Z0-9&-]', '_', str(s_).upper())}.pkl"
+        rows = []
+        try:
+            df = pd.read_pickle(fp) if fp.exists() else (HIX["d"].get(str(s_).upper()) or (None, None))[1]
+            if df is not None and len(df):
+                td = pd.Timestamp(day)
+                for ix, r in df.tail(130).iterrows():
+                    ts = pd.Timestamp(ix)
+                    if ts.tz is not None:
+                        ts = ts.tz_localize(None)
+                    if ts.normalize() < td:
+                        rows.append([str(ts.date()), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), float(r.get("volume") or 0)])
+        except Exception:
+            rows = []
+        MOMU["d"][s_] = rows
+        out[s_] = rows
+    return out
+
+
+def mom_items():
+    from krt import momentum as MO
+    from krt.instruments import contracts
+    inst = load_inst(ROOT / "data" / "cache")
+    names = sorted((inst.get("opts") or {}).keys())
+    names = [n_ for n_ in names if n_ not in ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX")]
+    U = mom_under(names)
+    spots = {k: v[-1][4] for k, v in U.items() if v}
+    return MO.universe(inst, spots, lambda i, s_, d: contracts(i, s_, 3), str(now_ist().date()))
+
+
+def mom_loop():
+    from krt import momentum as MO
+    while True:
+        try:
+            if angel_configured():
+                MO.run_evening(mom_items, lambda ex, tk, iv, a, b: get_angel().candles(ex, tk, iv, a, b), lambda: get_angel().paused("candle"),
+                               mom_under, _radar_sec())
+        except Exception:
+            traceback.print_exc()
+        time.sleep(120)
+
+
+def momentum_state(side="ALL"):
+    from krt import momentum as MO
+    R = None
+    try:
+        R = radar_state()
+    except Exception:
+        R = None
+    syms = [x["sym"] for x in ((R or {}).get("setups") or [])]
+    return MO.build(R, mom_under(syms), side)
+
+
+RADAR_T = [0.0]
+
+
+def _radar_sec():
+    from krt.money import SECTOR as _SEC
+    so = dict(SEC_EXTRA)
+    so.update(_SEC)
+    return so
+
+
+def _radar_lv(sym):
+    """Daily levels from the cached ~5-year daily history (no Angel call; file up to 5 days old is fine for PW/PM/52W)."""
+    from krt import radar as RD
+    fp = ROOT / "data" / "cache" / "h5y" / f"{re.sub(r'[^A-Z0-9&-]', '_', str(sym).upper())}.pkl"
+    if not fp.exists() or time.time() - fp.stat().st_mtime > 5 * 86400:
+        hit = HIX["d"].get(str(sym).upper())
+        return RD.daily_levels(hit[1]) if hit and hit[1] is not None else None
+    return RD.daily_levels(pd.read_pickle(fp))
+
+
+def radar_rows(update=False):
+    from krt import radar as RD, fullscan as FSm
+    now = FF.clock()
+    rows = {}
+    if market_open(now):
+        stamp, book = FSm.C.get("rising_spot") or (None, None)
+        lq = (book or {}) if FF.recent(stamp, now, 95) else {}
+        for k, v in PULSE.LIVE.view(now)[0].items():
+            rows[k] = dict(v, vr=(lq.get(k) or {}).get("vol_ratio"))
+        for k, v in lq.items():
+            if k not in rows and isinstance(v, dict) and v.get("ltp") and v.get("pct") is not None:
+                rows[k] = dict(v, vr=v.get("vol_ratio"))
+    so = _radar_sec()
+    RD.RADAR.load_levels(_radar_lv, sorted(set(so) | set(rows)), str(now.date()))
+    if update:
+        RD.RADAR.update(rows, time.time(), so)
+    return rows, so
+
+
+def radar_state(excl=False):
+    from krt import radar as RD
+    rows, so = radar_rows(update=True)
+    it = TICK.get("items") or {}
+    nifty = (it.get("NIFTY") or {}).get("pct")
+    return RD.RADAR.build(rows, time.time(), so, nifty=float(nifty) if nifty is not None else None,
+                          strike_fn=lambda sym, side, px: _cc_strike(sym, side, px), quotes_fn=lambda items: opt_quotes(items, ttl=20),
+                          exclude_top=excl)
+
+
 def candles_api(sym, tf):
     """📈 Chart Room multi-timeframe: 1 / 5 / 15 min candles (30 sec cache)."""
     from krt.instruments import INDEX_SPOT, load as load_inst
@@ -10953,6 +11068,12 @@ def tick_loop():
                 MW.update(names,qs,stamp,CM.CFG["watch"])
             if extra_spots and qs:
                 PULSE.LIVE.ingest(qs,stamp,extra_spots)
+                if time.time() - RADAR_T[0] >= 5:            # v256 📡 radar: opening ranges, level breaks, retests, sector history
+                    RADAR_T[0] = time.time()
+                    try:
+                        radar_rows(update=True)
+                    except Exception:
+                        pass
             if nse and qs:
                 valid = {tk for tk in names if PULSE.feed_time(qs.get(tk) or {},stamp,30) is not None}
                 qs = {tk:q for tk,q in qs.items() if tk not in names or tk in valid}
@@ -11412,6 +11533,32 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": f"stocks: {type(e).__name__} {str(e)[:120]}"}))
+        if self.path.startswith("/radar.js"):
+            return self._send(200, (ROOT / "web" / "radar.js").read_bytes(), "application/javascript; charset=utf-8")
+        if self.path.startswith("/momentum.js"):
+            return self._send(200, (ROOT / "web" / "momentum.js").read_bytes(), "application/javascript; charset=utf-8")
+        if self.path.startswith("/api/momentum"):        # v257 🚀 KRT Momentum — Before the Move
+            try:
+                from urllib.parse import urlparse, parse_qs
+                qq_ = parse_qs(urlparse(self.path).query)
+                if urlparse(self.path).path == "/api/momentum/replay":
+                    from krt import momentum as MO
+                    tk_ = (qq_.get("token") or [""])[0]
+                    st_ = MO._load("opt_daily.json", {}).get(tk_) or {}
+                    return self._send(200, _json(MO.replay(tk_, mom_under([st_.get("sym")] if st_ else []))))
+                sd = ((qq_.get("side") or ["ALL"])[0]).upper()
+                return self._send(200, _json(momentum_state(sd if sd in ("ALL", "CE", "PE") else "ALL")))
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(200, _json({"ok": False, "msg": f"momentum: {type(e).__name__} {e}"}))
+        if self.path.startswith("/api/radar"):           # v256 📡 Sector Radar
+            try:
+                from urllib.parse import urlparse, parse_qs
+                q_ = parse_qs(urlparse(self.path).query)
+                return self._send(200, _json(radar_state(excl=(q_.get("ex") or ["0"])[0] == "1")))
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(200, _json({"ok": False, "msg": f"radar: {type(e).__name__} {e}"}))
         if self.path.startswith("/api/fnoadv"):          # 🚀 v229: back — builds only outside market hours
             from urllib.parse import urlparse, parse_qs
             qq = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -12111,6 +12258,7 @@ if __name__ == "__main__":
     threading.Thread(target=gu_loop, daemon=True).start()
     threading.Thread(target=fa_loop, daemon=True, name="fa").start()
     threading.Thread(target=intel_loop, daemon=True, name="intel").start()
+    threading.Thread(target=mom_loop, name="momentum", daemon=True).start()   # v257 🚀 option daily candles + learning, after hours only
     fdx_start()                                                  # v242: 🦶 FOOTDEX volume profile (one Angel SmartStream, paper only)     # v235: ICT advance alert engine     # v229: back · builds after 15:45 / before 09:00 only
     # v214: 📈 Stocks tab removed on request (heavy load) — stk_loop no longer started
     threading.Thread(target=elite_loop, daemon=True).start()

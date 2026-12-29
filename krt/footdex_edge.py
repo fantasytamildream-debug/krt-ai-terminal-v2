@@ -186,10 +186,15 @@ def build(engine, sym, now):
     others = [e for e in allev if e["symbol"] != sym and (e["kind"] == "CONFIRMED BREAK" or e["kind"].startswith("BIG"))][:8]
     live = engine.live if engine.live and engine.live.get("symbol") == sym else None
     inst = list(tape.__dict__.get("_inst", [])) if tape else []
+    try:
+        from krt import footdex_picks as FX
+        acc = FX.inst_accuracy([i for tp in engine.tapes.values() for i in tp.__dict__.get("_inst", [])])
+    except Exception:
+        acc = None
     inst_others = sorted([i for s, tp in engine.tapes.items() if s != sym for i in tp.__dict__.get("_inst", []) if now - i["t"] <= 1800],
                          key=lambda i: -i["t"])[:6]
     adv = tape.__dict__.get("_adv") if tape else None
-    return dict(events=mine, others=others, inst=inst, inst_others=inst_others, adv=adv, heavy=heavyweights(engine, sym, now),
+    return dict(events=mine, others=others, inst=inst, inst_others=inst_others, adv=adv, inst_acc=acc, heavy=heavyweights(engine, sym, now),
                 timing=timing(now, tape.contract.exchange if tape else "NFO"),
                 reach=reach(tape, (live or {}).get("fut_plan")) if tape and live else None,
                 note="ESTIMATED order flow. Alerts are conditions to watch, not orders. Paper only.")
