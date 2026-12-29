@@ -1,0 +1,4 @@
+KRT v258 — fix: "radar: TypeError radar_state() got an unexpected keyword argument excl"
+- Cause: an old News-radar function in server.py has the same name radar_state(); it replaced the new Sector Radar one.
+- Fix: Sector Radar now uses sector_radar_state(); News radar untouched. Checked: no other duplicate function names.
+Includes everything from v256 (Sector Radar) and v257 (KRT Momentum). Upload outside market hours.

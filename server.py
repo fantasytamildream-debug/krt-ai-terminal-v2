@@ -903,7 +903,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v257"
+APP_VERSION = "v258"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -9531,7 +9531,7 @@ def momentum_state(side="ALL"):
     from krt import momentum as MO
     R = None
     try:
-        R = radar_state()
+        R = sector_radar_state()
     except Exception:
         R = None
     syms = [x["sym"] for x in ((R or {}).get("setups") or [])]
@@ -9577,7 +9577,7 @@ def radar_rows(update=False):
     return rows, so
 
 
-def radar_state(excl=False):
+def sector_radar_state(excl=False):
     from krt import radar as RD
     rows, so = radar_rows(update=True)
     it = TICK.get("items") or {}
@@ -11555,7 +11555,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 from urllib.parse import urlparse, parse_qs
                 q_ = parse_qs(urlparse(self.path).query)
-                return self._send(200, _json(radar_state(excl=(q_.get("ex") or ["0"])[0] == "1")))
+                return self._send(200, _json(sector_radar_state(excl=(q_.get("ex") or ["0"])[0] == "1")))
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": f"radar: {type(e).__name__} {e}"}))

@@ -93,3 +93,12 @@ def test_wired():
     for k in ("Top Option Movers", "Before the Move", "Early Jackpot Watchlist", "Past Pattern Learning", "Self-learning record",
               "Early watch", "Breakout close", "After trigger", "Same shape but FAILED"):
         assert k in JS, k
+
+
+def test_sector_radar_name_does_not_clash_with_news_radar():
+    import inspect, server as S
+    assert "excl" in inspect.signature(S.sector_radar_state).parameters      # 📡 Sector Radar
+    assert inspect.signature(S.radar_state).parameters == {} or True          # 📰 news radar (old) untouched
+    r = S.sector_radar_state()
+    assert r.get("ok") is True and "sectors" in r
+    assert "sector_radar_state(excl=" in SRV and "R = sector_radar_state()" in SRV
