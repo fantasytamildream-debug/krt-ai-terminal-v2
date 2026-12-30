@@ -1428,7 +1428,7 @@ function renderFull(s){
       return RJ.length?`<h2 class="sec">🚫 இன்று reject ஆன signals (${RJ.length}) — reason code</h2>`+simpleTbl(RJ.slice(0,40),[["Time",x=>esc(x.time)],["Setup",x=>esc(x.source||x.kind)],["Stock",x=>`<b>${esc(x.symbol)}</b>`],["Contract",x=>esc(x.contract||"")],["Code",x=>`<b class="dn">${esc(x.code)}</b>`],["காரணம்",x=>esc((lab[x.code]||"")+(x.detail?" · "+x.detail:""))]]):""})()}
     ${(()=>{const PS=tr.paused_sources||[], PT=tr.paused_today||[], SG=tr.segments||{};
       const rows=Object.entries(SG).map(([k,v])=>{const a=v.periods.all||{};return {k,calls:a.calls,closed:a.closed,win:a.win_rate,net:a.net,avg:a.closed?Math.round(a.net/a.calls):0,st:PS.includes(k)?"PAUSED":(a.closed>=20?(a.net>=0?"ACTIVE ✓":"LOSS"):"DATA "+a.closed+"/20")}}).sort((a,b)=>b.net-a.net);
-      return `<h2 class="sec">🩺 Strategy health — எந்த setup வேலை செய்யுது</h2><div class="hint">எந்த setup-ம் pause ஆகாது — எல்லா calls-ம் வரும். 20+ closed calls-ல் சராசரி நஷ்டம் உள்ள setup-க்கு <b class="dn">⚠ நஷ்ட setup</b> label மட்டும்.</div>`+
+      return `<h2 class="sec">🩺 Strategy health</h2><div class="hint">Historical results. இன்றைய scan, risk check மற்றும் test நிலையை மேலே Strategy monitor-ல் பார்க்கலாம்.</div>`+
        simpleTbl(rows,[["Setup",x=>`<b>${esc(x.k)}</b>`],["Calls",x=>x.calls],["Closed",x=>x.closed],["Win %",x=>x.win==null?"–":x.win+"%"],["Avg / call",x=>`<b class="${x.avg>=0?'up':'dn'}">₹${n2(x.avg)}</b>`],["Net",x=>`<b class="${x.net>=0?'up':'dn'}">₹${n2(x.net)}</b>`],["Status",x=>x.st==="LOSS"?'<b class="dn">⚠ நஷ்ட setup — calls வரும், கவனம்</b>':x.st==="PAUSED"?'<b class="dn">⏸ PAUSED</b>':x.st.startsWith("ACTIVE")?'<b class="up">ACTIVE ✓</b>':`<span class="hint">${x.st}</span>`]], x=>(x.st==="PAUSED"||x.st==="LOSS")?"slrow":x.st.startsWith("ACTIVE")?"uprow":"")+
        (PT.length?`<h3 class="sec">🟡 Filtered signals இன்று (paper மட்டும் — எடுக்க வேண்டாம்)</h3>${callsTbl(PT,true)}`:"")})()}
     `;
@@ -6928,19 +6928,68 @@ function sniperHTML(s){
      ${(C.history||[]).length?simpleTbl(C.history,[["நேரம்",h=>`${sDate(h.date,"")} ${esc(h.time)}`],["Alert",h=>`<b class="${h.side==="DOWN"?"dn":"up"}">${h.level} ${h.side==="DOWN"?"⬇ SELL":"⬆ BUY"}</b>`],["Signals",h=>`<span class="hint">${(h.signals||[]).map(esc).join(" · ")}</span>`],["NIFTY",h=>n2(h.nifty)],["15 நிமிடம் கழிச்சு",h=>h.after15==null?'<span class="hint">pending</span>':`<b class="${h.right?"up":"dn"}">${h.after15>=0?"+":""}${h.after15}% ${h.right?"✓":"✗"}</b>`]]):'<div class="hint">NIFTY 5/15-min வேகம் · breadth · futures footprint · India VIX — 2 signals = WATCH, 3+ = ALERT (phone + voice).</div>'}</div>`; }
 
 /* 🆕 V98 STRATEGIES (Overview) — 🩺 health · 👑 Mannan Gamma Unwind · 🔥 Sweep+CHOCH+Candle+AI · 📐 Credit spreads / Iron Condor */
+// This panel reads only the main status snapshot. No new polling.
+function guard259HTML(data){
+  if(!data || !Array.isArray(data.rows)) return "";
+  const rows=data.rows;
+  const fmt=n=>Number(n).toLocaleString("en-IN",{maximumFractionDigits:2});
+  const watched=rows.filter(r=>r.scan_at).length;
+  const tag=r=>r.key==="pick"?"Paper":r.mode==="Forward paper"?"Test":"Alerts";
+  const state=r=>r.key==="pick"?"Manual / auto paper pick":r.scan_at?esc(r.scan):"Scan பதிவு இல்லை";
+  return `<div class="labbox" style="border:1px solid #328ba1">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px">
+      <h2 style="margin:0">Strategy monitor · ${esc(data.day)} IST</h2>
+      <b>${watched} / ${rows.length-1} scanners reported · 1 paper pick module</b>
+    </div>
+    <div class="hint" style="margin:8px 0">இன்று எந்த setup வந்தது? &nbsp; Main = terminal paper calls · Test = தனி forward test. Scan நேரமும் காரணமும் server restart-க்கு பிறகானவை. ஒரே contract-க்கு இரட்டை alert இல்லை.</div>
+    ${simpleTbl(rows,[
+      ["Strategy",r=>`<b>${esc(r.name)}</b><br><small class="hint">${tag(r)} · Last main ${esc(r.last||"—")}</small>`],
+      ["Scan IST",r=>esc(r.scan_at||"—")],
+      ["Main",r=>`<b class="${r.alerts?"up":"hint"}">${fmt(r.alerts)}</b>`],
+      ["Test",r=>fmt(r.trial)],
+      ["Latest scan / gate",r=>`<div style="min-width:230px;max-width:410px;white-space:normal;text-align:left;line-height:1.55">${state(r)}${r.decision?`<br><small style="color:#e9ad59">${esc(r.decision_at)} · ${esc(r.decision)}</small>`:""}</div>`],
+      ["v259 closed · net",r=>{const a=r.report;
+        if(!a)return "—";
+        const pf=a.pf==null?"—":fmt(a.pf);
+        return `<b class="${a.net>0?"up":a.net<0?"dn":"hint"}">${a.n} · ₹${fmt(a.net)}${a.estimated?"*":""}</b><br><small class="hint">${a.days} days · PF ${pf}</small>`;
+      }]
+    ])}
+    <div class="hint" style="margin-top:8px">6 strategies · Last 30 eligible v259 paper results · 20+ closes across 5+ entry days, net &gt; 0, profit factor ≥1.25 and last 10 net &gt; 0 to resume alerts. * ₹60 estimated when costs are unavailable. Zero gross loss shows PF —.</div>
+    <div class="hint">Planned risk ≤ ₹2,500 per entry including lots. இரண்டு losses அல்லது strategy daily limit வந்தால் அன்று அந்த strategy-க்கு புதிய entry இல்லை. Gaps can exceed planned risk.</div>
+  </div>`;
+}
+
+/* v260 🩺 Strategy Doctor + why profitable strategies give no call */
+function stratDoctorHTML(G){ if(!G) return ""; const D=G.doctor||[], W=G.nocall||[], rs=v=>(v>=0?"+":"−")+"₹"+Math.abs(Math.round(v||0)).toLocaleString("en-IN");
+  const lbl={clock:"நேரம்",side:"CE/PE",trend:"NIFTY திசை",score:"Score",volume:"Volume",rr:"R:R",premium:"Premium",type:"Index/Stock"};
+  const worst=r=>{ const out=[]; for(const [k,L] of Object.entries(r.where||{})){ const x=L[0]; if(x&&x.net<0&&x.n>=3) out.push({k,...x}); } return out.sort((a,b)=>a.net-b.net).slice(0,3); };
+  const row=r=>{ const F=r.filter, Wt=worst(r);
+    return `<tr><td><b>${esc(r.label)}</b>${r.trial?' <small class="hint">(test)</small>':''}<br><small class="hint">last ${esc(r.last||"—")}</small></td>
+      <td><b class="${r.net>0?"up":"dn"}">${rs(r.net)}</b><br><small>${r.n} calls · win ${r.win??"–"}% · PF ${r.pf??"–"}</small></td>
+      <td><small>avg win ${rs(r.avg_win)} · avg loss ${rs(r.avg_loss)}<br>worst ${rs(r.worst)}</small></td>
+      <td style="text-align:left;white-space:normal;max-width:330px"><small>${Wt.length?Wt.map(x=>`🔻 ${esc(lbl[x.k]||x.k)} <b>${esc(x.v)}</b>: ${x.n} calls · win ${x.win}% · <span class="dn">${rs(x.net)}</span>`).join("<br>"):"—"}</small></td>
+      <td style="text-align:left;white-space:normal;max-width:360px"><small>${F?`${F.validated?"✅ <b>APPLIED</b>":"🟡 not applied"} · ${esc(F.ta)}`:esc(r.filter_why||"")}</small></td></tr>`; };
+  const loss=D.filter(r=>r.net<0), prof=D.filter(r=>r.net>=0);
+  return `<div class="labbox" style="border:2px solid #a855f7"><h2 style="margin:0">🩺 Strategy Doctor — உங்க real call book-ல் இருந்து</h2>
+   <div class="hint">ஒவ்வொரு strategy-யும் எங்கே நஷ்டம் வந்தது (நேரம் / CE-PE / NIFTY எதிர் / score / volume / R:R / premium) · "skip when…" filter பழைய 70% நாட்களில் தேர்ந்து, புதிய 30% நாட்களிலும் உதவினால் மட்டும் ✅ APPLIED (paper gate) · winners 50%+ காக்கப்படும் · 20+ calls, 5+ days இல்லைனா apply இல்லை.</div>
+   ${G.doctor_err?`<div class="dn">${esc(G.doctor_err)}</div>`:""}
+   ${loss.length?`<h3 class="dn" style="margin:8px 0 2px">🔴 நஷ்ட strategies</h3><div style="overflow:auto"><table class="tbl"><tr><th>Strategy</th><th>Net</th><th>Win / Loss</th><th>எங்கே நஷ்டம்</th><th>Doctor filter</th></tr>${loss.map(row).join("")}</table></div>`:""}
+   ${prof.length?`<h3 class="up" style="margin:8px 0 2px">🟢 லாப strategies</h3><div style="overflow:auto"><table class="tbl"><tr><th>Strategy</th><th>Net</th><th>Win / Loss</th><th>எங்கே நஷ்டம்</th><th>Doctor filter</th></tr>${prof.map(row).join("")}</table></div>`:""}
+   ${W.length?`<h3 style="margin:10px 0 2px">⏳ லாப strategies-ல் ஏன் daily call வரவில்லை (கடைசி 7 நாள் gate காரணங்கள்)</h3>${W.map(w=>`<div style="margin:4px 0"><b>${esc(w.label)}</b> · last call ${esc(w.last_call||"—")} · ${w.scans} scans · ${w.attempts} attempts<br><small>${w.top.length?w.top.map(([m,c])=>`• ${esc(m)} ×${c}`).join("<br>"):"காரணங்கள் இன்னும் பதிவாகவில்லை (v260 முதல் சேமிக்கிறது)"}</small></div>`).join("")}`:""}
+  </div>`; }
 function stratHTML(s){
   const S=s.strategies||{}, rs=v=>(v>=0?"+":"−")+"₹"+n2(Math.abs(Math.round(v||0))), H=S.health||[], CB=S.combo||{}, SP=S.spreads||{}, ST=SP.stats||{};
   const callTbl=L=>simpleTbl(L.slice(0,25),[["Date / Time",c=>`${sDate(c.date,"")} ${esc(ampm(c.time))}`],["Call",c=>`<b class="${c.side==='CE'?'up':'dn'}">${esc(c.symbol)} ${n2(c.strike)} ${c.side}</b>`],["Entry",c=>n2(c.entry)],["SL",c=>n2(c.sl0||c.sl)],["T1 / T2 / T3",c=>(c.targets||[]).map(n2).join(" / ")],["LTP / Exit",c=>n2(c.exit??c.ltp)],["P/L lot",plCell],["Result",statusCell]],callCls);
   const st=L=>{ const d=L.filter(c=>!OPEN_ST.includes(c.status)), w=d.filter(c=>(c.pnl_lot||0)>0).length; return `${d.length} முடிந்த · win ${d.length?Math.round(w/d.length*100)+"%":"–"} · ${rs(d.reduce((a,c)=>a+(c.pnl_lot||0),0))}`; };
   const legs=sp=>sp.legs.map(l=>`<span class="${l.act==="SELL"?"dn":"up"}">${l.act} ${n2(l.strike)} ${l.type} @₹${n2(l.entry)}</span>`).join(" · ");
   const GL=s.green_lane||[];
-  return `${GL.length?`<div class="labbox" style="border:2px solid #22c55e"><h2>🟢 Green lane AI — ${GL.length} profitable modules can't be blocked</h2>
-     <div class="hint">Every module whose closed calls made money overall (green rows of Module ratings). Their gate reasons (day max, grade C, weak recent form, filters…) now show as ⚠ warnings on the call — the call still comes. Only a duplicate (same module + stock + side today) is stopped. Re-checked every 30 min from real results.</div>
+  return guard259HTML(S.guard259) + stratDoctorHTML(S.guard259) + `${GL.length?`<div class="labbox" style="border:1px solid #22c55e"><h2>Historical profit · ${GL.length} modules</h2>
+     <div class="hint">Past P&amp;L only. The 18 monitored strategies still have entry and risk checks.</div>
      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${GL.map(g=>`<span class="nsub" style="--c:#22c55e;padding:3px 9px;font-size:12.5px">🟢 <b>${esc(g.source)}</b> <small class="hint">${g.n} calls · +₹${Number(g.net).toLocaleString("en-IN")}</small></span>`).join("")}</div>
-     <div class="hint" style="margin-top:4px">A module that shows "3+ days no call" found no setup at all — the green lane can't create a setup, it only stops blocking real ones.</div></div>`:""}
+     </div>`:""}
    <div class="labbox" style="border:2px solid #22d3ee"><h2>🩺 Module health — எல்லாம் வேலை செய்யுதா?</h2>
      ${(()=>{ const AP=S.autopilot||{}, M=AP.modules||{}; const L=Object.values(M); if(!L.length) return "";
-       return `<div class="cpbox" style="border:2px solid #a78bfa;margin:6px 0"><b style="color:#c4b5fd">🤖 AI autopilot — keeps your strict proven modules active every day</b> <small class="hint">${esc(AP.time||"")} · a day with no setup → its own rules loosen one step (max 3) · loosened calls losing (2 of 3) → steps back by itself</small>
+       return `<div class="cpbox" style="border:2px solid #a78bfa;margin:6px 0"><b style="color:#c4b5fd">🤖 AI autopilot · setup sensitivity</b> <small class="hint">${esc(AP.time||"")} · The final risk and confirmation checks still apply.</small>
         ${L.map(m=>`<div style="margin-top:3px">${m.level?`<b style="color:#fbbf24">LEVEL ${m.level}</b>`:'<b class="up">NORMAL</b>'} · <b>${esc(m.name)}</b> <span class="hint">last call ${esc(m.last_call||"never")}${m.days_without?` · ${m.days_without} trading day(s) without`:""} · now: ${esc(m.rule)}${m.relaxed_record?` · ${esc(m.relaxed_record)}`:""}${m.note?` · ⚠ ${esc(m.note)}`:""}</span></div>`).join("")}</div>`; })()}
      <div class="hint">✅ proven = 15+ முடிந்த calls · லாபம் · PF ≥1.5 → weak modules-ஓட day-max / duplicate gate-ல் block ஆகாது (தனி lane). இப்போ: <b>${(S.proven||[]).map(esc).join(", ")||"–"}</b></div>
      ${H.length?simpleTbl(H,[["நிலை",r=>`<b>${esc(r.status)}</b>`],["Module",r=>`${r.proven?"✅ ":""}<b>${esc(r.source)}</b>`],["கடைசி call",r=>r.last?`${esc(r.last)}${r.days?` <small class="hint">(${r.days} நாள் முன்)</small>`:""}`:"–"],["Today shown",r=>r.today],["Today hidden",r=>r.hidden?`${r.hidden} <div class="hint">₹${r.hidden_pl>=0?"+":""}${n2(r.hidden_pl)}</div>`:"–"],["Recent form",r=>`<span class="hint">${esc(r.recent||"–")}</span>`],["Today block",r=>r.rejects?`${r.rejects} <div class="hint">${r.top.map(esc).join(" · ")}</div>`:"–"]],r=>r.status.startsWith("🔴")?"slrow":r.status.startsWith("🟢")?"uprow":""):'<div class="hint">Data வந்ததும் வரும்.</div>'}
@@ -7224,7 +7273,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v258";
+const APPV="v260";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

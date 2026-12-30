@@ -189,7 +189,7 @@ def select(ag, inst, C, ltp_of, now, regime):
     toks = {}
     for _, r in want:
         toks.setdefault(r[6], []).append(r[0])
-    qs = ag.quotes(toks) if toks else {}
+    qs = (ag.quotes(toks) or {}) if toks else {}
     nearest = {}
     for w, r in want:
         e0 = nearest.get(w["symbol"])
@@ -399,13 +399,16 @@ def classic_eval(c, df, oi_raw, ul, q, now, nd20):
     out["Expiry ≥4 days · OI ≥50 lots"] = bool(c.get("dte", 0) >= K["min_dte"] and c.get("oi", 0) >= K["min_oi_lots"] * c["lot"])
     d = (q or {}).get("depth") or {}
     ask = _f(((d.get("sell") or [{}])[0] or {}).get("price"))
+    bid = _f(((d.get("buy") or [{}])[0] or {}).get("price"))
+    spread = round(200*(ask-bid)/(ask+bid),2) if 0 < bid <= ask else 999
+    out["Live bid / ask ≤3%"] = spread<=3
     entry = r05(ask or float(cl[-1]))
     ok = all(out.values())
     core = [out[k] for k in out if k[:1] in ("A", "B", "C", "H")]
     must = [v for k, v in out.items() if k[:1] not in ("A", "B", "C", "H")]
     core_n = sum(core)
     lite = (not ok) and all(must) and drop >= max(2.0, (3.0 if far else K["lite_drop"]) - 0.5 * apl) and core_n >= K["lite_core"]
-    return {"checks": out, "info": info, "zone_gap": None if gap is None else round(gap, 2), "zone_lim": round(lim, 2), "ok": ok, "lite": lite, "core_n": core_n, "drop": round(drop, 1), "strong": drop >= K["oi_strong"], "entry": entry,
+    return {"checks": out, "info": info, "falling":bool(falling), "spread":spread, "zone_gap": None if gap is None else round(gap, 2), "zone_lim": round(lim, 2), "ok": ok, "lite": lite, "core_n": core_n, "drop": round(drop, 1), "strong": drop >= K["oi_strong"], "entry": entry,
             "sl": r05(entry * (1 - K["sl_cap"])), "targets": [r05(entry * (1 + x)) for x in K["targets"]],
             "ul_sl": (c["zone"][0] if ce else c["zone"][1]) if c.get("zone") else None}
 
@@ -544,14 +547,19 @@ def run(ag, inst, C, ltp_of, now, regime, sl_today=0):
     toks = {}
     for c in ST["contracts"]:
         toks.setdefault(c["exch"], []).append(c["token"])
-    qs = ag.quotes(toks) if toks else {}
+    qs = (ag.quotes(toks) or {}) if toks else {}
     ctx = {}
-    for c in ST["contracts"]:
+    # Start with a different symbol each cycle when the candle quota is tight.
+    contracts = ST["contracts"]
+    offset = (mins//5) % max(1,len(contracts))
+    for c in contracts[offset:]+contracts[:offset]:
         q = qs.get(c["token"]) or qs.get(str(c["token"])) or {}
         if not _fresh(q, now) or _f(q.get("ltp")) <= 0:
             health["stale"] += 1
             c["eval"] = {"note": "Fresh option quote pending", "tier": "—"}
             continue
+        if "opnInterest" in q and q.get("opnInterest") is not None:
+            c["oi"] = int(_f(q.get("opnInterest")))
         if c["symbol"] not in ctx:
             try:
                 ctx[c["symbol"]] = stock_ctx(ag, c, now)
@@ -635,31 +643,19 @@ def run(ag, inst, C, ltp_of, now, regime, sl_today=0):
     health["total"] = health["checked"] + health["stale"]
     if health["stale"] > max(3, health["total"] // 2):
         tg(f"⚠ GAMMA-UNWIND data quality warning: {health['stale']}/{health['total']} quotes stale", f"dq|{day}|{now:%H}")
-    # V7 GU DAILY: 10:30 வரை ALERT / LITE இல்லைன்னா — watch list-ல் best (stock zone break + NIFTY + time + expiry ✓, மொத்தம் ≥5/8) → 1 daily pick
-    try:
-        from .calls import STORE as _S
-        today_gu = [x for x in _S.load()["calls"].values() if x["date"] == day and x["kind"] == "GU-CLASSIC"]
-        if mins >= 10 * 60 + 30 and len(today_gu) < 2 and not any((x.get("gu") or {}).get("daily") for x in today_gu):
-            best = None
-            for c in ST["contracts"]:
-                cl_ = (c.get("eval") or {}).get("classic") or {}
-                ck = cl_.get("checks") or {}
-                if not ck or not all(v for k_, v in ck.items() if k_[:1] not in ("A", "B", "C", "H")):
-                    continue
-                n_ = sum(ck.values())
-                if n_ >= 5 and (best is None or (n_, cl_.get("drop", 0)) > best[0]):
-                    best = ((n_, cl_.get("drop", 0)), c, cl_)
-            if best:
-                from .calls import add_gu_classic
-                best[2]["core_n"] = sum(1 for k_, v in best[2]["checks"].items() if k_[:1] in ("A", "B", "C", "H") and v)
-                if add_gu_classic(best[1], best[2], now, dict(CLASSIC, lite_max=9), lite=True):
-                    for x in _S.load()["calls"].values():
-                        if x["date"] == day and x["kind"] == "GU-CLASSIC" and x["symbol"] == best[1]["symbol"]:
-                            x.setdefault("gu", {})["daily"] = True
-                            x["source_label"] = "GU Daily pick"
-                            _S.dirty = True
-    except Exception as e:
-        health["daily_err"] = str(e)[:100]
+    # Never convert a partial match to a GU entry just to fill a daily quota.
+    from . import strategy_guard as SG
+    reasons = {}
+    for item in ST["contracts"]:
+        ev = item.get("eval") or {}
+        cl = ev.get("classic") or {}
+        for name,value in (cl.get("checks") or {}).items():
+            if not value:
+                tag = name.split(" · ")[0].split(" (")[0][:26]
+                reasons[tag] = reasons.get(tag,0)+1
+    health["classic_blocks"] = sorted(reasons.items(),key=lambda p:-p[1])[:3]
+    top = ", ".join(f"{k} ×{v}" for k,v in health["classic_blocks"])
+    SG.scan("gu",now,f"{health['checked']}/{len(contracts)} checked · {health['stale']} stale · {health['api_fail']} errors · {top or 'waiting for data or confirmation'}")
     return snapshot()
 
 

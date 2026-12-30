@@ -7,6 +7,7 @@
 """
 import re, time, threading
 from . import fastfeed as FF
+from . import strategy_guard as SG
 import pandas as pd
 from .config import ROOT, load_settings
 from .instruments import load as load_inst, contracts, INDEX_SPOT, INDEX_OPT_EXCH
@@ -299,6 +300,7 @@ def _confirm(ag, inst, row, session, live, now):
     lvl, ce = row["ref_level"], row["side"] == "CE"
     crossed = (df["close"] > lvl) if ce else (df["close"] < lvl)
     row["confirmed"] = bool(crossed.iloc[-1])
+    row["last_close5"] = float(df["close"].iloc[-1])
     if crossed.any():
         first = crossed.idxmax()
         row["break_time"] = str(first)
@@ -595,6 +597,8 @@ def index_oi(ag, inst, spot_q):
             opt = {"token": next((c[0] for c in sel if c[3] == atm and c[4] == sd), None),
                    "exch": INDEX_OPT_EXCH[idx], "contract": o["contract"], "strike": atm, "expiry": exp,
                    "type": sd, "lot": o["lot"], "bid": o["bid"], "ask": o["ask"], "ltp": o["ltp"], "moneyness": "ATM"}
+            bid, ask = opt["bid"], opt["ask"]
+            opt["spread_pct"] = round(200*(ask-bid)/(ask+bid),2) if bid and ask and ask>=bid else 999
             attach_plan(pr, opt, _now(), "Index OI")
             plans[sd] = {"ul_sl": pr["sl"], "ul_targets": pr["targets"], "kinds": pr.get("target_kinds"), "option": opt}
         try:
@@ -721,7 +725,11 @@ def run_full(ag, prog=lambda m: None, daily_sources=()) -> dict:
     if cc.get("slot") != slot:
         cc.clear()
         cc["slot"] = slot
-    for i, r in enumerate(cands[:20]):
+    # Share a 20-symbol candle budget with ORB. Use the same last completed
+    # close for multiple levels to avoid ranking an unclosed price as confirmed.
+    check_limit = 16 if live and any(u.get("orb_up") or u.get("orb_dn") for u in universe) else 20
+    closes = cc.setdefault("_last_close5",{})
+    for i, r in enumerate(cands[:check_limit]):
         if i % 5 == 0:
             prog(f"5-min confirmation {i}/{min(20, len(cands))}")
         key = f"{r['symbol']}|{r['side']}|{r['ref_level']}"
@@ -731,6 +739,7 @@ def run_full(ag, prog=lambda m: None, daily_sources=()) -> dict:
         _confirm(ag, inst, r, session, live, now)
         if r.get("confirmed") is not None:
             cc[key] = {k: r.get(k) for k in ("confirmed", "break_time", "sl") if k in r}
+            closes[r["symbol"]] = r["last_close5"]
     for r in cands:
         r["targets"] = _targets(r["symbol"], r["side"], r["price"])
         r["status"] = _status(r)
@@ -772,6 +781,35 @@ def run_full(ag, prog=lambda m: None, daily_sources=()) -> dict:
         rows.sort(key=lambda r: (r["status"] != "CONFIRMED", -r["score"]))
         return rows[:20]
     orb_up, orb_dn = orb_rows("CE"), orb_rows("PE")
+    if live:
+        budget = 20 - min(len(cands),check_limit)
+        from itertools import zip_longest
+        for pair in zip_longest(orb_up,orb_dn):
+            for row in pair:
+                if not row or row["status"]!="CONFIRMED":
+                    continue
+                sym = row["symbol"]
+                if sym not in closes:
+                    try:
+                        frame = FF.frame(sym,now)
+                        if frame is not None and len(frame):
+                            closes[sym] = float(frame["close"].iloc[-1])
+                        elif budget>0:
+                            budget -= 1
+                            tmp = dict(row,ref_level=row["entry"])
+                            _confirm(ag,inst,tmp,session,live,now)
+                            if tmp.get("last_close5"):
+                                closes[sym] = tmp["last_close5"]
+                    except Exception:
+                        pass
+                last = SG.number(closes.get(sym))
+                if not last or not (last>row["entry"] if row["side"]=="CE" else last<row["entry"]):
+                    row["status"] = "WATCH"
+                    row["orb_wait"] = "Completed 5m break pending" if last else "5m data pending"
+                else:
+                    row["last_close5"] = last
+        for rows in (orb_up,orb_dn):
+            rows.sort(key=lambda r:(r["status"]!="CONFIRMED",-r["score"]))
     for r in orb_up + orb_dn:
         seen("orb", r, now)
         r["strong"] = r["status"] == "CONFIRMED" and r["stars"] >= 5
@@ -970,6 +1008,16 @@ def run_full(ag, prog=lambda m: None, daily_sources=()) -> dict:
             swing = swing_picks(ag, inst, universe, C, idx, trend, now, session)
         except Exception as e:
             errors.append(f"Swing: {e}")
+    if live:
+        for k, items, label in (("index", [x for x in idx if x.get("confidence")=="OI bias"], "OI bias"),
+                                ("orb", [x for x in orb_up+orb_dn if x.get("status")=="CONFIRMED"], "confirmed"),
+                                ("voi", voi["CE"]+voi["PE"], "volume / OI"),
+                                ("breakout", best, "confirmed with option"),
+                                ("chart", [x for x in pat_pick if x.get("status")=="CONFIRMED"], "confirmed")):
+            SG.scan(k, now, f"{len(items)} {label} before quality checks")
+        if SWING_ON and "14:30" <= now.strftime("%H:%M") <= "15:25":
+            SG.scan("swing",now,"Swing scan error" if any(str(e).startswith("Swing:") for e in errors)
+                    else f"{sum(len(swing.get(k) or []) for k in ('5','10'))} candidates · entries from 15:00")
     prog("Calls tracking")
     from .calls import update_calls
     try:
@@ -1159,12 +1207,16 @@ def fast_tick(ag, res):
     toks = {k: list(dict.fromkeys(v)) for k, v in toks.items()}
     qs = ag.quotes(toks)
     if not qs:
+        for k in ("money","jp"):
+            SG.scan(k,_now(),"Quote batch unavailable")
         return res
     now = _now()
     _rising_spot(inst, names, qs)
     session = pd.Timestamp(res["session"])
     quote_session, live, mins = _session(qs.get(INDEX_SPOT["NIFTY"][1]), now)
     if quote_session != session:
+        for k in ("money","jp"):
+            SG.scan(k,now,"Waiting for today's deep scan")
         # Don't rank a restored yesterday snapshot against today's prices.
         # Tracking existing paper calls still runs with the quote session.
         try:
@@ -1195,6 +1247,7 @@ def fast_tick(ag, res):
     try:
         res["money"] = run_money(ag, inst, live_q, res, now, live)
     except Exception as e:
+        SG.scan("money",now,"Scan error · "+type(e).__name__)
         res.setdefault("errors", []).append(f"Money Machine: {e}")
     try:
         res["strong"] = run_strong(ag, inst, live_q, res, now, live)
@@ -1204,6 +1257,8 @@ def fast_tick(ag, res):
         from .predict import compute as _pc, track as _pt
         from .store import STORE as _PS
         P_ = _pc(res, live_q, now)
+        if live and not P_:
+            SG.scan("jp",now,"Index prediction pending")
         if P_:
             P_["acc"] = _pt(P_, _PS, now) if live else None
             mins_ = now.hour * 60 + now.minute
@@ -1226,6 +1281,8 @@ def fast_tick(ag, res):
                 jp_min = 62                                    # v162: clear trend day (NIFTY ≥ 0.7 % + breadth) = already confirmed
                 P_["jp_why"] = P_["trend_day"]
             P_["jp_min"] = jp_min
+            if live:
+                SG.scan("jp",now,f"{len(jp_)} NIFTY candidates · score {P_.get('prob')} / {jp_min} · 09:45–14:30")
             if jp_:                                            # v162: when the Index Jackpot setup FIRST showed today (time on the card)
                 k_ = f"{now.date()}|{jp_[0]['side']}"
                 JPSEEN.setdefault(k_, now.strftime("%H:%M"))
@@ -1233,14 +1290,31 @@ def fast_tick(ag, res):
             if live and jp_ and P_["prob"] >= jp_min and 9 * 60 + 45 <= mins_ <= 14 * 60 + 30:
                 from .calls import add_simple
                 j = jp_[0]
-                add_simple("INDEXJP", "🔮 Index Jackpot", [{"symbol": j["index"], "side": j["side"], "price": P_["spot"], "sl": None, "score": j["prob"], "stars": 5,
+                from .pulse import feed_time
+                from .calls import rupee_plan
+                tk = j["token"]
+                jq = (ag.quotes({j["exch"]:[tk]}) or {})
+                q = jq.get(tk) or jq.get(str(tk)) or {}
+                bid, ask = _depth(q)
+                stamp = feed_time(q,FF.clock(),60)
+                if (not stamp or stamp.date()!=now.date() or not 0 < bid <= ask
+                        or q.get("exchange") not in (None,j["exch"]) or not FF.price(q.get("ltp"))):
+                    SG.note("jp",now,"Fresh option bid / ask pending")
+                    j["watch_only"] = True
+                else:
+                    stop,targets,risk,codes = rupee_plan(ask,ask*0.7,j["lot"],False)
+                    j.update(entry=ask,ltp=q["ltp"],sl=stop,targets=targets,risk=risk,
+                             spread_pct=round(200*(ask-bid)/(ask+bid),2),
+                             t_rs=[round((v-ask)*j["lot"]) for v in targets])
+                    add_simple("INDEXJP", "🔮 Index Jackpot", [{"symbol": j["index"], "side": j["side"], "price": P_["spot"], "sl": None, "score": j["prob"], "stars": 5,
                                                             "reasons": [P_["text"]] + [x["txt"] for x in P_["signals"] if (x["pts"] > 0) == (P_["dir"] == "UP")][:4],
                                                             "option": {"token": j["token"], "exch": j["exch"], "contract": j["contract"], "strike": j["strike"],
-                                                                       "type": j["side"], "expiry": j["expiry"], "lot": j["lot"],
+                                                                       "type": j["side"], "expiry": j["expiry"], "lot": j["lot"], "spread_pct":j["spread_pct"],
                                                                        "plan": {"entry": j["entry"], "sl": j["sl"], "targets": j["targets"], "risk": j["risk"],
                                                                                 "risk_ok": True, "money": True, "reward_ok": True}}}], now, 2)
         res["predict"] = P_
     except Exception as e:
+        SG.scan("jp",now,"Index scan error · "+type(e).__name__)
         res.setdefault("errors", []).append(f"Predict: {e}")
     try:
         res["ai"] = run_ai(live_q, res, now, live)
@@ -1677,9 +1751,12 @@ def run_ai(live_q, res, now, live):
     for r in (res.get("strong") or {}).get("rows") or []:
         if r.get("strong"):
             pool.append(("🟠 Strong Break", r))
+    from .calls import STORE as store259
+    allowed259 = SG.open_keys(list(store259.load()["calls"].values()),str(now.date()))
     for key, src in (("orb2", "5-min ORB"), ("voi2", "Volume+OI")):
         for r in res.get(key) or []:
-            pool.append((src, r))
+            if (key[:-1],r.get("symbol"),r.get("side")) in allowed259:
+                pool.append((src, r))
     cands, seen = [], set()
     for src, r in pool:
         o, rp = r.get("option") or {}, r.get("rp")
@@ -1754,7 +1831,15 @@ def run_money(ag, inst, live_q, res, now, live):
                           "score": r[f"sc_{side}"], "why": r[f"why_{side}"], "sector": r["sector"], "min_days": 1,
                           "sl": round(r["ltp"] - atr if side == "CE" else r["ltp"] + atr, 2), "targets": [],
                           "reasons": ["👑 Money Machine"] + r[f"why_{side}"][:4]})
-    need = [p for p in picks if not (cache.get(f"{day}|{p['symbol']}|{p['side']}") or {}).get("token")][:3]
+    # Keep the same three lookups per tick. Rotate after unsuccessful attempts.
+    for key in list(cache):
+        if not key.startswith(day+"|"):
+            cache.pop(key,None)
+    need = [p for p in picks if not (cache.get(f"{day}|{p['symbol']}|{p['side']}") or {}).get("token")]
+    if need:
+        turn = C.get("mm_turn",0) % len(need)
+        need = (need[turn:]+need[:turn])[:3]
+        C["mm_turn"] = turn + len(need)
     if need:
         pick_options(ag, inst, need)
         for p in need:
@@ -1766,15 +1851,32 @@ def run_money(ag, inst, live_q, res, now, live):
         o_ = cache.get(f"{day}|{p['symbol']}|{p['side']}")
         if o_:
             toks.setdefault(o_["exch"], []).append(o_["token"])
-    oq = ag.quotes(toks) if (live and toks) else {}
+    oq = (ag.quotes(toks) or {}) if (live and toks) else {}
+    from .pulse import feed_time
+    clock = FF.clock()
+    bad_quotes = 0
     for p in picks:
         o_ = cache.get(f"{day}|{p['symbol']}|{p['side']}")
         if not o_:
             continue
         o_ = dict(o_)
-        q_ = oq.get(o_["token"]) or {}
-        if q_.get("ltp"):
-            o_["ltp"] = o_["ask"] = float(q_["ltp"])
+        q_ = oq.get(o_["token"]) or oq.get(str(o_["token"])) or {}
+        if live:
+            bid, ask = _depth(q_)
+            last = FF.price(q_.get("ltp"))
+            if (not last or not 0 < bid <= ask or feed_time(q_,clock,90) is None
+                    or q_.get("exchange") not in (None,o_["exch"]) or clock.date()!=now.date()):
+                p.pop("option",None)
+                bad_quotes += 1
+                continue
+            spread = round(200*(ask-bid)/(ask+bid),2)
+            if spread>3:
+                cache.pop(f"{day}|{p['symbol']}|{p['side']}",None)
+                bad_quotes += 1
+                p.pop("option",None)
+                continue
+            o_.pop("plan",None)
+            o_.update(bid=bid,ask=ask,ltp=last,spread_pct=spread,no_depth=False)
         p["option"] = o_
         attach_plan(p, o_, now, "Money Machine")
         pl = o_.get("plan") or {}
@@ -1782,6 +1884,8 @@ def run_money(ag, inst, live_q, res, now, live):
             sl_, tg_, rk_, rc_ = rupee_plan(pl["entry"], pl.get("sl"), o_["lot"], False)
             p["rp"] = {"entry": pl["entry"], "sl": sl_, "targets": tg_, "risk": rk_, "t_rs": [round((t - pl["entry"]) * o_["lot"]) for t in tg_], "codes": rc_}
     mm_live(picks, now)
+    if live:
+        SG.scan("money",now,f"{len(picks)} candidates · {sum(bool(p.get('rp')) for p in picks)} plans · {bad_quotes} stale/wide · 09:45–14:30")
     picks.sort(key=lambda p: -p["score"])
     M["picks"] = picks
     M["jackpot"] = next((p for p in picks if p.get("rp") and p["score"] >= 75), None)
@@ -1804,8 +1908,11 @@ def run_money(ag, inst, live_q, res, now, live):
                 if np_ is not None and ((p["side"] == "CE" and np_ <= -0.3) or (p["side"] == "PE" and np_ >= 0.3)):
                     return False
                 return True
-            add_simple("MONEYM", "👑 Money Machine", [p for p in picks if p.get("rp") and p["score"] >= 75 and not p["rp"]["codes"]
-                                                     and (p["option"].get("spread_pct") or 99) <= 5 and _mm_ok(p)], now, 5)
+            ready = [p for p in picks if p.get("rp") and p["score"] >= 75 and not p["rp"]["codes"]
+                     and p["option"].get("spread_pct",99) <= 3 and _mm_ok(p)]
+            if not ready:
+                SG.note("money",now,"Need fresh option, score ≥75, volume ≥1.5× and direction")
+            add_simple("MONEYM", "👑 Money Machine", ready, now, 5)
         except Exception as e:
             res.setdefault("errors", []).append(f"Money calls: {e}")
     return M
@@ -2486,8 +2593,13 @@ def machine_pick(rows, res):
 
 def compute_all_rounder(res):
     agg = {}
+    from .calls import STORE as store259
+    allowed259 = SG.open_keys(list(store259.load()["calls"].values()),str(_now().date()))
+    guarded = {"Breakout/Breakdown":"breakout","Volume+OI":"voi","Swing":"swing","Chart pattern":"chart"}
 
     def add(sym, side, mod, row=None, opt=None, strength=1.0, note=""):
+        if mod in guarded and (guarded[mod],sym,side) not in allowed259:
+            return
         if not sym or side not in ("CE", "PE"):
             return
         a = agg.setdefault(f"{sym}|{side}", {"symbol": sym, "side": side, "modules": {}, "options": {}, "price": None})

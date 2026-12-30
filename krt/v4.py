@@ -347,6 +347,9 @@ def context(fr, gex=None, chain_row=None):
     prev = m5[m5.index.date == days[-2]] if len(days) >= 2 else None
     a5 = float(atr(m5).iloc[-1] or 0)
     vw, sd = session_vwap(td)
+    prev_z = None
+    if len(td) >= 3 and sd.iloc[-2] > 0:
+        prev_z = float((td["close"].iloc[-2]-vw.iloc[-2])/sd.iloc[-2])
     px = float(td["close"].iloc[-1])
     h1c = h1["close"]
     htf = "UP" if (len(h1c) > 50 and h1c.iloc[-1] > ema(h1c, 20).iloc[-1] > ema(h1c, 50).iloc[-1]) else \
@@ -391,6 +394,7 @@ def context(fr, gex=None, chain_row=None):
     return {"px": px, "atr": a5, "vwap": float(vw.iloc[-1]), "sd": float(sd.iloc[-1] or 0), "htf": htf, "slope15": slope15,
             "st5": st5, "st3": st3, "pdh": pdh, "pdl": pdl, "psh": psh, "psl": psl, "eqh": eqh, "eql": eql, "levels": levels,
             "vol_ratio": vol_ratio, "has_vol": has_vol, "delta": delta_proxy, "vwap_cross": vwap_cross, "day_rng": day_rng,
+            "prev_z":prev_z, "prev_rsi":float(rsi(m5["close"]).iloc[-2]) if len(m5)>1 else None,
             "adr": adr, "momentum": momentum, "rsi": float(rsi(m5["close"]).iloc[-1] or 50), "gex": gex, "oi": oi,
             "today": td, "m5": m5, "m3": fr["3M"], "last_t": str(m5.index[-1])}
 
@@ -557,27 +561,42 @@ def s_vwapmr(cx, reg):
     if not sd:
         return None
     z = (px - vw) / sd
+    if len(cx["today"]) < 2:
+        return None
+    # The excursion can occur on the preceding completed 5m candle.
+    # Require a reversal through its high/low with room left before VWAP.
+    last_z = cx.get("prev_z")
+    reentry = bool(cx.get("v4_index") and reg=="SIDEWAYS" and last_z is not None
+                   and abs(last_z)>=2 and 0.75<=abs(z)<2 and last_z*z>0)
+    current_z = z
+    if reentry:
+        z = last_z
     side = "CE" if z <= -1.5 else "PE" if z >= 1.5 else None
     if side is None:
         return {"side": None, "stage": None, "chk": {"VWAP ±2σ band": False}, "notes": [f"VWAP-ல் இருந்து {z:.1f}σ"], "buckets": {}}
     ce = side == "CE"
     td = cx["today"]
-    r_ = cx["rsi"]
+    r_ = cx.get("prev_rsi") if reentry else cx["rsi"]
+    if r_ is None:
+        return None
     rsi_ok = r_ <= 30 if ce else r_ >= 70
-    rng_edge = (px <= td["low"].min() + 0.3 * cx["atr"]) if ce else (px >= td["high"].max() - 0.3 * cx["atr"])
+    edge_px = float(td["close"].iloc[-2]) if reentry else px
+    rng_edge = (edge_px <= td["low"].min() + 0.3 * cx["atr"]) if ce else (edge_px >= td["high"].max() - 0.3 * cx["atr"])
     exh = False
     if cx["has_vol"] and len(td) >= 4:
         v = td["fvol"].fillna(0).tail(3).values
         exh = v[2] < v[1] < v[0]
     last, prev = td.iloc[-1], td.iloc[-2]
     rev = (last["close"] > prev["high"]) if ce else (last["close"] < prev["low"])
+    if reentry and not rev:
+        return None
     chk = {"VWAP ±2σ band": abs(z) >= 2, "RSI extreme": rsi_ok, "Range edge": rng_edge, "Volume exhaustion": exh,
            "Reversal candle": rev, "Sideways regime": reg == "SIDEWAYS"}
     stage = _stage(abs(z) >= 1.5, abs(z) >= 2 and rsi_ok, abs(z) >= 2 and (rsi_ok or rng_edge) and rev and reg == "SIDEWAYS")
     sl = (td["low"].tail(6).min() - 0.3 * cx["atr"]) if ce else (td["high"].tail(6).max() + 0.3 * cx["atr"])
     return {"side": side, "stage": stage, "chk": chk, "spot_sl": round(float(sl), 2), "target_hint": round(vw, 2),
             "buckets": {"trend": reg == "SIDEWAYS", "liquidity": rng_edge, "bos": rev, "volume": exh, "gamma": "POSITIVE" in str((cx.get('gex') or {}).get('zone', '')),
-                        "vwap": abs(z) >= 2}, "notes": [f"VWAP {vw:.1f} · {z:+.1f}σ · RSI {r_:.0f}"]}
+                        "vwap": abs(z) >= 2}, "notes": [f"VWAP {vw:.1f} · {z:+.1f}σ → {current_z:+.1f}σ · RSI {r_:.0f}"]}
 
 
 def score(res, opt_ok, S):
@@ -704,7 +723,7 @@ def scan(ag, inst, full, now, live=True):
             if S["strategies"].get("SILVER"):
                 res["SILVER"] = s_silver(cx, t, S)
             if S["strategies"].get("VWAPMR"):
-                res["VWAPMR"] = s_vwapmr(cx, reg)
+                res["VWAPMR"] = s_vwapmr(dict(cx, v4_index=True), reg)
             # V7 "Silver-grade" filter: Silver Bullet 3/3 win — மற்ற strategies CONFIRMED ஆக Silver மாதிரி confirmations வேணும்
             try:
                 sw_ = sweep(cx["m3"], cx["levels"], look=20)
@@ -826,6 +845,13 @@ def scan(ag, inst, full, now, live=True):
         pk = f"{s_['index']}|{s_['side']}|{s_['strategy']}"
         pend = STATE["pending"]
         go_stage = s_["stage"] == "CONFIRMED" or (proven and s_["stage"] == "READY")
+        if s_["strategy"] in ("SILVER","VWAPMR"):
+            if s_["strategy"]=="VWAPMR" and s_["regime"]!="SIDEWAYS":
+                s_["block"].append("VWAP reversal needs sideways market")
+            if s_.get("block") or not live or (pend.get(pk) or {}).get("day") != str(t.date()):
+                pend.pop(pk,None)
+            elif pk in pend and (t - pd.Timestamp(pend[pk]["started"])).total_seconds()>600:
+                pend.pop(pk,None)
         if s_.get("plan") and not s_["block"] and go_stage:
             pv = pend.get(pk)
             if not S["entry_confirmation"]:
@@ -838,7 +864,7 @@ def scan(ag, inst, full, now, live=True):
                 s_["block"].append(f"Premium buying zone-ஐ தாண்டியது (₹{pv['trigger']}–{pv['trigger'] * 1.03:.2f}) — chase வேண்டாம்")
             else:
                 if not pv or pv["contract"] != s_["option"]["contract"]:
-                    pend[pk] = {"trigger": s_["plan"]["trigger"], "contract": s_["option"]["contract"], "t": t.strftime("%H:%M")}
+                    pend[pk] = {"day":str(t.date()), "started":str(t), "trigger": s_["plan"]["trigger"], "contract": s_["option"]["contract"], "t": t.strftime("%H:%M")}
                 s_["status"] = "WAIT FOR PREMIUM TRIGGER"
                 s_["plan"]["trigger"] = pend[pk]["trigger"]
         elif pk in pend and not go_stage:
@@ -850,9 +876,23 @@ def scan(ag, inst, full, now, live=True):
             if S["duplicate_filter"] and last and (t - pd.Timestamp(last)) < pd.Timedelta(minutes=S["dup_minutes"]):
                 s_["status"] = "DUPLICATE (filtered)"
             else:
-                STATE["last_sig"][pk] = str(t)
+                if s_["strategy"] not in ("SILVER","VWAPMR"):
+                    STATE["last_sig"][pk] = str(t)
                 signals.append(s_)
         final.append(s_)
+    if live and mkt_open:
+        from . import strategy_guard as SG
+        for strategy, key in (("SILVER","silver"), ("VWAPMR","vwap")):
+            matches = [x for x in setups if x["strategy"]==strategy]
+            selected = [x for x in final if x["strategy"]==strategy]
+            desc = "No setup" if not matches else "Another setup ranked higher"
+            if selected:
+                x = max(selected,key=lambda y:y.get("score",0))
+                desc = str((x.get("block") or [x.get("status")])[0])
+            if not S["strategies"].get(strategy):
+                desc = "Disabled in settings"
+            feeds = sum(r.get("status")=="SCANNING" for r in out_idx.values())
+            SG.scan(key,t,f"{feeds} feeds · {len(matches)} setups · {desc}")
     try:
         journal_update(ag, final, t, mkt_open, live)
     except Exception as e:
@@ -961,6 +1001,10 @@ def journal_update(ag, final, t, mkt_open, live):
 
 def journal_to_call(j, t):
     """V4 setup premium trigger ஆனதும் → Calls tab-லும் call (kind V4). அதே contract open-ஆ இருந்தா skip."""
+    # The observation journal accepts weaker and stale rows for research.
+    # Actual V4 calls for these two setups go through the current scan only.
+    if j.get("strategy") in ("SILVER","VWAPMR"):
+        return None
     from .calls import CALLS_LOCK, STORE, _new, OPEN
     day = str(t.date())
     with CALLS_LOCK:
@@ -1005,19 +1049,25 @@ def to_calls(signals, now):
                  "confidence": f"V4 score {s_['score']}",
                  "reasons": [f"{s_['name']} · {s_['regime']}"] + [f"✓ {k}" for k, v in s_["chk"].items() if v] +
                             ([f"Support: {', '.join(SNAME[x] for x in s_['support'])}"] if s_["support"] else [])}
+            r["score"] = s_["score"]
             c = _new("V4", f"V4 {s_['name']}", r, opt, t, day)
             if not c or c["id"] in d["calls"]:
                 continue
             if any(x["date"] == day and x["contract"] == c["contract"] and x["kind"] == "V4" and x["status"] in ("OPEN", "T1 HIT", "T2 HIT")
-                   for x in d["calls"].values()):
+                   for x in d["calls"].values() if not x.get("shadow")):
                 continue
             c.update(grade="A" if s_["score"] >= 85 else "B", qcodes=[], qtext=[], v4={"strategy": s_["strategy"], "regime": s_["regime"],
                      "score": s_["score"], "data_time": s_["data_time"], "trigger": p.get("trigger_hit"), "spot_sl": s_["spot_sl"]},
                      sl0=p["sl"], revisions=[{"t": t.strftime("%H:%M"), "sl": p["sl"], "targets": p["targets"], "why": "signal"}])
             d["calls"][c["id"]] = c
+            if s_["strategy"] in ("SILVER","VWAPMR") and not c.get("shadow"):
+                # A temporary option/risk rejection must not consume a 45-minute cooldown.
+                pk = f"{s_['index']}|{s_['side']}|{s_['strategy']}"
+                STATE["last_sig"][pk] = str(t)
+                STATE["pending"].pop(pk,None)
             STORE.dirty = True
             n += 1
-            if settings().get("telegram"):
+            if not c.get("shadow") and settings().get("telegram"):
                 tg(f"🔥 V4 {s_['name']} · {s_['index']} {o['strike']:g} {s_['side']}\nEntry above ₹{p.get('trigger_hit') or o['ltp']} · SL ₹{p['sl']} · T {p['targets']}", f"v4|{c['id']}")
         if n:
             STORE.save(force=True)
