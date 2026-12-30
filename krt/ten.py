@@ -188,20 +188,22 @@ def s02(d, ctx):
         H, L = d["high"].iloc[i - 20:i].max(), d["low"].iloc[i - 20:i].min()
         body = abs(x["close"] - x["open"]) / max(1e-9, x["high"] - x["low"])
         after = d.iloc[i + 1:]
+        rb = abs(b["close"] - b["open"]) / max(1e-9, b["high"] - b["low"])          # v262: retest candle must be a real body, not a wick
+        buf = 0.2 * a                                                                # v262: SL buffer beyond the retest extreme (wick stop-outs)
         if x["close"] > H:
             touched = after["low"].min() <= H + 0.25 * a
             ch = [(f"20-candle high ₹{H:,.2f} breakout", True), _vol_chk(d, 2.0, i), (f"body {body:.0%} ≥ 65%", body >= 0.65),
-                  ("3 candle-க்குள் retest", touched), ("support hold (retest candle level மேல close)", b["close"] > H and b["close"] > b["open"]),
+                  ("3 candle-க்குள் retest", touched), ("support hold (retest candle level மேல close)", b["close"] > H and b["close"] > b["open"]), (f"retest body {rb:.0%} ≥ 50%", rb >= 0.5),
                   (f"RSI {r:.0f} 55–75", 55 <= r <= 75)]
             if _ok(ctx, "S02", "CE", ch):
-                return _plan("S02", "CE", b["close"], min(b["low"], after["low"].min()), "breakout → retest hold", ch)
+                return _plan("S02", "CE", b["close"], min(b["low"], after["low"].min()) - buf, "breakout → retest hold", ch)
         if x["close"] < L:
             touched = after["high"].max() >= L - 0.25 * a
             ch = [(f"20-candle low ₹{L:,.2f} breakdown", True), _vol_chk(d, 2.0, i), (f"body {body:.0%} ≥ 65%", body >= 0.65),
-                  ("3 candle-க்குள் retest", touched), ("retest rejection (level கீழ close)", b["close"] < L and b["close"] < b["open"]),
+                  ("3 candle-க்குள் retest", touched), ("retest rejection (level கீழ close)", b["close"] < L and b["close"] < b["open"]), (f"retest body {rb:.0%} ≥ 50%", rb >= 0.5),
                   (f"RSI {r:.0f} 25–45", 25 <= r <= 45)]
             if _ok(ctx, "S02", "PE", ch):
-                return _plan("S02", "PE", b["close"], max(b["high"], after["high"].max()), "breakdown → retest rejection", ch)
+                return _plan("S02", "PE", b["close"], max(b["high"], after["high"].max()) + buf, "breakdown → retest rejection", ch)
     return None
 
 

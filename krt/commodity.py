@@ -13,7 +13,6 @@ import pandas as pd
 
 from . import v4 as V, mcxwatch as MW
 from .pulse import feed_time
-from . import strategy_guard as SG
 from .fastfeed import clock, price
 
 # name: (P/L multiplier — ₹ per 1 point per lot, label)
@@ -248,10 +247,7 @@ def _scan_one(ag, inst, name, now, S):
             cands.append(r)
         rank = {"CONFIRMED": 3, "READY": 2, "FORMING": 1}
         cands.sort(key=lambda r: (rank.get(r["stage"], 0), r["preferred"], r["score"]), reverse=True)
-        # Do not let a partial momentum setup displace confirmed order flow.
-        best = next((x for x in cands if x["strategy"]=="ORDERFLOW" and x["stage"]=="CONFIRMED"),None)
-        if not best or (cands and cands[0]["strategy"]!="MCXMOM"):
-            best = cands[0] if cands else None
+        best = cands[0] if cands else None
         row = {"checks":checks, "name": name, "label": COMM[name][1], "status": "OK", "px": round(cx["px"], 2), "vwap": round(cx["vwap"], 2),
                "atr": round(cx["atr"], 2), "pdh": cx.get("pdh"), "pdl": cx.get("pdl"), "regime": reg, "htf": cx.get("htf"),
                "data_time": fr["data_time"], "cands": [{k: c.get(k) for k in ("strategy", "name", "side", "stage", "score", "notes")} for c in cands[:4]],
@@ -266,18 +262,14 @@ def _scan_one(ag, inst, name, now, S):
                     b["why_not"] = []
                     sgn = sum(1 for kk, vv in (b.get("chk") or {}).items() if kk.startswith("Silver-grade") and vv)
                     b["lite"] = best["stage"] == "READY" and b["score"] >= CFG["lite_score"] and (sgn >= 2 or best["strategy"] == "MCXMOM")
-                    if best["strategy"] in ("ORDERFLOW","MCXMOM"):
-                        b["lite"] = False
                     if best["stage"] != "CONFIRMED" and not b["lite"]:
-                        b["why_not"].append("Waiting for confirmation")
+                        b["why_not"].append("Stage READY — CONFIRMED (அல்லது READY + Silver-grade 2) ஆகணும்")
                     if b["score"] < (CFG["lite_score"] if b["lite"] else CFG["min_score"]):
                         b["why_not"].append(f"Score {b['score']} < {CFG['lite_score'] if b['lite'] else CFG['min_score']}")
                     if o["spread_pct"] > CFG["max_spread"]:
                         b["why_not"].append(f"Spread {o['spread_pct']}%")
                     if b["plan"]["risk_rs"] > CFG["risk_cap"]:
                         b["why_not"].append("Planned lot risk above ₹2,500")
-                    if best["strategy"]=="MCXMOM" and o["spread_pct"]>2:
-                        b["why_not"].append("Momentum spread above 2%")
                     b["ok"] = not b["why_not"]
                 else:
                     b["why_not"] = ["Fresh liquid option pending"]
@@ -295,8 +287,6 @@ def ai_choice(rows):
     best = None
     for r in rows:
         b = r.get("best") or {}
-        if b.get("strategy") in ("MCXMOM","ORDERFLOW") and not b.get("guard_open"):
-            continue
         if not b.get("option") or not b.get("plan"):
             continue
         p = None
@@ -349,7 +339,7 @@ def to_calls(rows, now):
                 continue
             if len(mine) >= CFG["max_day"]:
                 break
-            if any(not x.get("shadow") and x["symbol"] == r["name"] and (now - pd.Timestamp(x["signal_time"])).total_seconds() < 7200 for x in mine):
+            if any(x["symbol"] == r["name"] and (now - pd.Timestamp(x["signal_time"])).total_seconds() < 7200 for x in mine):
                 continue
             o, p = b["option"], b["plan"]
             opt = {"token": o["token"], "exch": "MCX", "contract": o["contract"], "strike": o["strike"], "type": b["side"],
@@ -359,19 +349,13 @@ def to_calls(rows, now):
             rr = {"symbol": r["name"], "price": r["px"], "sl": b.get("spot_sl"), "targets": [], "stars": 5, "score": b["score"],
                   "confidence": f"{b['name']} · score {b['score']}", "reasons": [f"🛢 {r['label']}", f"{b['name']} {b['stage']} · {r['regime']}"]
                   + [f"✓ {k}" for k, v in (b.get("chk") or {}).items() if v][:6]}
-            opt["spread_pct"] = o.get("spread_pct")
-            rr["stage"] = b.get("stage")
-            primary = [v for k,v in (b.get("chk") or {}).items() if not k.startswith("Silver-grade")]
-            rr["momentum_ok"] = len(primary)==4 and all(primary)
             c = _new("MCX", f"🛢 {b['name']}", rr, opt, now, day)
             if not c or c["id"] in d["calls"]:
                 continue
-            c["shadow"] = bool(c.get("shadow"))
+            c["shadow"] = bool(c.get("shadow") and str(c.get("shadow_why", "")).startswith("MCX calls after"))   # v110: only the late-MCX filter hides
             if b.get("risk_warn"):
                 c.setdefault("risk_warn", []).append(b["risk_warn"])
-            if c.get("guard259") and not c["shadow"]:
-                b["guard_open"] = True
-            c.update(grade="TEST" if c["shadow"] else "A" if (b["score"] >= 85 and b.get("stage") == "CONFIRMED") else "B", qcodes=[], qtext=[], mcx={"commodity": o.get("commodity"), "fut_px": r["px"]},
+            c.update(grade="A" if (b["score"] >= 85 and b.get("stage") == "CONFIRMED") else "B", qcodes=[], qtext=[], mcx={"commodity": o.get("commodity"), "fut_px": r["px"]},
                      source_label=f"🛢 Commodity · {b['name']}")
             d["calls"][c["id"]] = c
             mine.append(c)
@@ -426,7 +410,7 @@ def track(ag, now):
             c["ltp"] = ltp
             c["pnl_lot"] = round((ltp - c["entry"]) * c["lot"])
             if ltp <= c["sl"]:
-                _close(c, "SL HIT" if not c["hits"] else "TRAIL SL", c["sl"] if c["hits"] and not c.get("guard259") else ltp, str(now))
+                _close(c, "SL HIT" if not c["hits"] else "TRAIL SL", c["sl"] if c["hits"] else ltp, str(now))
                 continue
             for i, t in enumerate(c["targets"]):
                 if i >= len(c["hits"]) and ltp >= t:
@@ -448,29 +432,21 @@ def run_once(ag, inst, now):
         STATE["beat"] = now.strftime("%H:%M:%S")
         errs = []
         rows = scan(ag, inst, now)
-        for strategy, key in (("MCXMOM","mom"), ("ORDERFLOW","flow")):
-            stages = [(r.get("checks") or {}).get(strategy,"") for r in rows]
-            SG.scan(key,now,f"{sum(bool(s) and not s.startswith('ERROR') for s in stages)}/{len(rows)} scanned · {stages.count('READY')} ready · {stages.count('CONFIRMED')} confirmed")
-        for nm_, fn in (("track", lambda: track(ag, now)), ("calls", lambda: to_calls(rows, now))):
-            try:
-                fn()
-            except Exception as e:
-                errs.append(f"{nm_}: {e}")
-        for r in rows:
-            b = r.get("best") or {}
-            if b.get("strategy") in ("MCXMOM","ORDERFLOW") and b.get("ok") and not b.get("guard_open"):
-                b["ok"] = False
-                b.setdefault("why_not",[]).append("Watch / forward test only · see Strategy monitor")
         try:
             ch, jp = ai_choice(rows)
         except Exception as e:
             ch, jp = None, None
             errs.append(f"AI: {e}")
         STATE.update(time=now.strftime("%H:%M:%S"), date=str(now.date()), rows=rows, ai=ch, jackpot=jp, cfg=CFG, open=mcx_open(now))
+        for nm_, fn in (("calls", lambda: to_calls(rows, now)), ("track", lambda: track(ag, now))):
+            try:
+                fn()
+            except Exception as e:
+                errs.append(f"{nm_}: {e}")
         STATE["err"] = " · ".join(errs) or None
         try:
             from .calls import STORE
-            STATE["calls"] = sorted([dict(c) for c in STORE.load()["calls"].values() if not c.get("shadow") and (c["kind"] == "MCX" or c.get("exch") == "MCX")],
+            STATE["calls"] = sorted([dict(c) for c in STORE.load()["calls"].values() if c["kind"] == "MCX" or c.get("exch") == "MCX"],
                                     key=lambda c: c.get("signal_time") or "", reverse=True)[:60]
         except Exception:
             pass

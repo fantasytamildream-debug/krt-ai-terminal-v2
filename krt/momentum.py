@@ -140,7 +140,7 @@ def movers(store=None, side="ALL", top=40):
         lo21 = min(r[4] for r in R[-22:])
         mult = last / lo21 if lo21 >= .05 else None
         tag = next((f"{x}X" for x in (10, 5, 3, 2) if mult and mult >= x), None)
-        out.append(dict(token=tk, sym=s["sym"], strike=s["strike"], side=s["side"], expiry=s["expiry"], contract=s.get("contract"),
+        out.append(dict(token=tk, sym=s["sym"], strike=s["strike"], side=s["side"], expiry=s["expiry"], contract=s.get("contract"), lot=s.get("lot"),
                         last=last, ch=ch, mult=None if mult is None else round(mult, 2), tag=tag, n=len(R), asof=R[-1][0]))
     out.sort(key=lambda x: -(x["ch"].get("1W") if x["ch"].get("1W") is not None else x["ch"].get("1D") or -999))
     return out[:top]
@@ -351,10 +351,41 @@ def run_evening(items_fn, candles_fn, paused_fn, under_fn, sec_of, now=None):
         STATE["busy"] = False
 
 
+def explain(m, L=None):
+    """v262: plain Tamil — is this premium going up or down, what it means for the stock, what to do, history chance. Not a promise."""
+    ch = m.get("ch") or {}
+    d1, d3, w1 = ch.get("1D"), ch.get("3D"), ch.get("1W")
+    up = [v for v in (d1, d3) if v is not None]
+    ce = m.get("side") == "CE"
+    if up and all(v > 0 for v in up):
+        trend, tcls = "🚀 Premium ஏறிக்கொண்டிருக்கு", "up"
+    elif up and all(v < 0 for v in up):
+        trend, tcls = "🔻 Premium இறங்கிக்கொண்டிருக்கு", "dn"
+    else:
+        trend, tcls = "↔ திசை மாறுது (நேற்று ஒரு பக்கம், இன்று வேறு)", "yl"
+    stock = ("stock ஏறுது" if ce else "stock இறங்குது") if tcls == "up" else ("stock இறங்குது" if ce else "stock ஏறுது") if tcls == "dn" else "stock திசை தெளிவில்லை"
+    mult, last = m.get("mult") or 0, m.get("last") or 0
+    if tcls == "up" and mult >= 2:
+        act = f"ஏற்கனவே {mult:g}× ஏறிடுச்சு — இப்போ துரத்த வேண்டாம். அடுத்த நாள் pullback ஆகி 15-min candle மறுபடி {m['side']} பக்கம் close ஆனா மட்டும் paper."
+    elif tcls == "up":
+        act = f"ஏறுது — stock அதே திசையில் 15-min close உடைத்தால் {m['sym']} {m['strike']:g} {m['side']} paper entry (premium ≈ ₹{last:g}). SL = premium 30% கீழ்."
+    elif tcls == "dn":
+        opp = "PE" if ce else "CE"
+        act = f"விழுது — இந்த {m['side']} வேண்டாம். அதே stock {opp} பக்கம் ஏறுதான்னு பார்."
+    else:
+        act = "காத்திரு — 2 நாள் ஒரே திசை வந்தால் மட்டும் பார்."
+    base = (L or {}).get("base")
+    fwd = (L or {}).get("fwd") or CFG["fwd"]
+    chance = (f"கடந்த history-ல் இது போன்ற contract {CFG['x2']:g}× ஆனது {base}% ({fwd} sessions-க்குள்)" if base is not None else
+              "History இன்னும் சேகரிக்கிறது — chance % evening backfill-க்கு பிறகு வரும்")
+    lot = m.get("lot")
+    return dict(m, trend=trend, tcls=tcls, stock=stock, act=act, chance=chance, cost=round(last * lot) if lot and last else None)
+
+
 def build(radar=None, under=None, side="ALL"):
     store = _load("opt_daily.json", {})
     L = _load("learn.json", {})
-    mv = movers(store, side)
+    mv = [explain(m, L) for m in movers(store, side)]
     wl = watchlist(radar, under or {}, L) if radar else []
     return dict(ok=True, movers=mv, learn=L or None, watch=wl, record=record(under or {}), stored=len(store), state=dict(STATE),
                 note="Past patterns do not guarantee the next move. % = what happened in stored history. Paper only.")

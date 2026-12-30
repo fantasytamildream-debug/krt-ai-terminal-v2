@@ -476,30 +476,19 @@ def v4_backtest(days):
 
 
 def advance_after_sweep(ag, inst, send):
+    """v262: back to v258 behaviour (no skip when quotes / OI are older) — only a note for the Strategy monitor."""
     from krt import advance as ADV, bigvol as BV, ailab as AL, fullscan as FS
     from krt.calls import market_ok
-    # A sweep can last several minutes. Re-read the clock, underlying and OI
-    # after the slow operation. Never combine a restored day with today's spikes.
     t = now_ist()
     if not market_open(t) or not "09:20" <= t.strftime("%H:%M") <= "14:30":
         return
     f = STATE.get("full") or {}
     if not FF.recent(FS.C.get("live_q_t"),t,180):
-        SG259.scan("advance",t,"Waiting for a fresh stock quote batch")
-        return
-    if str(f.get("session"))[:10]!=str(t.date()) or not FF.recent(f.get("time"),t,1800):
-        SG259.scan("advance",t,"Today's OI snapshot missing or older than 30 min")
-        return
+        SG259.note("advance",t,"⚠ stock quotes older than 3 min (call still allowed)")
     quotes = FS.C.get("live_q") or {}
-    oi = [r for r in AL.oi_flow(f.get("oi_buildup"),quotes)
-          if r.get("kind") in ("Long Built Up","Short Built Up")]
-    try:
-        ready, watch = ADV.candidates(oi,BV.get,quotes,t,market_ok)
-        SG259.scan("advance",t,f"{len(oi)} OI · {len(ready)} ready · {len(watch)} filtered · need matching 3× spike")
-        ADV.run(ag,inst,t,oi,BV.get,quotes,market_ok,send)
-    except Exception as exc:
-        SG259.scan("advance",t,"Advance scan error · "+type(exc).__name__)
-        raise
+    oi = AL.oi_flow(f.get("oi_buildup"),quotes)
+    SG259.scan("advance",t,f"{len(oi)} OI rows · need matching 3× spike")
+    ADV.run(ag,inst,t,oi,BV.get,quotes,market_ok,send)
 
 
 def bigvol_loop():
@@ -910,11 +899,7 @@ def news_loop():
                     ag_ = ANGEL
                 from krt.notify import both as _both
                 tn = now_ist()
-                from krt import fullscan as NF
-                if ag_ and not FF.recent(NF.C.get("live_q_t"),tn,180):
-                    SG259.scan("news",tn,"Stock quote batch pending")
-                    # Leave alert keys unused so the next fresh scan can notify.
-                else:
+                if True:                               # v262: no skip on older quotes (v258 behaviour)
                     NR.run(ag_,load_inst(ROOT / "data" / "cache") if ag_ else {},c["items"],tn,_both,STATE.get("full"))
                     if ag_:
                         focus = NR.STATE.get("focus") or []
@@ -954,7 +939,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v260"
+APP_VERSION = "v262"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -6449,12 +6434,12 @@ def _expert_index_cmd(full):
     t_ = now_ist()
     mcx_live = t_.weekday() < 5 and "09:00" <= t_.strftime("%H:%M") <= "23:55"
     from krt.calls import STORE as store259
-    allowed259 = SG259.open_keys(list(store259.load()["calls"].values()),str(t_.date())) if mcx_live else set()
+    allowed259 = None                                   # v262: MCX rising cards no longer filtered by v259
     for r in (CM.STATE.get("rows") or []) if mcx_live else []:   # v164: no last-night READY cards before MCX opens
         try:
             b = r.get("best") or {}
             key259 = {"ORDERFLOW":"flow","MCXMOM":"mom"}.get(b.get("strategy"))
-            if key259 and (key259,r.get("name"),b.get("side")) not in allowed259:
+            if False and key259:
                 continue
             if not b.get("side") or b.get("stage") not in ("CONFIRMED", "READY"):
                 continue
@@ -6497,8 +6482,7 @@ def experts_state():
         pb = (LAB.get("prebreak") or {}).get("rows") or []
         A = EX.price_action_oi(lq, lv, oi, npct)
         B = EX.quality_rank(lq, secs, SECTOR, oi, npct, rs, sma)
-        active259 = SG259.open_keys(list(_S.load()["calls"].values()),str(now_ist().date()))
-        C = EX.vcp_breakout([r for r in pb if ("pre",r.get("symbol"),r.get("side")) in active259],rs,sma,lq)
+        C = EX.vcp_breakout(pb, rs, sma, lq)              # v262: v258 behaviour
         jv = (jarvis_state() or {}).get("top") or []
         lab = [e for e in (LAB.get("enter") or {}).get("rows") or [] if e.get("status") == "OK"]
         sm = SMC.STATE.get("setups") or []
@@ -7892,20 +7876,18 @@ def ten_tick(force=False):
                     exp_d = str(pd.Timestamp(str(plan.get("expiry"))).date())
                 except Exception:
                     exp_d = None
+                warn_ = []                                   # v262: no skip — risk / spread / expiry become ⚠ warnings (paper call still comes)
                 if sym in WT_IDX and exp_d == day:
-                    notes.append(f"{sym} {p['sid']}: expiry day — block")
-                    continue
+                    warn_.append("expiry day")
                 lt, dl, lot = float(sel["ltp"]), float(sel.get("delta") or 0.5), int(sel.get("lot") or 1)
                 psl = round(max(lt - dl * p["R"], lt * 0.5), 2)
                 pT = [round(lt + dl * abs(tg - p["entry"]), 2) for tg in p["targets"]]
                 risk = round((lt * 1.02 - psl) * lot)
                 spr = sel.get("spread")
                 if risk > TEN_GUARD["risk"]:
-                    notes.append(f"{sym} {p['sid']}: 1-lot risk ₹{risk:,} > ₹2,500 — skip")
-                    continue
+                    warn_.append(f"1-lot risk ₹{risk:,} > ₹2,500")
                 if spr is not None and spr > 3:
-                    notes.append(f"{sym} {p['sid']}: spread {spr}% — skip")
-                    continue
+                    warn_.append(f"spread {spr}%")
                 liq = 5 if spr is None or spr <= 1 else 3
                 p["score"] += liq
                 for r_ in p["score_rows"]:
@@ -7918,6 +7900,8 @@ def ten_tick(force=False):
                 if len(rec_) >= TEN_GUARD["pause_n"] and sum(float(x["pnl"]) for x in rec_) < 0 and \
                         sum(1 for x in rec_ if x["pnl"] > 0) / len(rec_) < TEN_GUARD["pause_win"]:
                     gw = f"📉 {p['sid']} record நஷ்டம் ({len(rec_)} calls) — paper மட்டும்"
+                if warn_:
+                    gw = "⚠ " + " · ".join(warn_) + " — paper மட்டும்" + (f" · {gw}" if gw else "")
                 TEN["list"].append({"id": f"T10|{day}|{sym}|{p['sid']}|{p['side']}", "date": day, "time": hm, "sid": p["sid"], "name": p["name"],
                                     "symbol": sym, "side": p["side"], "strike": sel.get("strike"), "expiry": plan.get("expiry"), "contract": sel.get("contract"),
                                     "token": sel.get("token"), "exch": sel.get("exch") or ("MCX" if mcx else "NFO"), "lot": lot,
@@ -8411,6 +8395,37 @@ def agent_picks(sec_by=None):
     return uniq[:5]
 
 
+def agent_best_calls(t=None):
+    """v262 ⭐ Mannan AI: today's calls ONLY from strategies whose real record is ACTIVE / IMPROVING / STABLE (decay table, charges included)
+    + Trident TAKE calls. Open calls first. Information only — nothing blocked."""
+    from krt.ai import STATE as _AIS, BOX_SKIP
+    from krt.calls import STORE as _S
+    t = t or now_ist()
+    day = str(t.date())
+    dec = {r["module"]: r for r in ((_AIS.get("opt") or {}).get("decay") or [])}
+    good = {m: r for m, r in dec.items() if r["status"] in ("ACTIVE", "IMPROVING", "STABLE") and m not in BOX_SKIP}
+    d = _S.load()
+    OP = ("OPEN", "T1 HIT", "T2 HIT", "T3 HIT", "T4 HIT")
+    rows = []
+    for c in (d.get("calls") or {}).values():
+        m = c.get("source") or c.get("kind")
+        if c.get("date") != day or m not in good or c.get("status") in ("VOID", "CANCELLED") or c.get("kind") in ("PICK", "AIPICK"):
+            continue
+        r = good[m]
+        rows.append({"from": m, "status_rec": r["status"], "win": r["rwin"], "n": r["n"], "pf": r["pf"], "time": c.get("time"),
+                     "call": f"{c.get('symbol')} {c.get('strike') or ''} {c.get('side') or ''}".strip(), "side": c.get("side"),
+                     "entry": c.get("entry"), "sl": c.get("sl"), "targets": (c.get("targets") or [])[:3], "status": c.get("status"),
+                     "ltp": c.get("ltp"), "pl": round(c.get("pnl_lot") or 0), "open": c.get("status") in OP, "warn": c.get("risk_warn")})
+    for x in (TEN.get("list") or []) if TEN.get("day") == day else []:
+        if x.get("take"):
+            rows.append({"from": f"🔱 Trident {x.get('sid')} {x.get('name')}", "status_rec": "TAKE", "win": None, "n": None, "pf": None, "time": x.get("time"),
+                         "call": f"{x.get('symbol')} {x.get('strike') or ''} {x.get('side')}", "side": x.get("side"), "entry": x.get("entry"),
+                         "sl": x.get("sl"), "targets": (x.get("targets") or [])[:3], "status": x.get("status"), "ltp": x.get("ltp"),
+                         "pl": round(x.get("pnl") or 0), "open": x.get("status") in OP, "warn": None})
+    rows.sort(key=lambda r: (not r["open"], {"ACTIVE": 0, "IMPROVING": 1, "TAKE": 1, "STABLE": 2}.get(r["status_rec"], 3), str(r["time"])), reverse=False)
+    return {"rows": rows[:30], "good": sorted(good), "day": day, "pl": sum(r["pl"] for r in rows)}
+
+
 def agent_snapshot(sym=None, side=None):
     """every agent section from data already in the terminal. Doctor cached 10 min; the rest is cheap. Strike AI only for a chosen symbol."""
     from krt import agent as AG
@@ -8525,12 +8540,16 @@ def agent_snapshot(sym=None, side=None):
         else:
             warn.append(f"{sym}: 5-min chart கிடைக்கல (spelling சரியா? F&O symbol மட்டும் — NIFTY, TCS, GOLD…)")
     picks = agent_picks(sec_by)
+    try:
+        best_calls = agent_best_calls(t)
+    except Exception as e:
+        best_calls = {"err": str(e)[:120], "rows": []}
     stale = [r["symbol"] for r in radar if r["stage"] < 4 and not r.get("fresh")]
     if stale and market_open(t):
         warn.append(f"{len(stale)} charts-ல கடைசி candle 10 நிமிஷத்துக்கு மேல பழசு — அவற்றை நம்பாதீங்க")
     snap = {"asof": t.strftime("%Y-%m-%d %H:%M"), "market_open": bool(market_open(t)), "doctor": rep, "competition": comp, "radar": radar[:30],
             "challenge": chal, "sectors": sec, "news": news_rows, "daily": daily, "rise": rise, "routine": AG.routine(hm),
-            "selected": sym, "sel": sel, "strikes": strikes, "warnings": warn, "picks": picks, "ten": ten_view(), "dropped": AGT.get("dropped") or [], "chat": AG.CHAT["log"][-6:],
+            "selected": sym, "sel": sel, "strikes": strikes, "warnings": warn, "picks": picks, "best_calls": best_calls, "ten": ten_view(), "dropped": AGT.get("dropped") or [], "chat": AG.CHAT["log"][-6:],
             "limits": ["tick / footprint / market depth history இல்லை", "Moneycontrol · Reuters · Trendlyne paid feeds இல்லை",
                        "delivery % data இல்லை", "orders இல்லை — research + paper மட்டும்"]}
     AGT["snap"] = snap
@@ -9570,14 +9589,54 @@ def mom_items():
     names = sorted((inst.get("opts") or {}).keys())
     names = [n_ for n_ in names if n_ not in ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX")]
     U = mom_under(names)
-    spots = {k: v[-1][4] for k, v in U.items() if v}
+    spots = mom_spots()                                   # v262: live / saved F&O quotes for EVERY stock (h5y cache had only opened stocks → only DMART)
+    for k, v in U.items():
+        if v and k not in spots:
+            spots[k] = v[-1][4]
+    spots = {k: v for k, v in spots.items() if k in set(names)}
     return MO.universe(inst, spots, lambda i, s_, d: contracts(i, s_, 3), str(now_ist().date()))
+
+
+def mom_spots(save=False):
+    """v262: last price of every F&O stock — Pulse live view, else the Rising spot book, else the copy saved during market hours."""
+    from krt import fullscan as FSm, momentum as MO
+    out = {}
+    try:
+        for k, v in (PULSE.LIVE.view(FF.clock())[0] or {}).items():
+            if isinstance(v, dict) and v.get("ltp"):
+                out[k] = float(v["ltp"])
+    except Exception:
+        pass
+    try:
+        _, book = FSm.C.get("rising_spot") or (None, None)
+        for k, v in (book or {}).items():
+            if k not in out and isinstance(v, dict) and v.get("ltp"):
+                out[k] = float(v["ltp"])
+    except Exception:
+        pass
+    fp = MO.DIR / "spots.json"
+    if out and save:
+        try:
+            MO.DIR.mkdir(parents=True, exist_ok=True)
+            fp.write_text(json.dumps({"t": str(now_ist()), "spots": out}))
+        except Exception:
+            pass
+    if len(out) < 50:
+        try:
+            old = json.loads(fp.read_text()).get("spots") or {}
+            for k, v in old.items():
+                out.setdefault(k, v)
+        except Exception:
+            pass
+    return out
 
 
 def mom_loop():
     from krt import momentum as MO
     while True:
         try:
+            if market_open(now_ist()):
+                mom_spots(save=True)                  # v262: keep today's prices for the evening backfill
             if angel_configured():
                 MO.run_evening(mom_items, lambda ex, tk, iv, a, b: get_angel().candles(ex, tk, iv, a, b), lambda: get_angel().paused("candle"),
                                mom_under, _radar_sec())
@@ -11030,8 +11089,7 @@ def prebreak_loop():
             def prebreak_checked():
                 from krt import fullscan as FS
                 if not FF.recent(FS.C.get("live_q_t"),t,180):
-                    SG259.scan("pre",t,"Fresh stock batch pending")
-                    return
+                    SG259.note("pre",t,"⚠ stock batch older than 3 min (scan still runs)")
                 radar = AL.prebreak_run(ANGEL,load_inst(ROOT / "data" / "cache"),t,STATE.get("full") or {}) or {}
                 picks = radar.get("rows") or []
                 SG259.scan("pre",t,f"{len(picks)} watched · {sum(r.get('status')=='BREAKING' for r in picks)} breaking")

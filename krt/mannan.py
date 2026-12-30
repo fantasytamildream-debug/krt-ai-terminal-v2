@@ -1054,14 +1054,12 @@ def run_commodity(ag, inst, now):
             if p["risk_rs"] > CM.CFG["risk_cap"]:
                 return None, f"Risk ₹{p['risk_rs']:,}/lot > ₹{CM.CFG['risk_cap']:,}"
             r["ul_targets"] = _ul_targets(r["px"], r["sl"], r["side"])
-            opt = {"token": o["token"], "exch": "MCX", "spread_pct":o.get("spread_pct"), "contract": o["contract"], "strike": o["strike"], "type": r["side"],
+            opt = {"token": o["token"], "exch": "MCX", "contract": o["contract"], "strike": o["strike"], "type": r["side"],
                    "expiry": o["expiry"], "lot": o["mult"], "plan": {"entry": p["entry"], "sl": p["sl"], "targets": p["targets"], "risk": p["risk_rs"],
                                                                     "risk_ok": True, "money": True, "reward_ok": True, "v4": True}}
             r["option"] = {k: o.get(k) for k in ("strike", "expiry", "ltp", "spread_pct", "commodity")}
             r["plan"] = p
             return opt, None
-        from . import strategy_guard as SG
-        SG.scan("cmd",now,f"{len(fr_all)} fresh feeds · {sum(bool(r.get('ok')) for r in rows)} candidates")
         out = _finish("CMD", rows, now, mk)
         out["date"] = str(now.date())
         out["stats"] = stats

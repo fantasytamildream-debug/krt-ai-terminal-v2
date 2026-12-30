@@ -6,7 +6,6 @@ import time
 import threading
 import pandas as pd
 from .config import load_settings
-from . import strategy_guard as SG
 from .store import STORE
 from .paper import quote as paper_quote
 from .telegram import send as tg
@@ -53,7 +52,7 @@ class TracedLock:
 CALLS_LOCK = TracedLock()
 
 OPEN = ("OPEN", "T1 HIT", "T2 HIT", "T3 HIT", "T4 HIT")
-INTRA = ("ADVANCE", "JACKPOT", "INTRADAY", "GAMMA", "ELITE", "POWER-A", "POWER-B", "ALL ROUNDER", "MACHINE", "V4", "PICK", "GOKI", "MOVERS", "BREAKOUT", "ORB", "VOI", "AIPICK", "STRONG", "MONEYM", "INDEXJP", "CHART", "MANNAN-IDX", "MANNAN-STK", "NEWS", "PREBRK", "DSK", "FOOTPRINT", "COMBO", "MANNAN-GU")
+INTRA = ("JACKPOT", "INTRADAY", "GAMMA", "ELITE", "POWER-A", "POWER-B", "ALL ROUNDER", "MACHINE", "V4", "PICK", "GOKI", "MOVERS", "BREAKOUT", "ORB", "VOI", "AIPICK", "STRONG", "MONEYM", "INDEXJP", "CHART", "MANNAN-IDX", "MANNAN-STK", "NEWS", "PREBRK", "DSK", "FOOTPRINT", "COMBO", "MANNAN-GU")
 SKIPPED = {"day": None, "n": 0, "items": [], "log": []}
 
 
@@ -246,13 +245,8 @@ def _reject(day, kind, src, r, opt, code, now=None, extra=""):
 
 
 def _new(kind, src, r, opt, now, day, hold=0, session=None):
-    key259 = SG.identify(kind, src)
     p = (opt or {}).get("plan")
     if not p or not opt.get("token"):
-        SG.note(key259, now, "Option plan or token pending")
-        return None
-    if key259 and (not SG.number(opt.get("lot"),0) > 0 or not SG.number(p.get("entry"),0) > 0):
-        SG.note(key259, now, "Invalid lot size or entry")
         return None
     if hold and p.get("risk") is not None:   # Holding (swing / elite hold / pattern): தனி risk cap (default ₹5,000)
         try:
@@ -301,7 +295,6 @@ def _new(kind, src, r, opt, now, day, hold=0, session=None):
         c["hold_until"] = str(pd.bdate_range(session, periods=hold + 1)[-1].date())
     try:
         if not (0 < float(c["sl"]) < float(c["entry"]) < float(c["targets"][0])):
-            SG.note(key259, now, "Invalid premium plan")
             return None            # Entry ≤ SL / negative RR plan → call இல்லை
     except Exception:
         return None
@@ -318,26 +311,6 @@ def _new(kind, src, r, opt, now, day, hold=0, session=None):
     except Exception:
         pass
     why = quality_v6(c, now)
-    if key259:
-        # Run after every stop/target adjustment and before any storage or delivery.
-        # Trial and manual rows never gain eligibility by being in the old green lane.
-        if not why:
-            book = STORE.load()["calls"]
-            reason = SG.check(key259, c, r, list(book.values()), now, load_settings().get("risk") or {})
-            if reason:
-                why = ("RISK259", reason)
-        if why:
-            SG.note(key259, now, why[1] if why[0]=="RISK259" else why[0])
-            _reject(day, kind, src, c, opt, why[0], now, why[1])
-            return None
-        if kind=="PREBRK" and c.get("shadow_code")=="Q_FORWARD_259":
-            # Legacy ailab.prebreak_run drops shadows. It invokes _new under
-            # CALLS_LOCK and only stores non-shadow results itself.
-            c.update(intraday=True, grade="TEST", qcodes=[], qtext=[])
-            if c["id"] not in book:
-                book[c["id"]] = c
-                STORE.dirty = True
-            return None
     if why and why[0] in SHADOW_CODES:
         c.update(shadow=True, shadow_why=why[1], shadow_code=why[0])     # main list-ல் வராது · paper-ல் track ஆகும் → optimizer recover பார்க்கும்
         return c
@@ -605,8 +578,6 @@ def green_list():
 
 
 def free_lane(c):
-    if SG.identify(c.get("kind"), c.get("source")):
-        return False
     k = _src_key(c.get("source") or c.get("kind"))
     if k in FREE_KEYS or k.replace(" ", "") in {x.replace(" ", "") for x in FREE_KEYS}:
         return True
@@ -864,7 +835,7 @@ def _quality_v6(c, now):
     e, sl = float(c["entry"]), float(c["sl"])
     is_idx = c["symbol"] in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY")
     need = 8 if is_idx else QV6["min_sl_pct"]          # stock options 15% · index 8%
-    if (e - sl) / e * 100 < need and not (c["kind"] == "V4" and SG.identify("V4",c["source"])):
+    if (e - sl) / e * 100 < need:
         # v100: reject பண்ணாம SL-ஐ minimum-க்கு widen (₹2,500 rupee SL பெரிய lots-ல் 10% ஆகி எல்லா modules-ம் இங்கே block ஆச்சு)
         lot = float(c.get("lot") or 1)
         new_sl = round(e * (1 - need / 100), 2)
@@ -881,8 +852,6 @@ def _quality_v6(c, now):
         try:
             from .ai import blocked as _blk
             b_ = _blk(c)
-            if b_ and b_[0] == "Q_LEARNED" and SG.identify(c["kind"],c["source"]):
-                return b_
             if b_ and b_[0] in UNLOCK:
                 c.setdefault("risk_warn", []).append("⚠ " + b_[1] + " (unlocked — AI agents judge it)")
                 b_ = None
@@ -895,8 +864,6 @@ def _quality_v6(c, now):
     np_ = MARKET.get("nifty_pct") or 0
     if (c["side"] == "CE" and np_ <= -QV6["counter_pct"]) or (c["side"] == "PE" and np_ >= QV6["counter_pct"]):
         if c["symbol"] not in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX") and QV6.get("no_limits"):
-            if SG.identify(c["kind"],c["source"]):
-                return ("Q_COUNTER", "Against current market")
             c.setdefault("risk_warn", []).append(f"⚠ against market — NIFTY {np_:+.2f}%")
         elif c["symbol"] not in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"):
             return ("Q_COUNTER", f"NIFTY {np_:+.2f}% — எதிர் side stock call இல்லை")
@@ -974,15 +941,6 @@ def guide(c, now):
 def _close(c, status, price, when):
     c.update(status=status, exit=price, exit_time=when)
     c["pnl_lot"] = round((price - c["entry"]) * c["lot"])
-    if c.get("guard259"):
-        try:
-            from .ai import charges
-            fees = SG.number(charges(c))
-            if fees is not None and fees>=0:
-                c.update(charges=fees,net_lot=c["pnl_lot"]-fees)
-        except Exception:
-            pass  # adaptive.net labels its fallback estimate
-
 
 
 def update_calls(ag, session, now, live, best, orb, voi, idx, swing, add=True, patterns=(), gamma=(), gu=(),
@@ -1025,7 +983,7 @@ def _apply_px(c, ltp, now, tg):
         age = (now - pd.Timestamp(c.get("signal_time") or f"{c['date']} {c['time']}")).total_seconds()
     except Exception:
         age = 9e9
-    if not c.get("seen") and not c.get("hits") and c.get("kind") != "PICK" and not c.get("guard259") and age <= 180 and ltp <= c["sl"]:
+    if not c.get("seen") and not c.get("hits") and c.get("kind") != "PICK" and age <= 180 and ltp <= c["sl"]:
         c.update(seen=1, status="VOID", ltp=ltp, exit=ltp, exit_time=str(now), pnl_lot=0,
                  void_why=f"stale entry — premium was already ₹{ltp} (below SL ₹{c['sl']}) when the call came")
         return True, True
@@ -1040,7 +998,7 @@ def _apply_px(c, ltp, now, tg):
     if ltp <= c["sl"] and not (c.get("no_sl_before_t1") and not c["hits"]):
         c["hits"].append(f"SL {now:%d-%m %H:%M}")
         # Trail SL (T1 பின்) = stop order — SL விலையில் exit (paper). முதல் SL = LTP-ல்.
-        _close(c, "SL HIT" if not c["hits"][:-1] else "TRAIL SL", (c["sl"] if c["hits"][:-1] and not c.get("guard259") else ltp), str(now))
+        _close(c, "SL HIT" if not c["hits"][:-1] else "TRAIL SL", (c["sl"] if c["hits"][:-1] else ltp), str(now))
         if gu_:
             tg(f"GAMMA-UNWIND exit: {c['symbol']} {c['strike']} {c['side']} @ {ltp} ({c['status']}) P/L/lot ₹{c['pnl_lot']}")
         changed = True
@@ -1059,7 +1017,7 @@ def _apply_px(c, ltp, now, tg):
                 c.setdefault("revisions", []).append({"t": now.strftime("%H:%M"), "sl": c["sl"], "why": "T2 → SL T1"})
                 if gu_:
                     tg(f"🔁 Trailing stop update: {c['symbol']} {c['strike']:g} {c['side']} SL → {c['sl']} (T1)")
-            if c["kind"] in IMPORTANT_KINDS and not gu_ and not c.get("shadow"):
+            if c["kind"] in IMPORTANT_KINDS and not gu_:
                 tg(f"✅ T{i} HIT · {c['kind']} · {c['symbol']} {c['strike']:g} {c['side']} @ ₹{ltp} (entry ₹{c['entry']})\n" +
                    (f"👉 SL → entry ₹{c['entry']}" if i == 1 else f"👉 SL → T1 ₹{c['targets'][0]}" if i == 2 else "👉 T3 — full exit"), f"t{i}|{c['id']}")
             if gu_:
@@ -1093,21 +1051,20 @@ def fast_track(ag, now):
                 continue
             ltp = _f((qs.get(tk) or {}).get("ltp"))
             manual = c.get("kind") == "PICK"
-            if manual or c.get("guard259"):
-                if (manual or not c.get("hold_until")) and c.get("date") != str(now.date()):
+            if manual:
+                if c.get("date") != str(now.date()):
                     continue
-                from .fastfeed import clock as _clock259
-                tick = paper_quote(c, qs.get(tk), now if manual else _clock259())
+                tick = paper_quote(c, qs.get(tk), now)
                 if tick is None:
                     continue
                 ltp, c["paper_tick"] = tick
             if not ltp:
                 continue
             changed, closed = _apply_px(c, ltp, now, tg)
-            if (manual or (c.get("guard259") and not c.get("hold_until"))) and not closed and c.get("exch") != "MCX" and now.hour*60+now.minute >= 920:
+            if manual and not closed and c.get("exch") != "MCX" and now.hour*60+now.minute >= 920:
                 _close(c, "EOD EXIT", ltp, str(now))
                 changed = closed = True
-            persist |= (manual and changed) or (bool(c.get("guard259")) and closed)
+            persist |= manual and changed
             if not closed:
                 c["pnl_lot"] = round((c["ltp"] - c["entry"]) * c["lot"])
             n += 1
@@ -1138,20 +1095,12 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
     flag = pub.setdefault(day, {})
     changed = False
 
-    publish = add  # keep the argument before the local function shadows it
-
     def add(c):
         nonlocal changed
         if not c:
             return None
         if now.weekday() >= 5 or not (9 * 60 + 15 <= now.hour * 60 + now.minute < 15 * 60 + 30):
             return None            # Market closed → புது live call இல்லை
-        if c.get("shadow_code")=="Q_FORWARD_259":
-            if c["id"] not in calls:
-                c.update(grade="TEST", qcodes=[], qtext=[])
-                calls[c["id"]] = c
-                changed = True
-            return None
         intra_ = not c.get("hold_until")
         for x in calls.values():   # ஒரே contract ஒரே நாள் வேறு setup-லும் வந்தா → புது call இல்லை, source சேர்த்து ஒரே call
             if (x["date"] == c["date"] and x["contract"] == c["contract"]
@@ -1160,8 +1109,6 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
                     and x["kind"] not in ("MACHINE","PICK") and c["kind"] not in ("MACHINE","PICK")):
                 # Keep an earlier filtered copy from swallowing a later valid signal.
                 if x.get("shadow") and not c.get("shadow") and x["id"]!=c["id"]:
-                    continue
-                if x.get("guard259") and x.get("shadow"):
                     continue
                 srcs = x.setdefault("sources", [x.get("source") or x["kind"]])
                 if c["source"] not in srcs:
@@ -1187,7 +1134,6 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
             if c["grade"] == "C" and free_lane(c):      # v143: free-lane module → warning, not a block
                 c.setdefault("risk_warn", []).append("⚠ grade C: " + ", ".join(QCODE_TXT.get(x, x) for x in codes) + " — smaller size")
             elif c["grade"] == "C":       # V5: Grade C intraday call வராது — rejected log-ல் மட்டும்
-                SG.note(c.get("guard259"), now, "Grade C · " + ", ".join(codes))
                 _reject(c["date"], c["kind"], c["source"], c, {"contract": c["contract"]}, codes[0] if codes else "GRADE_C", now,
                         ", ".join(QCODE_TXT.get(x, x) for x in codes))
                 return None
@@ -1206,9 +1152,6 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
         if bk_:      # v149 (user): never stop calls — the brake is now a warning + ranking penalty, the call still comes
             c["brake"] = bk_[1]
             c.setdefault("risk_warn", []).append("⚠ " + bk_[1])
-        if bk_ and c.get("guard259"):
-            SG.note(c["guard259"], now, "Learned brake")
-            return None
         if (not c.get("shadow") and c["grade"] == "A" and c["source"] in PULLBACK_SRC
                 and not c.get("hold_until") and _qcfg()["pullback"] and c.get("ul_price")):
             try:
@@ -1219,12 +1162,7 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
             except Exception:
                 ul_tok, atr_ = None, None
             if ul_tok:
-                if c["id"] in d.get("pending", {}):
-                    return None
-                if c.get("guard259"):
-                    SG.note(c["guard259"], now, "Waiting for pullback")
                 imm = dict(c, id=c["id"] + "|IMM", shadow=True, variant="IMMEDIATE", hits=[])   # பழைய rule: உடனே entry
-                imm.pop("guard259",None)
                 calls[imm["id"]] = imm
                 d.setdefault("pending", {})[c["id"]] = {"call": c, "created": str(now), "sig_ul": c["ul_price"], "ul_sl": c.get("ul_sl"),
                                                         "atr": atr_ or c["ul_price"] * 0.01, "ul_token": ul_tok,
@@ -1245,7 +1183,7 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
     seen_ = {}
     for cid_ in sorted(calls, key=lambda k: (calls[k]["date"], calls[k]["time"])):
         x = calls[cid_]
-        if x.get("kind") == "PICK" or x.get("guard259"):
+        if x.get("kind") == "PICK":
             continue  # distinct user entries must survive the scanner's de-duplication
         k_ = (x["date"], x["contract"], bool(x.get("hold_until")), bool(x.get("shadow")), x.get("variant"), x["kind"] if x["kind"] in ("MACHINE", "PICK") else "")
         if k_ in seen_:
@@ -1281,7 +1219,7 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
                    " · ".join(f"T{i+1} ₹{t}" for i, t in enumerate(p.get("targets") or [])) +
                    f"\nConfidence {r['confidence']}% · Expiry {o.get('expiry')}\n" + "\n".join("• " + w for w in r.get("why", [])[:5]) +
                    "\n(Paper/alert only — not advice)", f"elite|{cid}")
-    if publish and live and mins < 15 * 60 + 15:
+    if add and live and mins < 15 * 60 + 15:
         # Jackpot: ஒரு நாளுக்கு ஒரு CE + ஒரு PE — 4★+, CONFIRMED, liquid option, risk limit உள்ளே
         for side in ("CE", "PE"):
             if flag.get(f"jackpot_{side}"):
@@ -1371,7 +1309,7 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
             cid = add(_new("GAMMA", "Gamma blast", r, gm["option"], now, day))
             if cid:
                 flag[gk] = cid
-    if publish and live and mins < 15 * 60 + 15:
+    if add and live and mins < 15 * 60 + 15:
         npc = MARKET.get("nifty_pct") or 0
         for p in patterns:
             # V5.3 Pattern 5D upgrade (win 22% இருந்தது): CONFIRMED / TRIGGERED + score ≥70 + NIFTY direction எதிர் இல்லை + 10:00–2:00
@@ -1388,7 +1326,7 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
             r["confidence"] = f"{p.get('stars', 0)}★"
             add(_new("PATTERN 5D", "Chart pattern", r, p.get("option"), now, day, 5, session))
     # Swing: 3:00 PM-க்கு பிறகு ஒரு முறை publish (அன்றைய close அருகில் confirm)
-    if publish and live and 14 * 60 + 30 <= mins <= 15 * 60 + 25 and not flag.get("swing"):
+    if add and live and 14 * 60 + 30 <= mins <= 15 * 60 + 25 and not flag.get("swing"):
         n_ = 0
         for key in ("10", "5"):
             for r in swing.get(key, []):
@@ -1456,14 +1394,6 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
             if c["risk"] > ((load_settings().get("risk") or {}).get("max_risk_per_trade", 2500)):
                 _reject(day, c["kind"], c["source"], c, {"contract": c["contract"]}, "RISK_CAP", now, f"pullback entry risk ₹{c['risk']}")
                 continue
-            key259 = SG.identify(c["kind"],c["source"])
-            if key259:
-                c.update(sl0=c["sl"], force_codes=_rc)
-                evidence = c.get("guard_evidence") or {}
-                reason = SG.check(key259,c,evidence,list(calls.values()),now,load_settings().get("risk") or {})
-                if reason or c.get("shadow"):
-                    SG.note(key259,now,reason or "Forward trial only")
-                    continue
             c.update(id=c["id"] + "|PB", time=now.strftime("%H:%M"), entry_type="PULLBACK", ltp=o, max_ltp=o, min_ltp=o,
                      time_stop=None)
             calls[c["id"]] = c
@@ -1474,10 +1404,8 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
     for c in open_:
         q = qs.get(c["token"])
         ltp = _f(q.get("ltp")) if q else 0
-        if c["kind"] == "PICK" or c.get("guard259"):
-            from .fastfeed import clock as _clock259
-            fresh = now if c["kind"]=="PICK" else _clock259()
-            tick = paper_quote(c, q, fresh) if c.get("hold_until") or c["date"]==str(fresh.date()) else None
+        if c["kind"] == "PICK":
+            tick = paper_quote(c, q, now) if c["date"] == str(now.date()) else None
             if tick is None:
                 continue
             ltp, c["paper_tick"] = tick
@@ -1558,7 +1486,7 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
         STORE.dirty = True
     STORE.save(force=changed and live)
 
-    allc = sorted((x for x in calls.values() if x.get("shadow_code")!="Q_FORWARD_259"), key=lambda c: (c["date"], c["time"]), reverse=True)
+    allc = sorted(calls.values(), key=lambda c: (c["date"], c["time"]), reverse=True)
 
     def stats(rows):
         closed = [c for c in rows if c["status"] not in OPEN]
@@ -1823,10 +1751,9 @@ def add_pick(row, ltp, now, lots=1):
         r = {"symbol": row["symbol"], "price": None, "sl": None, "targets": [], "stars": 0, "confidence": "My pick",
              "reasons": ["✋ நீங்க Live Board-ல் pick பண்ணது"] + ([f"Modules: {', '.join(row.get('src_modules') or [])}"] if row.get("src_modules") else [])
                         + ([f"🟠 Early: {row['early']}"] if row.get("early") else [])}
-        r["lots"] = lots
         c = _new("PICK", "My pick", r, opt, now, day)
         if not c:
-            return None, "Paper pick blocked · verify all-lot risk, daily stop and SL / targets"
+            return None, "Plan உருவாக்க முடியல (SL / target)"
         base = c["id"]
         seq = 1
         while c["id"] in d["calls"]:
@@ -1986,31 +1913,21 @@ def add_simple(kind, src, rows, now, max_day=10 ** 6):
         mine = [x for x in d["calls"].values() if x["date"] == day and x["kind"] == kind]
         for r in rows:
             if len(mine) >= max_day:
-                SG.note(SG.identify(kind,src), now, "Daily module limit reached")
                 break
             if any(x["symbol"] == r["symbol"] and x["side"] == r["side"] for x in mine):
-                SG.note(SG.identify(kind,src), now, "Already tracked for this symbol and side")
                 continue
             o = r.get("option") or {}
-            rr = {**r, "symbol": r["symbol"], "price": r.get("price"), "sl": r.get("sl"), "targets": r.get("targets") or [], "stars": r.get("stars", 3),
+            rr = {"symbol": r["symbol"], "price": r.get("price"), "sl": r.get("sl"), "targets": r.get("targets") or [], "stars": r.get("stars", 3),
                   "vol_ratio": r.get("vol_ratio"), "confidence": f"{r.get('stars', 3)}★ · score {r.get('score')}",
                   "reasons": [f"⚡ {src} V2"] + list(r.get("reasons") or [])[:4]}
             c = _new(kind, src, rr, o, now, day)
             if not c or c["id"] in d["calls"]:
                 continue
-            if c.get("guard259") in ("orb","voi") and not c.get("shadow"):
-                codes = quality_gate(c,d["calls"],now)
-                if set(codes) & {"RANGE_DAY","COUNTER_TREND","AFTER_2PM","TIME_OPEN_NOISE","RVOL_LT_15"}:
-                    SG.note(c["guard259"], now, "Grade C · " + ", ".join(codes))
-                    continue
-                if any(z["call"].get("contract")==c["contract"] for z in d.get("pending",{}).values()):
-                    SG.note(c["guard259"],now,"Waiting for pullback")
-                    continue
-            c.update(grade="TEST" if c.get("shadow_code")=="Q_FORWARD_259" else ("A" if (r.get("score") or 0) >= 75 else "B"), qcodes=[], qtext=[])
+            c.update(grade="A" if (r.get("score") or 0) >= 75 else "B", qcodes=[], qtext=[])
             d["calls"][c["id"]] = c
             mine.append(c)
             n += 1
-            if not c.get("shadow") and kind != "ADVANCE":  # ADVANCE sends its own detailed notification
+            if not c.get("shadow"):  # v110: filtered (shadow) calls send no alert
                 tg(f"⚡ {src} {r.get('stars', 3)}★ · {r['symbol']} {o.get('strike'):g} {r['side']}\nEntry ₹{c['entry']} · SL ₹{c['sl']} · T1 ₹{c['targets'][0]} (paper)", f"v2|{c['id']}")
         if n:
             STORE.dirty = True
@@ -2070,8 +1987,6 @@ def add_gu_classic(c0, ev, now, K, lite=False):
              "reasons": [("🎯 GU CLASSIC LITE — 0.9.2 gates ✓ + OI unwind + " + str(ev.get("core_n")) + "/4 core checks") if lite
                          else "🎯 GU CLASSIC (0.9.2 rules) — 5 checks ஒரே 5-min candle-ல் ✓"] + [f"{'✓' if v else '✗'} {k}" for k, v in ev["checks"].items()]
                         + [f"ℹ {k}: {'✓' if v else '✗' if v is False else '–'}" for k, v in (ev.get("info") or {}).items()]}
-        opt["spread_pct"] = ev.get("spread")
-        r["classic_valid"] = ev.get("ok") or (ev.get("lite") and ev.get("falling"))
         c = _new("GU-CLASSIC", "Gamma Unwind Classic", r, opt, now, day, hold=K["hold_days"], session=pd.Timestamp(day))
         if not c or c["id"] in d["calls"]:
             return 0

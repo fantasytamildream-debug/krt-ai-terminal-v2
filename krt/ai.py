@@ -233,7 +233,11 @@ def optimize(calls, min_n=8):
         dec = decay(by)
     except Exception:
         dec = []
-    STATE["opt"] = {"mods": mods, "blocks": blocks, "pink_cfg": PINK, "doctor": doc, "decay": dec}
+    try:
+        box = best_box(calls, dec, doc)
+    except Exception as e:
+        box = {"err": str(e)[:160]}
+    STATE["opt"] = {"mods": mods, "blocks": blocks, "pink_cfg": PINK, "doctor": doc, "decay": dec, "bestbox": box}
     try:                                                # v192: commodity strategies that are ACTIVE / IMPROVING now feed Spider high-win
         from krt import spider as _SP
         _SP.DYN_WL = {r["module"] for r in dec if r["status"] in ("ACTIVE", "IMPROVING") and "🛢" in str(r["module"])}
@@ -553,6 +557,62 @@ def loss_doctor(by, mods, blocks, min_n=15):
     out.sort(key=lambda r: r["net"])
     return out
 
+
+
+# ═══════════════ v262 ⭐ BEST STRATEGIES BOX — calls from 29-12-2026 onward, P/L adds up every day ═══════════════
+BOX_FROM = "2026-12-29"
+BOX_SKIP = {"Elite intraday", "Elite holding", "OI Footprint"}          # user: over-losing, not wanted
+OPEN_ST = ("OPEN", "T1 HIT", "T2 HIT", "T3 HIT", "T4 HIT")
+
+
+def best_box(calls, dec, doc=None, since=BOX_FROM):
+    """Every strategy the decay table does NOT mark DISABLED (ACTIVE / IMPROVING / STABLE / UNDER REVIEW / WEAKENING),
+    minus the user's unwanted list. For each: calls since `since`, P/L per day (after charges), total, today, open calls,
+    and one improve idea. Nothing here blocks a call."""
+    st = {r["module"]: r for r in (dec or [])}
+    ideas = {}
+    for r in doc or []:
+        c0 = (r.get("causes") or [None])[0]
+        if c0:
+            ideas[r["module"]] = f"{c0.get('title')} → {c0.get('fix')}"
+    keep = {m for m, r in st.items() if r["status"] != "DISABLED" and m not in BOX_SKIP}
+    rows, days_all = {}, set()
+    for c in calls or []:
+        m = c.get("source") or c.get("kind")
+        if m not in keep or c.get("kind") in ("PICK", "AIPICK") or c.get("status") in ("VOID", "CANCELLED") or not c.get("entry"):
+            continue
+        d = str(c.get("date") or "")
+        if d < since:
+            continue
+        days_all.add(d)
+        R = rows.setdefault(m, {"module": m, "days": {}, "calls": [], "open": 0, "open_pl": 0, "win": 0, "closed": 0})
+        if c.get("status") in OPEN_ST:
+            R["open"] += 1
+            R["open_pl"] += round(c.get("pnl_lot") or 0)
+        else:
+            x = net_of(c)
+            R["days"][d] = R["days"].get(d, 0) + round(x)
+            R["closed"] += 1
+            R["win"] += x > 0
+        R["calls"].append({"date": d, "time": c.get("time"), "call": f"{c.get('symbol')} {c.get('strike') or ''} {c.get('side') or ''}".strip(),
+                           "entry": c.get("entry"), "sl": c.get("sl0") or c.get("sl"), "targets": (c.get("targets") or [])[:3],
+                           "status": c.get("status"), "pl": round(c.get("pnl_lot") or 0)})
+    today = max(days_all) if days_all else None
+    out = []
+    for m in keep:
+        r = st[m]
+        R = rows.get(m, {"module": m, "days": {}, "calls": [], "open": 0, "open_pl": 0, "win": 0, "closed": 0})
+        R["calls"] = sorted(R["calls"], key=lambda x: (x["date"], str(x["time"])), reverse=True)[:8]
+        R.update(total=sum(R["days"].values()), today=R["days"].get(today, 0) if today else 0, status=r["status"], why=r["why"],
+                 hist_win=r["win"], hist_n=r["n"], rwin=r["rwin"], pf=r["pf"], idea=ideas.get(m) or UPGRADES.get(m) or
+                 ("லாபம் தொடருது — அப்படியே வை" if r["status"] in ("ACTIVE", "IMPROVING") else r["why"]),
+                 winp=round(R["win"] / R["closed"] * 100) if R["closed"] else None)
+        out.append(R)
+    order = {"ACTIVE": 0, "IMPROVING": 1, "STABLE": 2, "UNDER REVIEW": 3, "WEAKENING": 4}
+    out.sort(key=lambda R: (order.get(R["status"], 9), -R["total"]))
+    return {"since": since, "today": today, "days": sorted(days_all), "rows": out,
+            "total": sum(R["total"] for R in out), "today_total": sum(R["today"] for R in out),
+            "open": sum(R["open"] for R in out), "skipped": sorted(BOX_SKIP | {m for m, r in st.items() if r["status"] == "DISABLED"})}
 
 
 # ═══════════════ v191 📉 SIGNAL DECAY — is a strategy losing its edge? ═══════════════

@@ -1,0 +1,19 @@
+KRT v262 — 30 Dec 19:01 requests (paper only, no orders)
+1) No blocks: v259 strategy gates removed. commodity / fullscan / calls / v4 / gamma_unwind / mannan back to v258 behaviour
+   (free lane warnings, MCX READY/Lite, GU daily pick, news / pre-breakout / advance not skipped on older quotes, My Pick never blocked).
+   Strategy monitor + Doctor stay as information / "improve idea" only.
+2) ⭐ நல்ல Strategies Box (History P/L tab, top): every strategy not DISABLED (ACTIVE / IMPROVING / STABLE / UNDER REVIEW / WEAKENING),
+   without Elite intraday / OI Footprint. Calls from 29-12 onward, P/L per day after charges, total, today, open, 💡 improve idea. Adds up daily.
+3) Chart Room chart: height follows the phone screen (~62% of screen; was ~185px), pinch zooms the chart (not the page).
+4) FOOTDEX live chart: STRONG BUY / STRONG SELL arrows (EMA 9/21 cross + volume ≥1.5× + footprint buyers/sellers + RSI side, completed candle),
+   T1 / T2 / SL lines always for the latest one, "இந்த chart-ல் முந்தைய signals: T1 x% · T2 y%". S78/B84 dots → "விற்பவர் அதிகம் / வாங்குபவர் அதிகம்",
+   OR5L → "காலை 5-min Low" etc.
+5) Simple-view footprint: ▲ BUY பக்கம் / ▼ SELL பக்கம் / ⏸ WAIT box with Buyers % · Sellers % on every candle + last-3-candle indicator.
+6) KRT Momentum: prices for ALL F&O stocks (only DMART had cached history) → evening backfill covers all; every row says ஏறுது / இறங்குது,
+   what it means for the stock, what to do, premium × lot, history chance.
+7) KRT AI Intelligence chart: position box only to the right of the last candle, far targets don't squash candles, EMA 21 + VWAP,
+   AI verdict (எடு / காத்திரு / வேண்டாம்) on top of the chart.
+8) Mannan AI: ⭐ today's calls only from ACTIVE / IMPROVING / STABLE strategies + Trident TAKE, at the top.
+   Trident: 1-lot risk > ₹2,500 / spread > 3% / expiry day → call still comes as paper with ⚠ (was skipped).
+   S02 Breakout + Retest (0% win): retest candle body ≥ 50% + SL 0.2 ATR beyond the retest extreme.
+No profit guarantee. Past % ≠ future. Upload outside market hours (after 23:30 or before 09:00).

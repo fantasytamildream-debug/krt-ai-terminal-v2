@@ -321,6 +321,34 @@ function planLines(d){ const r=d.live&&d.live.symbol===ST.sym?d.live:null, L=(d.
   (ls.get('hl_'+ST.sym,[])||[]).forEach(p=>out.push([p,'#38bdf8',1,0,'my line '+n(p)]));
   return out; }
 function ha(B){ const o=[]; B.forEach((c,i)=>{ const cl=(c[1]+c[2]+c[3]+c[4])/4, op=i?(o[i-1].open+o[i-1].close)/2:(c[1]+c[4])/2; o.push({time:c[0],open:op,high:Math.max(c[2],op,cl),low:Math.min(c[3],op,cl),close:cl}); }); return o; }
+/* v262 STRONG BUY / STRONG SELL: completed candle where EMA 9 crosses EMA 21 + volume ≥1.5× 20-candle avg + footprint delta same side
+   (when that candle has footprint) + RSI side. T1 = 1R, T2 = 2R (R = ATR 14). History = earlier signals on this same chart: did T1 / T2 come
+   before SL within 12 candles? Rules, not a promise. Paper only. */
+const KLS={PDH:'நேற்றைய High',PDL:'நேற்றைய Low',PWH:'போன வார High',PWL:'போன வார Low',PMH:'போன மாத High',PML:'போன மாத Low',OR5H:'காலை 5-min High',OR5L:'காலை 5-min Low'};
+function strongSig(B){ const out={list:[],last:null,p1:null,p2:null,n:0}; if(!B||B.length<30) return out;
+  const e9=ema(B,9).map(x=>x.value), e21=ema(B,21).map(x=>x.value), R=rsi(B), rv={}; R.forEach(x=>rv[x.time]=x.value);
+  const fp={}; (((ST.fp||{}).candles)||[]).forEach(f=>{ if(ST.fp.tf===ST.tf){ const tot=(f.buy||0)+(f.sell||0); if(tot>0) fp[f.t+19800]=(f.delta||0)/tot*100; } });
+  const tr=B.map((c,i)=>i?Math.max(c[2]-c[3],Math.abs(c[2]-B[i-1][4]),Math.abs(c[3]-B[i-1][4])):c[2]-c[3]);
+  const last=B.length-1;          /* last candle may still be forming → never used (no repaint) */
+  for(let i=21;i<B.length;i++){ if(i===last) break;
+    const up=e9[i-1]<=e21[i-1]&&e9[i]>e21[i], dn=e9[i-1]>=e21[i-1]&&e9[i]<e21[i]; if(!up&&!dn) continue;
+    const av=B.slice(Math.max(0,i-20),i).reduce((a,c)=>a+(c[5]||0),0)/Math.min(20,i); if(!(av>0&&B[i][5]>=1.5*av)) continue;
+    const d=fp[B[i][0]], r=rv[B[i][0]]; if(d!=null&&(up?d<10:d>-10)) continue; if(r!=null&&(up?r<50:r>50)) continue;
+    const atr=tr.slice(Math.max(1,i-13),i+1).reduce((a,b)=>a+b,0)/Math.min(14,i), px=B[i][4], s=up?1:-1;
+    const x={t:B[i][0],i,side:up?'BUY':'SELL',px,sl:px-s*atr,t1:px+s*atr,t2:px+s*2*atr,fp:d,vol:+(B[i][5]/av).toFixed(1)};
+    let hit=0, done=false; for(let j=i+1;j<=Math.min(B.length-1,i+12);j++){ const hi=B[j][2], lo=B[j][3];
+      if(up?lo<=x.sl:hi>=x.sl){ done=true; break; } if(up?hi>=x.t2:lo<=x.t2){ hit=2; done=true; break; } if(up?hi>=x.t1:lo<=x.t1) hit=Math.max(hit,1); }
+    x.hit=hit; x.done=done||i+12<=B.length-1; x.res=x.done?(hit===2?'✅T2':hit===1?'✅T1':'❌'):''; out.list.push(x); }
+  const past=out.list.filter(x=>x.done); out.n=past.length;
+  if(past.length){ out.p1=Math.round(past.filter(x=>x.hit>=1).length/past.length*100); out.p2=Math.round(past.filter(x=>x.hit>=2).length/past.length*100); }
+  out.last=out.list[out.list.length-1]||null; return out; }
+function strongPanel(){ const S=CH.ss; if(!S) return ''; const L=S.last;
+  const hist=S.n?'இந்த chart-ல் முந்தைய '+S.n+' signals: T1 வந்தது <b>'+S.p1+'%</b> · T2 <b>'+S.p2+'%</b>'+(S.n<8?' (குறைவு — நம்ப வேண்டாம்)':''):'முந்தைய signal இல்லை — history இல்லை';
+  if(!L) return '<div style="margin-bottom:5px;border-bottom:1px solid #334155;padding-bottom:4px"><b>📌 STRONG BUY / SELL</b> <span class="fdh">இப்போ signal இல்லை (EMA 9/21 cross + volume 1.5× + buyers/sellers + RSI சேரணும்)</span><div class="fdh">'+hist+'</div></div>';
+  const up=L.side==='BUY', tm=new Date(L.t*1000).toISOString().slice(11,16);
+  return '<div style="margin-bottom:5px;border-bottom:1px solid #334155;padding-bottom:4px"><div style="font-weight:900;font-size:15px" class="'+(up?'up':'dn')+'">'+(up?'🟢 STRONG BUY → CE':'🔴 STRONG SELL → PE')+' · '+tm+(L.done?' · '+(L.hit===2?'✅ T2 வந்தது':L.hit===1?'✅ T1 வந்தது':'❌ SL'):' · நடக்குது')+'</div>'+
+    '<div>Entry '+n(L.px)+' · <span class="dn">SL '+n(L.sl)+'</span> · <span class="up">T1 '+n(L.t1)+'</span> · <span class="up">T2 '+n(L.t2)+'</span></div>'+
+    '<div class="fdh">ஏன்: EMA 9 '+(up?'மேலே':'கீழே')+' cross · volume '+L.vol+'×'+(L.fp!=null?' · '+(up?'buyers':'sellers')+' '+Math.abs(Math.round(L.fp))+'% அதிகம்':'')+'</div><div class="fdh">'+hist+'</div></div>'; }
 function ema(B,n){ const k=2/(n+1); let e=null; return B.map(c=>{ e=e==null?c[4]:c[4]*k+e*(1-k); return {time:c[0],value:+e.toFixed(2)}; }); }
 function vwap(B){ let day=null,pv=0,v=0; return B.map(c=>{ const d=Math.floor(c[0]/86400); if(d!==day){day=d;pv=0;v=0} const tp=(c[2]+c[3]+c[4])/3; pv+=tp*(c[5]||0); v+=(c[5]||0); return {time:c[0],value:+(v?pv/v:tp).toFixed(2)}; }); }
 function bb(B,n=20,m=2){ const u=[],l=[],mid=[]; B.forEach((c,i)=>{ if(i<n-1) return; const s=B.slice(i-n+1,i+1).map(x=>x[4]), a=s.reduce((p,q)=>p+q,0)/n, sd=Math.sqrt(s.reduce((p,q)=>p+(q-a)**2,0)/n);
@@ -374,7 +402,7 @@ async function drawChart(d){ chartShell(); chartTF(); await Promise.all([loadCha
   if(CH.ind.bbu){ const [u,m,l]=bb(B); CH.ind.bbu.setData(u); CH.ind.bbm.setData(m); CH.ind.bbl.setData(l); }
   if(CH.ind.st) CH.ind.st.setData(supertrend(B)); if(CH.ind.rsi) CH.ind.rsi.setData(rsi(B));
   const mk=(D.marks||[]).filter(m=>B.some(c=>c[0]===m.t)).map(m=>({time:m.t,position:m.side==='CE'?'belowBar':'aboveBar',color:m.side==='CE'?'#22c55e':'#ef4444',shape:m.side==='CE'?'arrowUp':'arrowDown',text:(m.side==='CE'?'BUY':'SELL')+(m.strong?' ★':'')}));
-  if(O.guide&&G&&G.ok){ (G.marks||[]).forEach(m=>{ const t=bt(m.t-19800); if(B.some(c=>c[0]===t)) mk.push({time:t,position:m.side==='BUY'?'belowBar':'aboveBar',color:m.side==='BUY'?'#86efac':'#fca5a5',shape:'circle',text:m.text}); }); }
+  if(O.guide&&G&&G.ok){ (G.marks||[]).forEach(m=>{ const t=bt(m.t-19800); if(B.some(c=>c[0]===t)) mk.push({time:t,position:m.side==='BUY'?'belowBar':'aboveBar',color:m.side==='BUY'?'#86efac':'#fca5a5',shape:'circle',text:m.side==='BUY'?'வாங்குபவர் அதிகம்':'விற்பவர் அதிகம்'}); }); }
   if(O.guide){ (((d.pro||{}).edge||{}).events||[]).filter(x=>x.kind!=='WEAK BREAK').slice(0,6).forEach(x=>{ const t=bt(x.t); if(!B.some(c=>c[0]===t)) return;
       mk.push({time:t,position:x.side==='CE'?'belowBar':'aboveBar',color:x.kind==='WEAK BREAK'?'#facc15':x.side==='CE'?'#4ade80':'#f87171',shape:'square',text:x.kind==='CONFIRMED BREAK'?'⚡'+n(x.price):x.kind==='WEAK BREAK'?'⚠':'🐋'}); }); }
   { (((d.pro||{}).edge||{}).inst||[]).forEach(x=>{ const t=bt(x.t); if(!B.some(c=>c[0]===t)) return;
@@ -382,17 +410,21 @@ async function drawChart(d){ chartShell(); chartTF(); await Promise.all([loadCha
       mk.unshift({time:t,position:x.side==='CE'?'belowBar':'aboveBar',color:bad?'#64748b':st==='CONFIRMED'?(x.side==='CE'?'#00e676':'#ff1744'):'#fbbf24',shape:bad?'circle':x.side==='CE'?'arrowUp':'arrowDown',size:bad?1:2,
         text:bad?'✗ '+x.kind+' failed':st==='CONFIRMED'?'🏦 '+x.kind+' ✓':'🏦 '+x.kind+'? confirm காத்திரு'}); }); }
   (((CH.data||{}).kbreaks)||[]).forEach(x=>{ if(!B.some(c=>c[0]===x.t)) return; const up=x.dir==='UP';
-    mk.push({time:x.t,position:up?'belowBar':'aboveBar',color:up?'#22d3ee':'#fb7185',shape:up?'arrowUp':'arrowDown',text:(up?'⬆ ':'⬇ ')+x.k}); });
+    mk.push({time:x.t,position:up?'belowBar':'aboveBar',color:up?'#22d3ee':'#fb7185',shape:up?'arrowUp':'arrowDown',text:(up?'⬆ மேலே உடைந்தது: ':'⬇ கீழே உடைந்தது: ')+(KLS[x.k]||x.k)}); });
+  { const SS=strongSig(B); CH.ss=SS; SS.list.forEach(x=>mk.push({time:x.t,position:x.side==='BUY'?'belowBar':'aboveBar',color:x.side==='BUY'?'#00e676':'#ff1744',shape:x.side==='BUY'?'arrowUp':'arrowDown',size:2,
+      text:(x.side==='BUY'?'STRONG BUY':'STRONG SELL')+(x.res?' '+x.res:'')})); }
   myLineAlerts(B);
   if(CH.series.setMarkers) CH.series.setMarkers(mk.sort((a,b)=>a.time-b.time));
   const PL=planLines(d), key=PL.filter(x=>/BREAK|SL|^T\d|→/.test(x[4])).map(x=>+x[0]); CH.ext=key.length?[Math.min(...key),Math.max(...key)]:null;
+  { const L_=CH.ss&&CH.ss.last; if(L_&&!L_.done){ const up=L_.side==='BUY'; PL.push([L_.t1,'#22c55e',2,0,'T1 '+(up?'▲':'▼')+' '+n(L_.t1)+(CH.ss.p1!=null?' · '+CH.ss.p1+'%':''),0],[L_.t2,'#16a34a',2,0,'T2 '+n(L_.t2)+(CH.ss.p2!=null?' · '+CH.ss.p2+'%':''),0],[L_.sl,'#ef4444',2,2,'SL '+n(L_.sl),0]); } }
   CH.lines.forEach(l=>{try{CH.series.removePriceLine(l)}catch(_){}}); CH.blinkL=[]; CH.lines=PL.map(([p,c,w,st,t,bl])=>{ const L=CH.series.createPriceLine({price:+p,color:c,lineWidth:w,lineStyle:st,axisLabelVisible:true,title:t}); if(bl) CH.blinkL.push({L,c,w}); return L; });
   boardPanel(G);
   if(CH.fit){ const ts=CH.chart.timeScale(); ts.setVisibleLogicalRange({from:Math.max(0,B.length-70),to:B.length+6}); CH.fit=false; } }
 function myLineAlerts(B){ const L=ls.get('hl_'+ST.sym,[])||[]; if(!L.length||B.length<3) return; const c=B[B.length-2], p=B[B.length-3];
   L.forEach(x=>{ if((p[4]-x)*(c[4]-x)<0){ const up=c[4]>x; fire('my|'+ST.sym+'|'+x+'|'+c[0],'level','🔔 '+ST.sym+' உங்க line '+n(x)+' '+(up?'மேலே':'கீழே')+' close ('+n(c[4])+')',c[0]-19800+tsec()); } }); }
 /* v253 indication board: after a break → where it is going (T1/T2/T3 + historical reach %) · before → both sides */
-function boardPanel(G){ const b=$('board'); if(!b) return; const BD=G&&G.ok?G.board:null; if(!BD||!CH.opt.guide){ b.style.display='none'; return; }
+function boardPanel(G){ const b=$('board'); if(!b) return; const BD=G&&G.ok?G.board:null;
+  if(!CH.opt.guide){ b.style.display='none'; return; } if(!BD){ const sp=strongPanel(); if(sp){ setH(b,sp); b.style.display=''; } else b.style.display='none'; return; }
   const pc=p=>p==null?'<span class="fdh">–</span>':'<b class="'+(p>=60?'up':p>=40?'yl':'dn')+'">'+p+'%</b>';
   const rowT=(P)=>P.targets.map(t=>'<div>'+(t.hit?'✅':'🎯')+' T'+t.k+' <b>'+n(t.price)+'</b> · போக வாய்ப்பு '+pc(t.p)+'</div>').join('')+'<div class="fdh">SL '+n(P.sl)+' · R '+n(P.R)+(P.n?' · past breaks n='+P.n+(P.enough?'':' (குறைவு)'):' · history இன்னும் இல்லை')+(P.stop!=null?' · SL first '+P.stop+'%':'')+'</div>';
   let h=''; const r=ST.d&&ST.d.live&&ST.d.live.symbol===ST.sym?ST.d.live:null;
@@ -405,6 +437,7 @@ function boardPanel(G){ const b=$('board'); if(!b) return; const BD=G&&G.ok?G.bo
   else { b.style.borderColor='#334155'; h='<div style="font-weight:800">🧭 Break ஆனால் எங்கே போகும்?</div>'+(BD.pre||[]).map(P=>'<div style="margin-top:4px" class="'+(P.side==='UP'?'up':'dn')+'"><b>'+e(P.ta)+' → '+P.opt+'</b></div>'+rowT(P)).join(''); }
   { const K=((CH.data||{}).keylv)||[], lt=((CH.data||{}).candles||[]).slice(-1)[0]; if(K.length&&lt) h+='<div style="margin-top:4px;border-top:1px solid #334155;padding-top:3px"><b>📏 Key levels</b>'+
       K.map(x=>{ const ab=lt[4]>=x.price; return '<div>'+e(x.k)+' '+n(x.price)+' · <span class="'+(ab?'up':'dn')+'">'+(ab?'மேலே ▲':'கீழே ▼')+'</span> <small class="fdh">'+e(KLN[x.k]||x.label||'')+'</small></div>'; }).join('')+'</div>'; }
+  h=strongPanel()+h;
   setH(b,h+'<small class="fdh" title="'+e(BD.rule||'')+'">% = past same-type breaks ('+e(BD.src||'')+', '+(BD.days||0)+' நாள்) · promise இல்லை</small>'); b.style.display=''; }
 setInterval(()=>{ try{ const on=Math.floor(Date.now()/600)%2===0; (CH.blinkL||[]).forEach(x=>x.L.applyOptions({color:on?x.c:'#ffffff',lineWidth:on?x.w:x.w+1}));
   if(CH.ib&&CH.series){ CH.ib.on=!CH.ib.on; CH.series.setData(CH.ib.on?CH.ib.a:CH.ib.b); } }catch(_){} },650);
@@ -467,9 +500,20 @@ function fpStrip(cols){ const B=cols.slice(-8), lo=Math.min(...B.map(c=>c.l)), h
     g+='<g class="fd-fpc" data-t="'+c.t+'" style="cursor:pointer"><rect x="'+(i*cw)+'" y="0" width="'+cw+'" height="'+(H+34)+'" fill="transparent"/><line x1="'+x+'" x2="'+x+'" y1="'+y(c.h)+'" y2="'+y(c.l)+'" stroke="'+cc+'" stroke-width="2"/><rect x="'+(x-8)+'" width="16" y="'+Math.min(y(c.o),y(c.c))+'" height="'+Math.max(2,Math.abs(y(c.o)-y(c.c)))+'" fill="'+cc+'" rx="2"/>'+
       '<circle cx="'+x+'" cy="'+(H+8)+'" r="8" fill="'+lc+'"/><text x="'+x+'" y="'+(H+12)+'" text-anchor="middle" font-size="11" font-weight="800" fill="#04130b">'+lab+'</text><text x="'+x+'" y="'+(H+30)+'" text-anchor="middle" font-size="10" fill="#94a3b8">'+e(time(c.t).slice(0,5))+'</text></g>'; });
   return '<div class="box" style="margin-top:0"><b>📊 கடைசி candles (Angel chart மாதிரி)</b><div class="scroll"><svg width="'+(B.length*cw)+'" height="'+(H+36)+'">'+g+'</svg></div><small>கீழே வட்டம்: <span class="up">B = buyers ஜெயிச்சாங்க</span> · <span class="dn">S = sellers</span> · <span class="yl">= சமம்</span> · candle-ஐ தொட்டால் chart-ல் காட்டும்</small></div>'; }
+/* v262 side indicator: ▲ BUY பக்கம் / ▼ SELL பக்கம் / ⏸ WAIT with buyers % vs sellers % (estimated footprint) */
+function fpSideBox(bp,mv,lab,big){ const sp=100-bp; let side='WAIT', why='சமம் — காத்திரு';
+  if(bp>=60&&mv>=0){ side='BUY'; why='buyers ஜெயிக்கிறாங்க + விலை ஏறுது'; } else if(sp>=60&&mv<=0){ side='SELL'; why='sellers ஜெயிக்கிறாங்க + விலை இறங்குது'; }
+  else if(bp>=60){ why='buyers அதிகம் ஆனா விலை இறங்குது (மேலே தடுப்பு) — காத்திரு'; } else if(sp>=60){ why='sellers அதிகம் ஆனா விலை ஏறுது (கீழே தாங்கல்) — காத்திரு'; }
+  const c=side==='BUY'?'#22c55e':side==='SELL'?'#ef4444':'#eab308', ar=side==='BUY'?'▲':side==='SELL'?'▼':'⏸', t=side==='BUY'?'BUY பக்கம்':side==='SELL'?'SELL பக்கம்':'WAIT';
+  return '<div style="'+(big?'display:flex;gap:12px;align-items:center;margin:0 0 8px;padding:8px 12px;':'flex:0 0 108px;text-align:center;padding:6px;')+'border:2px solid '+c+';border-radius:12px;background:rgba(15,23,42,.6)">'+
+    '<div style="font-size:'+(big?34:30)+'px;line-height:1;color:'+c+';font-weight:900">'+ar+'</div><div style="'+(big?'flex:1':'')+'"><div style="font-weight:900;color:'+c+';font-size:'+(big?17:14)+'px">'+t+'</div>'+
+    '<div style="font-size:'+(big?14:12)+'px"><span class="up">Buyers '+bp+'%</span> · <span class="dn">Sellers '+sp+'%</span></div>'+
+    '<div class="fdh" style="font-size:11px">'+e(lab)+(big?' · '+e(why):'')+'</div></div></div>'; }
 function fpSimple(fp){ const cols=fpCols(fp).filter(c=>c.fp); if(!cols.length) return '<p class="fdh">Footprint இன்னும் இல்லை.</p>';
   const w=(fp&&fp.width)||.05, sec=tsec(), now=Date.now()/1000, B=cols.slice(-6).reverse(), G=CH.guide;
   const all=fpCols(fp); let h=(G&&G.ok?'<div class="box" style="border:2px solid #60a5fa;margin-top:0"><b>🧭 இப்போ என்ன?</b><div style="font-size:15px">'+e(G.head)+'</div><div class="'+(G.flow==='BUYERS'?'up':G.flow==='SELLERS'?'dn':'yl')+'">'+e(G.flow_ta)+'</div></div>':'')+fpStrip(all);
+  { const D3=cols.filter(c=>now>=c.t+sec).slice(-3); if(D3.length){ const bs=D3.reduce((a,c)=>a+(c.fp.buy||0),0), ss=D3.reduce((a,c)=>a+(c.fp.sell||0),0), bp=bs+ss?Math.round(bs/(bs+ss)*100):50, mv=D3[D3.length-1].c-D3[0].o;
+      h+=fpSideBox(bp,mv,'கடைசி '+D3.length+' முடிந்த candles',true); } }
   B.forEach((col,i)=>{ const st=fpStory(col,cols[cols.length-1-i-1],w); if(!st) return; const c=st.win==='BUY'?'#22c55e':st.win==='SELL'?'#ef4444':'#eab308', done=now>=col.t+sec;
     h+='<div class="box fd-fpc" data-t="'+col.t+'" style="border-left:6px solid '+c+';border-radius:12px;cursor:pointer">'+
      '<div class="row"><b style="font-size:16px">'+e(time(col.t).slice(0,5))+'–'+e(time(col.t+sec).slice(0,5))+' '+(done?'✅':'⏳')+'</b>'+
@@ -477,7 +521,7 @@ function fpSimple(fp){ const cols=fpCols(fp).filter(c=>c.fp); if(!cols.length) r
      '<div style="display:flex;gap:10px;align-items:flex-start;margin-top:6px">'+fpCandleSVG(col,Math.min(col.l,...(col.fp.cells||[]).map(x=>x[0])),Math.max(col.h,...(col.fp.cells||[]).map(x=>x[0])),120,130)+'<div style="flex:1;min-width:0">'+
      '<div class="meter" style="height:22px;margin:0 0 6px"><div style="width:'+st.bp+'%;background:#22c55e">'+(st.bp>=25?'வாங்கினது '+st.bp+'%':'')+'</div><div style="width:'+(100-st.bp)+'%;background:#ef4444">'+(100-st.bp>=25?'விற்றது '+(100-st.bp)+'%':'')+'</div></div>'+
      '<div>பலம்: <b>'+e(st.str)+'</b> · delta '+(col.fp.delta>0?'+':'')+k(col.fp.delta)+' · candle '+(col.c>=col.o?'<span class="up">பச்சை ▲</span>':'<span class="dn">சிவப்பு ▼</span>')+' '+n(col.o)+' → '+n(col.c)+'</div>'+
-     st.notes.map(x=>'<div class="fdh" style="color:#e2ecf7">'+e(x)+'</div>').join('')+'</div></div><div style="margin-top:4px"><b>➜ '+e(st.say)+'</b></div></div>'; });
+     st.notes.map(x=>'<div class="fdh" style="color:#e2ecf7">'+e(x)+'</div>').join('')+'</div>'+fpSideBox(st.bp,col.c-col.o,done?'இந்த candle':'உருவாகிறது',false)+'</div><div style="margin-top:4px"><b>➜ '+e(st.say)+'</b></div></div>'; });
   return h+'<small>Candle அருகே: <span class="dn">சிவப்பு = அந்த விலையில் விற்றது</span>, <span class="up">பச்சை = வாங்கியது</span>, கட்டம் போட்டது = imbalance, மஞ்சள் கோடு = அதிக trade விலை (POC).<br>எளிய view: ஒவ்வொரு candle-லும் வாங்கியவர் (பச்சை) vs விற்றவர் (சிவப்பு). Delta = வாங்கியது − விற்றது. ESTIMATED footprint · paper only. Candle-ஐ தொட்டால் chart-ல் காட்டும்.</small>'; }
 function fpHTML(fp){ const cols=fpCols(fp); if(!cols.length) return '<p class="fdh">'+e((fp&&fp.msg)||'Footprint இன்னும் இல்லை.')+'</p>';
   const vbar='<div class="chips" style="margin-bottom:8px"><button class="fd-fpv'+(ST.fpv!=='num'?' on':'')+'" data-v="simple">🙂 எளிய view</button><button class="fd-fpv'+(ST.fpv==='num'?' on':'')+'" data-v="num">🔢 எண்கள் view</button></div>';

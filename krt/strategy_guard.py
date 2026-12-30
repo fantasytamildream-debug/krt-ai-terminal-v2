@@ -145,10 +145,16 @@ def check(key, c, r, calls, now, risk):
     if c.get("hold_until"):
         cap = min(cap, abs(number(risk.get("max_risk_holding"), cap)))
     amount = (e-sl)*lot*lots
+    warn = []
     if amount > cap + 1e-7:
-        return "Planned risk over cap (all lots)"
+        if key != "pick":
+            return "Planned risk over cap (all lots)"
+        warn.append(f"⚠ Risk ₹{amount:,.0f} > ₹{cap:,.0f} cap (all lots)")   # v261: your own paper pick is recorded, only warned
     if key == "pick" and (e-sl)/e < 0.08-1e-8:
-        return "Stop too tight for lot size"
+        warn.append(f"⚠ SL மிக நெருக்கம் ({(e-sl)/e*100:.1f}% < 8%)")
+    if warn:
+        rw = c.get("risk_warn")
+        c["risk_warn"] = (rw if isinstance(rw, list) else ([rw] if rw else [])) + warn
     if key in TRIAL and (targets[0]-e)+1e-7 < e-sl:
         return "T1 reward below initial risk"
     why = _setup(key, c, r)
