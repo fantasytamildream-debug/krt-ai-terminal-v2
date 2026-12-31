@@ -101,7 +101,7 @@ def backfill(items, candles_fn, paused_fn=None, now=None, per_run=None, sleep=ti
     n = 0
     end = pd.Timestamp(today) - pd.Timedelta(minutes=1) if market else pd.Timestamp(today) + pd.Timedelta(hours=16)
     for it in todo[:per_run or CFG["per_run"]]:
-        if paused_fn and paused_fn():
+        if paused_fn and _busy(paused_fn):
             STATE["last_msg"] = "Angel candle lane paused — will continue next run"
             break
         try:
@@ -113,6 +113,9 @@ def backfill(items, candles_fn, paused_fn=None, now=None, per_run=None, sleep=ti
             for ix, r in df.iterrows():
                 rows.append([str(pd.Timestamp(ix).date()), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), float(r.get("volume") or 0)])
         old = store.get(it["token"]) or {}
+        if not rows and not old:                         # v268: Angel gave nothing (busy) → don't store an empty contract (it was never retried)
+            sleep(CFG["gap_s"])
+            continue
         merged = {r[0]: r for r in (old.get("rows") or [])}
         for r in rows:
             merged[r[0]] = r
@@ -257,9 +260,10 @@ def watchlist(radar, under, learned=None):
     out = []
     for x in radar["setups"]:
         D = under.get(x["sym"])
-        if not D or len(D) < 25:
-            continue
-        f = ufeat(D, len(D) - 1, x["side"]) or {}
+        try:                                             # v268: no daily history yet → still list it from the live radar checks (was skipped → empty tab)
+            f = (ufeat(D, len(D) - 1, x["side"]) or {}) if D and len(D) >= 25 else {}
+        except Exception:
+            f = {}
         S = sec.get(x["sector"]) or {}
         lead = bool(S) and S.get("pct", 0) * (1 if x["side"] == "CE" else -1) > 0 and S is (radar["sectors"][0] if x["side"] == "CE" else radar["sectors"][-1])
         vol_now = any(c["k"] == "Volume" and c["ok"] for c in x["checks"])
@@ -275,7 +279,7 @@ def watchlist(radar, under, learned=None):
             stage = "CONFIRMED"
         elif k >= 3 and (not dd or dd["dist"] <= .6):
             stage = "ALMOST READY"
-        elif k >= 2 and have["tight"]:
+        elif k >= 2 and (have["tight"] or not f):
             stage = "FORMING"
         else:
             continue
@@ -326,19 +330,28 @@ def record(under, move_pct=3.0, days=5):
     return {k: dict(n=v[0], hit=round(100 * v[1] / v[0]) if v[0] else None) for k, v in res.items()}
 
 
+def _busy(paused_fn, limit=10):
+    """v268: Angel paused() returns SECONDS to wait (1 s spacing counted as 'busy' before → the job never ran in market hours)."""
+    try:
+        v = paused_fn()
+        return (v is True) or (not isinstance(v, bool) and float(v or 0) > limit)
+    except Exception:
+        return False
+
+
 def run_evening(items_fn, candles_fn, paused_fn, under_fn, sec_of, now=None):
     """Background job (outside market hours): backfill → learn → save. Safe to call often; does work at most every 10 min."""
     mkt = not after_hours(now)
     if STATE["busy"] or (mkt and not CFG.get("market_trickle")):
         return
-    if STATE["last_run"] and time.time() - STATE["last_run"] < 600:
+    if STATE["last_run"] and time.time() - STATE["last_run"] < (300 if mkt else 600):
         return
     STATE["busy"] = True
     try:
         items = items_fn()
         if mkt:                                         # v265: market hours → slow trickle (≤ market_trickle contracts / 10 min) so the tab fills the first day
-            if paused_fn and paused_fn():
-                STATE["last_msg"] = "market நேரம் · Angel candle lane busy — அடுத்த 10 நிமிடம்"
+            if paused_fn and _busy(paused_fn):
+                STATE["last_msg"] = "market நேரம் · Angel candle lane busy — அடுத்த 5 நிமிடம்"
                 return
             got, total = backfill(items, candles_fn, paused_fn, now, per_run=CFG["market_trickle"], market=True)
             STATE["last_msg"] = f"market trickle: {got} contracts (up to yesterday) · {total} stored · முழு backfill 15:45-க்கு பிறகு"

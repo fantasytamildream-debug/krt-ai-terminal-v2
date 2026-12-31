@@ -750,7 +750,35 @@ def scan(df5, fut=None):
                 out.append(s)
             elif s:
                 notes.append(f"#{s['sid']}: futures / spot நேரம் பொருந்தல — skip")
-    return out, notes
+    return [_noise_sl(x, T, ctx) for x in out], notes
+
+
+SL_CFG = dict(atr_n=14, min_atr=0.6, buf_atr=0.1)
+
+
+def _noise_sl(sig, T, ctx):
+    """v268 (31-12 review: #31 BANKNIFTY SL 10 pts, #25 52 pts, #04, #01 all SL-hit within minutes = 5-min noise, not wrong direction):
+    every stop gets a 0.1×ATR buffer beyond the structure, and is never closer than 0.6×ATR(14, 5-min). Target keeps the setup's R:R
+    (explicit level targets kept only if still ≥ 1.5R). Same rule for all setups."""
+    try:
+        A = ctx.get("all") if isinstance(ctx, dict) and ctx.get("all") is not None else T
+        H, L, C = A["high"], A["low"], A["close"]
+        tr = pd.concat([H - L, (H - C.shift()).abs(), (L - C.shift()).abs()], axis=1).max(axis=1)
+        atr = float(tr.iloc[-SL_CFG["atr_n"]:].mean())
+        if not atr or atr != atr:
+            return sig
+        e, st, s_ = sig["entry"], sig["stop"], (1 if sig["side"] == "CE" else -1)
+        R0 = abs(e - st)
+        R = max(R0 + SL_CFG["buf_atr"] * atr, SL_CFG["min_atr"] * atr)
+        if R <= R0 + 1e-9:
+            return sig
+        rr = max(1.5, float(sig.get("rr") or 2.0)) if abs(sig["target"] - e) / R < 1.5 else abs(sig["target"] - e) / R
+        tgt = sig["target"] if abs(sig["target"] - e) / R >= 1.5 else e + s_ * rr * R
+        sig = dict(sig, stop=round(e - s_ * R, 2), target=round(tgt, 2), R=round(R, 2), rr=round(abs(tgt - e) / R, 2), stop0=round(st, 2),
+                   why=(sig.get("why") or "") + f" · SL {R0:.0f}→{R:.0f} pts (0.6×ATR {atr:.0f} floor + buffer — 5-min noise SL தவிர்க்க)")
+    except Exception:
+        pass
+    return sig
 
 
 def take_label(day_list, sig_time, rules=RULES):

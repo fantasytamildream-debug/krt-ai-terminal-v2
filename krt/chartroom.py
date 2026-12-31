@@ -569,6 +569,48 @@ def advice(a, side):
     return {"verdict": "WAIT", "text": f"⏳ Pattern தெளிவில்லை — {lvl} {'மேல்' if side == 'CE' else 'கீழ்'} break-க்கு காத்திருங்க."}
 
 
+DFC = {}          # v268: symbol → (fetched_at, 5-min df) — reused up to 20 min when Angel is busy, so charts / verdicts never go blank
+
+
+def df_for(ag, u, sym, now, fetch=True):
+    """5-min candles for an underlying: fresh (≤ 4 min) cache → Angel → FOOTDEX ticks → older cache (≤ 20 min)."""
+    hit = DFC.get(sym)
+    if hit and (now - hit[0]).total_seconds() <= 240:
+        return hit[1]
+    df = None
+    if fetch and u:
+        try:
+            if getattr(ag, "paused", lambda *_: 0)("candle") <= 3:
+                df = ag.candles(u[0], u[1], "FIVE_MINUTE", now - pd.Timedelta(days=4), now)
+            df = df[df.index + pd.Timedelta(minutes=5) <= now] if df is not None and not df.empty else None
+        except Exception as e:
+            STATE["err"] = str(e)[:120]
+            df = None
+    if df is None or len(df) < 30:                         # v253: Angel candle limit busy → FOOTDEX live futures ticks (5-min)
+        try:
+            df = fdx_df(sym, now)
+        except Exception:
+            df = None
+    if df is not None and len(df) >= 30:
+        DFC[sym] = (now, df)
+        return df
+    if hit and (now - hit[0]).total_seconds() <= 1200:
+        return hit[1]
+    return None
+
+
+def quick_verdict(df, c, ctx, stats):
+    """v268: 15-methods verdict for a call that has no chart card (so the calls table never says "chart queue" forever)."""
+    from .methods import run_all as _methods
+    a = analyse(df)
+    a["advice"] = advice(a, c.get("side") or "CE")
+    M = _methods(df, a, c.get("side") or "CE", ctx, stats)
+    pv = a["advice"]["verdict"]
+    fv = ("TAKE" if M["verdict"] == "TAKE" and pv != "AVOID" else "AVOID" if M["verdict"] == "AVOID" or (pv == "AVOID" and M["verdict"] != "TAKE") else "WAIT")
+    a["methods"], a["advice"] = M, {"verdict": fv, "text": a["advice"]["text"]}
+    return a
+
+
 def run_once(ag, inst, store, now, extra=None, indices=None):
     day = str(now.date())
     d = store.load()
@@ -594,14 +636,7 @@ def run_once(ag, inst, store, now, extra=None, indices=None):
         u = _underlying(inst, c)
         if not u:
             continue
-        try:
-            df = None if getattr(ag, "paused", lambda *_: False)("candle") else ag.candles(u[0], u[1], "FIVE_MINUTE", now - pd.Timedelta(days=4), now)
-            df = df[df.index + pd.Timedelta(minutes=5) <= now] if df is not None and not df.empty else df
-        except Exception as e:
-            STATE["err"] = str(e)[:120]
-            df = None
-        if df is None or len(df) < 30:                    # v253: Angel candle limit busy → FOOTDEX live futures ticks (5-min)
-            df = fdx_df(c["symbol"], now)
+        df = df_for(ag, u, c["symbol"], now)
         if df is None or len(df) < 30:
             continue
         a = analyse(df)
@@ -671,16 +706,35 @@ def run_once(ag, inst, store, now, extra=None, indices=None):
         vmap[cc.get("id") or cc.get("symbol")] = ch
         vmap[cc.get("symbol")] = vmap.get(cc.get("symbol")) or ch
     ctab = []
+    STATE["_qf"] = 0
     for c in sorted([c for c in (d.get("calls") or {}).values() if c.get("date") == day and not c.get("shadow") and c.get("kind") != "PICK"],
                     key=lambda c: str(c.get("signal_time") or c.get("time") or ""), reverse=True)[:60]:
         ch = vmap.get(c["id"]) or vmap.get(c["symbol"])
         a_ = (ch or {}).get("analysis") or {}
+        if not ch and c.get("token"):                     # v268: no chart card → quick 15-methods verdict from cached / fresh candles (max 10 fetches a run)
+            try:
+                QV = STATE.setdefault("qv", {})
+                k_ = f'{c["symbol"]}|{c.get("side")}'
+                old = QV.get(k_)
+                if old and (now - pd.Timestamp(old[0])).total_seconds() <= 600:
+                    a_ = old[1]
+                else:
+                    u_ = _underlying(inst, c)
+                    fetch_ = STATE.get("_qf", 0) < 10
+                    STATE["_qf"] = STATE.get("_qf", 0) + 1
+                    df_ = df_for(ag, u_, c["symbol"], now, fetch=fetch_) if u_ else None
+                    if df_ is not None and len(df_) >= 30:
+                        a_ = quick_verdict(df_, c, {**ctx_n, "is_index": c["symbol"] in INDEX_SPOT}, STATE.get("method_stats") or {})
+                        QV[k_] = (str(now), {"advice": a_["advice"], "methods": {k2: a_["methods"].get(k2) for k2 in ("score", "pro", "con", "verdict")}})
+                        a_ = QV[k_][1]
+            except Exception as e:
+                STATE["err"] = f"quick verdict: {e}"[:120]
         M_ = a_.get("methods") or {}
         vd = (a_.get("advice") or {}).get("verdict")
         ctab.append({k: c.get(k) for k in ("id", "symbol", "strike", "side", "entry", "sl", "targets", "ltp", "exit", "status", "time", "source", "source_label",
                                            "kind", "lot", "pnl_lot", "hits", "exch", "token", "expiry", "contract")} |
                     {"verdict": vd, "mscore": M_.get("score"), "pro": M_.get("pro"), "con": M_.get("con"), "charted": bool(ch),
-                     "now": entry_now(c, vd, a_) if ch else entry_now(c, None)})
+                     "now": entry_now(c, vd, a_) if (ch or vd) else entry_now(c, None)})
     res_ = [p for p in allp if p["status"] in ("TARGET ✓", "FAILED", "BROKE UP", "BROKE DOWN")]
     dirk = [p for p in res_ if p.get("correct") is not None]
     acc = {"total": len(allp), "broke": len(res_), "dir_ok": sum(1 for p in dirk if p["correct"]), "dir_n": len(dirk),

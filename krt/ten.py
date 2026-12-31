@@ -531,10 +531,11 @@ def scan(sym, d, regime, **kw):
             notes.append(f"{sid}: {str(e)[:60]}")
             continue
         if p:
+            p = noise_sl(p, ctx)
             sc, rows = master_score(d, ctx, p)
-            if sid not in fit:
-                sc -= 5
-                rows = list(rows) + [["Regime fit", -5, 0, f"{regime} regime-க்கு இது முதல் தேர்வு இல்லை"]]
+            if sid not in fit:                          # v268: off-regime −10 (was −5: S02 Breakout+Retest 0 % on 30/31-12 came off-regime)
+                sc -= 10
+                rows = list(rows) + [["Regime fit", -10, 0, f"{regime} regime-க்கு இது முதல் தேர்வு இல்லை"]]
                 p["why"] = (p.get("why") or "") + f" · ⚠ {regime} regime-க்கு இது முதல் தேர்வு இல்லை"
             p.update(score=sc, score_rows=rows, regime=regime, market=mk, regime_fit=sid in fit)
             out.append(p)
@@ -544,6 +545,22 @@ def scan(sym, d, regime, **kw):
         notes.append(f"{sym}: CE + PE ஒரே நேரத்துல — {best['side']} (score {best['score']}) மட்டும்")
         out = [p for p in out if p["side"] == best["side"]]
     return out, notes
+
+
+def noise_sl(p, ctx, k_min=0.6, k_buf=0.1):
+    """v268: SL never inside 5-min noise — buffer 0.1×ATR beyond the structure, at least 0.6×ATR(14) away; targets keep the strategy's R multiples."""
+    try:
+        a = float(ctx["atr"].iloc[-1])
+        if not a or a != a:
+            return p
+        R0 = float(p["R"])
+        R = max(R0 + k_buf * a, k_min * a)
+        sg = 1 if p["side"] == "CE" else -1
+        e = float(p["entry"])
+        return dict(p, stop=round(e - sg * R, 2), R=round(R, 2), stop0=p["stop"], targets=[round(e + sg * k * R, 2) for k in p["rr"]],
+                    why=(p.get("why") or "") + f" · SL {R0:,.2f}→{R:,.2f} (0.6×ATR floor + buffer)")
+    except Exception:
+        return p
 
 
 SCAN_INFO = {"ran": [], "near": []}                    # last scan() call: strategies run + one-check-short setups

@@ -122,17 +122,37 @@ function contrib(D){ const C=D.contrib||{}; return '<h3>🧮 Index Contribution<
 function reversal(D){ const R=D.reversal||[]; return '<h3>🔄 Market Reversal Radar</h3>'+(R.length?R.map(x=>'<div class="'+(x.side==='CE'?'up':'dn')+'">⚠ '+e(x.ta)+'</div>').join(''):'<p class="sub">Reversal அறிகுறி இல்லை.</p>'); }
 
 /* v265 🎯 Strike picks — sector leaders / laggards + breakout-retest held, with strike · premium · SL · T1–T3 · CE vs PE speed */
-function picksBox(D){ const P=(D.picks||{}), R=P.rows||[];
+/* v268: setup score from every radar detail (sector strength · stock move · VWAP · breakout distance · retest · CE vs PE speed · 1-lot budget) — a setup-quality rating, NOT a win % */
+function pickScore(c,D){ const o=c.opt||{}, B=c.battle, sec=(D.sectors||[]).find(s=>c.why&&c.why.indexOf(s.sector)===0), dd=(D.distance||[]).find(x=>x.sym===c.sym&&x.side===c.side);
+  let s=0; const why=[];
+  const sp=Math.abs(sec?sec.pct:0); s+=Math.round(25*Math.min(1,sp/1.5)); if(sp>=.8) why.push('sector '+(sec.pct>0?'+':'')+sec.pct+'%');
+  const mp=Math.abs(c.pct||0); s+=Math.round(15*Math.min(1,mp/2)); if(mp>=1) why.push('stock '+(c.pct>0?'+':'')+c.pct+'%');
+  if(c.kind==='RETEST'){ s+=15; why.push('retest hold'); } else if(c.above_vwap===(c.side==='CE')){ s+=8; why.push('VWAP சரியான பக்கம்'); }
+  if(dd&&dd.dist<=.5){ s+=15; why.push('level '+dd.dist+'% அருகில்'); } else if(dd&&dd.dist<=1){ s+=8; }
+  if(B&&B.win===c.side){ s+=17; why.push(c.side+' premium வேகம் ஜெயிக்குது'); } else if(B&&B.win!=='EVEN'){ s-=10; why.push('⚠ எதிர் பக்கம் வேகம்'); }
+  if(o.premium&&o.cost&&o.cost<=20000){ s+=10; why.push('1 lot ₹'+n(o.cost,0)); } else if(o.cost>20000) s-=5;
+  if(c.vr&&c.vr>=1.5){ s+=5; why.push('volume '+n(c.vr,1)+'×'); }
+  s=Math.max(0,Math.min(100,s)); return {s,why,fire:s>=70,tag:s>=80?'🔥🔥 BEST SETUP':s>=70?'🔥 GOOD SETUP':s>=55?'👀 WATCH':'⌛ WAIT'}; }
+let RDPK=[];
+function rdPaper(i){ const c=RDPK[i], o=(c&&c.opt)||{}; if(!o.token||typeof window.paperGo!=='function') return alert('Strike / premium இன்னும் வரல — சில நொடி கழித்து');
+  window.paperGo({symbol:c.sym,side:c.side,strike:o.strike,expiry:o.expiry,contract:o.contract,token:o.token,exch:o.exch||'NFO',lot:o.lot,ltp:o.premium,sl:o.p_sl,from_src:'🏭 Sector Radar pick · '+(c.kind||''),src_modules:['🏭 Sector Radar']}); }
+window.rdPaper=rdPaper;
+function picksBox(D){ const P=(D.picks||{}), R0=P.rows||[];
+  const R=R0.map(c=>Object.assign({},c,{sc:pickScore(c,D)})).sort((a,b)=>b.sc.s-a.sc.s); RDPK=R;
   const head='<h2 style="margin:4px 0">🎯 Strike Picks — எந்த strike எடுக்கலாம் <span class="sub">(sector ஏறுது → அதன் top stocks CE · sector இறங்குது → PE · breakout retest hold ஆனது)</span></h2>';
   if(!R.length) return head+'<p class="sub">'+(P.err?e(P.err):'இப்போ pick இல்லை — sector ±0.3% மேல் நகரணும் அல்லது breakout retest hold ஆகணும் (market நேரத்தில்)')+'</p>';
-  return head+'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px">'+R.map(c=>{ const o=c.opt||{}, up=c.side==='CE', B=c.battle;
-    return '<div style="border:2px solid '+(up?'#22c55e':'#ef4444')+';border-radius:10px;padding:8px 10px">'+
-      '<div style="display:flex;justify-content:space-between"><b class="'+(up?'up':'dn')+'" style="font-size:15px">'+(up?'▲':'▼')+' BUY '+e(c.sym)+' '+(o.strike!=null?n(o.strike,1):'')+' '+c.side+'</b><span class="pill" style="font-size:10.5px">'+(c.kind==='RETEST'?'🔁 RETEST HOLD':'🏭 SECTOR')+'</span></div>'+
+  return head+'<style>@keyframes rdfire{0%,100%{box-shadow:0 0 6px #f97316,inset 0 0 8px rgba(249,115,22,.25)}50%{box-shadow:0 0 22px #facc15,inset 0 0 16px rgba(250,204,21,.35)}}.rdfire{animation:rdfire 1.1s infinite;background:linear-gradient(180deg,rgba(249,115,22,.16),rgba(15,23,42,.4))}@media (prefers-reduced-motion:reduce){.rdfire{animation:none}}</style>'+
+   '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px">'+R.map((c,i)=>{ const o=c.opt||{}, up=c.side==='CE', B=c.battle, S=c.sc;
+    return '<div class="'+(S.fire?'rdfire':'')+'" style="border:'+(S.fire?3:2)+'px solid '+(S.fire?'#f97316':up?'#22c55e':'#ef4444')+';border-radius:10px;padding:8px 10px">'+
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px"><b style="font-size:14px;color:'+(S.fire?'#fde047':'#cbd5e1')+'">'+S.tag+'</b><b style="background:'+(S.s>=70?'#f97316':S.s>=55?'#334155':'#1f2937')+';color:#fff;border-radius:8px;padding:1px 8px">'+S.s+'/100</b></div>'+
+      '<div style="display:flex;justify-content:space-between"><b class="'+(up?'up':'dn')+'" style="font-size:15px">'+(up?'▲':'▼')+' BUY '+e(c.sym)+' '+(o.strike!=null?n(o.strike,1):'')+' '+c.side+(o.premium?' @ ₹'+n(o.premium):'')+'</b><span class="pill" style="font-size:10.5px">'+(c.kind==='RETEST'?'🔁 RETEST HOLD':'🏭 SECTOR')+'</span></div>'+
+      (S.why.length?'<div class="sub" style="color:#fde68a">✔ '+S.why.map(e).join(' · ')+'</div>':'')+
       '<div class="sub">'+e(c.why)+'</div>'+
       '<div>Spot ₹'+n(c.ltp)+' ('+(c.pct>=0?'+':'')+c.pct+'%) · SL <span class="dn">'+n(c.sl)+'</span> · T1 <span class="up">'+n(c.targets[0])+'</span> T2 '+n(c.targets[1])+' T3 '+n(c.targets[2])+'</div>'+
       (o.premium?'<div><b>Premium ₹'+n(o.premium)+'</b> × lot '+(o.lot||'–')+(o.cost?' = ₹'+n(o.cost,0):'')+' · SL ₹<span class="dn">'+n(o.p_sl)+'</span> · T ₹'+o.p_t.map(x=>n(x)).join(' / ')+(o.risk?' · risk ≈ ₹'+n(o.risk,0):'')+' <span class="sub">'+e(o.expiry||'')+'</span></div>'+(o.budget_note?'<div class="sub" style="color:#fde68a">💰 '+e(o.budget_note)+'</div>':''):'<div class="sub">'+(o.strike!=null?'Strike '+n(o.strike,1)+' · premium quote இன்னும் வரல':'strike கிடைக்கல')+'</div>')+
       (B?'<div style="margin-top:3px">⏱ CE vs PE ('+e(B.basis)+'): <b class="'+(up?'up':'dn')+'">'+c.side+' '+(B.mine>=0?'+':'')+n(B.mine,1)+'%</b> · '+(up?'PE':'CE')+' '+(B.other==null?'–':(B.other>=0?'+':'')+n(B.other,1)+'%')+' → <b>'+(B.win===c.side?'✅ '+c.side+' ஜெயிக்குது':B.win==='EVEN'?'🟡 சமம்':'⚠ எதிர் பக்கம் வேகம்')+'</b></div>':'')+
-      '</div>'; }).join('')+'</div><p class="sub">Premium SL / targets ≈ delta 0.5 estimate · paper only · rules, not a win %.</p>'; }
+      (o.token?'<div style="margin-top:6px;display:flex;gap:6px;align-items:center"><button class="pickbtn pp" style="padding:5px 14px;font-weight:800" onclick="rdPaper('+i+')">📝 Paper</button><span class="sub">'+e(o.contract||'')+'</span></div>':'')+
+      '</div>'; }).join('')+'</div><p class="sub">🔥 = score 70+ (sector + stock + VWAP + breakout distance + retest + CE/PE speed + budget) · score = setup quality, win % இல்லை · Premium SL / targets ≈ delta 0.5 estimate · paper only.</p>'; }
 function render(D){ ST.d=D;
   if(!D.ok){ P.innerHTML='<div class="rbox">'+e(D.msg||'radar error')+'</div>'; return; }
   P.innerHTML='<div class="rbox" style="border-color:#22c55e">'+sectors(D)+'</div>'+

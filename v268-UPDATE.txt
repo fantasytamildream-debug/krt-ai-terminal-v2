@@ -1,0 +1,7 @@
+KRT Terminal v268 — 31-12-2026
+1. Sector Radar Strike Picks: ஒவ்வொரு pick-க்கும் premium (@ ₹) + 📝 Paper button; setup score /100 (sector strength + stock move + VWAP + breakout distance + retest + CE vs PE speed + 1-lot budget + volume) — 70+ = 🔥 GOOD, 80+ = 🔥🔥 BEST (தீ எரியும் border). Score = setup quality, win % இல்லை.
+2. KRT Momentum: market நேரத்தில் "Angel candle lane busy" bug fix (1 நொடி wait-ஐயும் busy-ன்னு எடுத்து job ஓடவே இல்லை) — இப்போ 5 நிமிடத்துக்கு ஒரு முறை contracts சேர்க்கும்; empty answer store ஆகாது (மறுபடி try). Early Jackpot Watchlist: daily history இல்லாவிட்டாலும் live radar-ல் இருந்து வரும்.
+3. Chart Room: 5-min candle cache (Angel busy → கடைசி candles 20 நிமிடம் வரை) + "chart queue" காட்டிய எல்லா calls-க்கும் quick 15-methods verdict (ஒரு run-க்கு 10 fetch).
+4. SL fix (31-12 review — KRT65 #31 BANKNIFTY SL 10 pts, #25, #04, #01 எல்லாம் நிமிடங்களில் SL = 5-min noise): KRT65 + Trident 10 strategies-க்கு SL ≥ 0.6×ATR(14) + 0.1×ATR buffer; target அதே R:R. Trident off-regime score −10 (was −5).
+5. Rising Now: GOOD (6.5+) / ⭐ good-strategy cards எல்லாம் 🔥 fire style; AI PICK ⭐ strategy cards-ஐயும் எடுக்கும்.
+Upload: 23:55-க்கு அப்புறம் அல்லது 09:00-க்கு முன் மட்டும்.

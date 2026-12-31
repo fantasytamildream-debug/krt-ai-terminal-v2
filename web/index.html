@@ -6001,14 +6001,14 @@ function rnAll(v){
 /* v265 🤖 AI PICK — from Best + Good cards: priority (rating + sector + buyers/sellers + record) + proven-record boost → top 2 in gold.
    Chance = the strategy's REAL live record (≥10 calls) or same-type break history — never a promise. */
 function rnAiPick(all){
-  const C=all.filter(o=>o.top&&o.q>=6.5).map(o=>{ const x=o.top, E=x.edge||{}, ch=x.chance||null;
-    let sc=(x.prio||o.q); if(E.n>=10&&E.win>=60&&(E.net||0)>0) sc+=1.5; if(ch&&ch.n>=10&&ch.p>=60) sc+=0.8; if(E.n>=10&&(E.net||0)<0) sc-=1.5;
+  const C=all.filter(o=>o.top&&(o.q>=6.5||(o.top.good&&o.q>=5))).map(o=>{ const x=o.top, E=x.edge||{}, ch=x.chance||null;
+    let sc=(x.prio||o.q); if(x.good) sc+=0.5; if(E.n>=10&&E.win>=60&&(E.net||0)>0) sc+=1.5; if(ch&&ch.n>=10&&ch.p>=60) sc+=0.8; if(E.n>=10&&(E.net||0)<0) sc-=1.5;
     return {o,x,sc,ch:E.n>=10?{p:E.win,n:E.n,src:"strategy live record"}:ch}; }).sort((a,b)=>b.sc-a.sc).slice(0,2);
   AIPK=C;
   if(!C.length) return `<div class="aipick" style="border:2px dashed #a16207;border-radius:12px;padding:8px 10px;margin:6px 0"><b style="color:#fbbf24">🤖 AI PICK</b> <span class="hint">Good (6.5+) card இன்னும் இல்லை — வந்ததும் இங்கே ஒன்றை தேர்ந்தெடுக்கும்.</span></div>`;
   return `<style>@keyframes aig{0%,100%{box-shadow:0 0 4px #fbbf24}50%{box-shadow:0 0 22px #f59e0b}}.aig{animation:aig 1.4s infinite}@media (prefers-reduced-motion:reduce){.aig{animation:none}}</style>
    <div class="aig" style="border:3px solid #fbbf24;border-radius:14px;padding:9px 11px;margin:6px 0;background:linear-gradient(115deg,#a1620733,#0f172a55)">
-   <b style="color:#fde047;font-size:16px">🤖 AI PICK — ${C.length} Good cards-ல் இருந்து இதை எடு</b> <small class="hint">rating + sector + buyers/sellers + strategy record வைத்து ranking · chance = real record, promise இல்லை</small>
+   <b style="color:#fde047;font-size:16px"><span class="firefx">🔥</span> 🤖 AI PICK — ${C.length} Good / ⭐ strategy cards-ல் இருந்து இதை எடு</b> <small class="hint">rating + sector + buyers/sellers + strategy record வைத்து ranking · chance = real record, promise இல்லை</small>
    ${C.map((c,i)=>{ const x=c.x, up=x.side!=="PE", T=x.targets||[];
      return `<div style="margin-top:6px;padding:6px 8px;border-radius:10px;background:rgba(15,23,42,.6);border:1px solid ${i?"#a16207":"#fde047"}">
        <div style="font-size:16px;font-weight:900" class="${up?"up":"dn"}">${i?"2️⃣":"🥇"} ${up?"▲":"▼"} BUY ${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)} @ ₹${n2(x.ltp)}</div>
@@ -6032,8 +6032,8 @@ function rnMoves(v,RMT,all=rnAll(v)){
         card.watchOnly=watch;
         return `<div class="rmove${up?"":" dn"}${J.q>=8?" fire":J.q<6.5?" soft":""}" style="border-radius:12px;padding:4px;margin-top:6px"><span class="rmlab${up?"":" dn"}">${up?"🎰 JACKPOT MOVE":"🚨 CRASH SETUP"} · ${esc(r.symbol)} ${n2(r.strike)} ${esc(r.side)} · ${esc(r.exch||"NFO")} · ${J.q}/10 · +${n2(r.chg3m)}%/3m</span>${bestCard(card)}</div>`;
       }
-      const x=o.top, up=x.side!=="PE", tc=x.tier==="FIRE"?" fire":x.tier==="WEAK"?" soft":"", cls="rmove"+(up?"":" dn")+tc+(x.tier==="FIRE"&&up?" jk":"");
-      const lab=`<span class="rmlab${up?(x.tier==="FIRE"?" jk":""):" dn"}">${x.tier==="FIRE"?fire+fire+fire+" ":""}${x.kind==="EARLY"?"🐋 INSTITUTION ENTRY":up?"🎰 JACKPOT SETUP":"🚨 CRASH SETUP"} · ${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)} · ${esc(x.segment||x.exch)} · ${esc(String(x.src||"").slice(0,60))}${x.hw?" · 🏅 high-win":""} <b class="jkq">${x.q}/10 · ${x.conf}</b>${x.mom?` · moving +${x.mom}%/3m`:""}</span>${x.warn?`<span class="rmlab off">${esc(x.warn)}</span>`:""}`;
+      const x=o.top, up=x.side!=="PE", hot=x.tier==="FIRE"||x.q>=6.5||!!x.good, tc=hot?" fire":x.tier==="WEAK"?" soft":"", cls="rmove"+(up?"":" dn")+tc+(x.tier==="FIRE"&&up?" jk":"");   /* v268: 🔥 for every GOOD (6.5+) / ⭐ good-strategy card */
+      const lab=`<span class="rmlab${up?(x.tier==="FIRE"?" jk":""):" dn"}">${x.tier==="FIRE"?fire+fire+fire+" ":hot?fire+" ":""}${x.kind==="EARLY"?"🐋 INSTITUTION ENTRY":up?"🎰 JACKPOT SETUP":"🚨 CRASH SETUP"} · ${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)} · ${esc(x.segment||x.exch)} · ${esc(String(x.src||"").slice(0,60))}${x.hw?" · 🏅 high-win":""} <b class="jkq">${x.q}/10 · ${x.conf}</b>${x.mom?` · moving +${x.mom}%/3m`:""}</span>${x.warn?`<span class="rmlab off">${esc(x.warn)}</span>`:""}`;
       return `<div class="${cls}${x.edge&&x.edge.hot?" hotwin":""}" style="border-radius:12px;padding:4px;margin-top:6px">${hotTag(x.edge,x.src)}${lab}${rnChips(x)}${bestCard(rnTopCard(x))}</div>`; })).join("")}</div>`; }
 /* v253 🟠 strategy + its real live win % on every card (side tag) · HOT = ≥60 % win, ≥10 calls, P/L > 0 */
 function hotTag(E,src){ if(!E) return "";
@@ -7390,7 +7390,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v267";
+const APPV="v268";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
