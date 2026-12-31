@@ -239,11 +239,12 @@ def chart_once(t):
         from krt.predict import jackpot as _jp
         I_ = {x.get("index"): x for x in full.get("index") or []}
         for idx in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX"):
-            if idx not in I_:
-                continue
-            opts = {}
+            opts = {}                                     # v267: index charts ALWAYS (before the first full scan too) — strikes added once the scan has them
             for sd, dn in (("CE", "UP"), ("PE", "DOWN")):
-                j = (_jp(I_, dn, 0, (idx,)) or [None])[0]
+                try:
+                    j = (_jp(I_, dn, 0, (idx,)) or [None])[0] if idx in I_ else None
+                except Exception:
+                    j = None
                 if j:
                     opts[sd] = j
             indices.append({"id": None, "symbol": idx, "is_index": True, "status": "SETUP", "source": "📈 Index chart", "time": t.strftime("%H:%M"),
@@ -365,9 +366,10 @@ def chart_loop():
             from krt import commodity as CM
             real = pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None)
             t = real.floor("1min")
-            if not angel_configured() or t.minute % 5 != 1 or done == t or real.second < 15:
+            first = done is None and real.second >= 15          # v267: first chart build right after a restart (no 5-min wait → no empty Chart Room)
+            if not angel_configured() or (t.minute % 5 != 1 and not first) or done == t or real.second < 15:
                 continue
-            nse = t.weekday() < 5 and "09:20" <= t.strftime("%H:%M") <= "15:31"
+            nse = t.weekday() < 5 and "09:16" <= t.strftime("%H:%M") <= "15:31"
             if not (nse or CM.mcx_open(t)):
                 continue
             done = t
@@ -942,7 +944,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v266"
+APP_VERSION = "v267"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -2650,6 +2652,76 @@ def pat_holding_calls(rows, sess, cap=2):
 
 
 PPLAN = {}
+
+
+NEWSC = {"day": None, "list": []}
+
+
+def news_calls_update(rows):
+    """v267 📰 News Intelligence calls book: every news setup with a live strike becomes a dated paper call (date · time · strike · entry · SL · T ·
+    live LTP · P/L). Once a day per symbol+side. Tracks SL / T1 / T2 till 15:20. Information + paper only."""
+    t = now_ist()
+    day, hm = str(t.date()), t.strftime("%H:%M")
+    if NEWSC["day"] != day:
+        try:
+            from krt.calls import STORE as _S
+            NEWSC["list"] = [x for x in (_S.load().get("news_calls") or []) if x.get("date") == day]
+        except Exception:
+            NEWSC["list"] = []
+        NEWSC["day"] = day
+    L = NEWSC["list"]
+    have = {(x["symbol"], x["side"]) for x in L}
+    for r in rows:
+        S_ = r.get("setup") or {}
+        sel = S_.get("sel") or {}
+        if not sel.get("ltp") or not sel.get("token") or (r["symbol"], r["side"]) in have or not ("09:20" <= hm <= "14:45"):
+            continue
+        L.insert(0, {"date": day, "time": hm, "symbol": r["symbol"], "side": r["side"], "strike": sel.get("strike"), "expiry": S_.get("expiry"),
+                     "contract": sel.get("contract"), "token": sel.get("token"), "exch": sel.get("exch") or "NFO", "lot": sel.get("lot"),
+                     "entry": sel.get("ltp"), "sl": sel.get("sl"), "targets": (sel.get("targets") or [])[:3], "ltp": sel.get("ltp"), "status": "OPEN",
+                     "pnl": 0, "score": r.get("score"), "n": r.get("n"), "tag": r.get("tag"), "head": ((r.get("heads") or [{}])[0] or {}).get("title"),
+                     "spot": r.get("ltp"), "best": r.get("n", 0) >= 4 and bool(r.get("high")), "budget_note": sel.get("budget_note")})
+        have.add((r["symbol"], r["side"]))
+    for x in L:
+        if x["status"] not in ("OPEN", "T1 HIT"):
+            continue
+        p = _observed(x.get("exch"), x.get("token"))
+        if not p:
+            try:
+                p = next(((r.get("setup") or {}).get("sel") or {}).get("ltp") for r in rows
+                         if r["symbol"] == x["symbol"] and r["side"] == x["side"] and ((r.get("setup") or {}).get("sel") or {}).get("token") == x["token"])
+            except StopIteration:
+                p = None
+        if p:
+            x["ltp"] = p
+        T_ = x.get("targets") or []
+        if x["ltp"] and x.get("sl") and x["ltp"] <= x["sl"]:
+            x["status"] = "SL HIT" if x["status"] == "OPEN" else "T1 → cost"
+            x["exit_time"] = hm
+        elif len(T_) > 1 and x["ltp"] >= T_[1]:
+            x["status"], x["exit_time"] = "T2 HIT ✓", hm
+        elif T_ and x["ltp"] >= T_[0] and x["status"] == "OPEN":
+            x["status"], x["sl"] = "T1 HIT", x["entry"]
+        elif hm >= "15:20":
+            x["status"], x["exit_time"] = "TIME EXIT", hm
+        x["pnl"] = round(((x["ltp"] or x["entry"]) - x["entry"]) * (x.get("lot") or 1))
+    del L[40:]
+    try:
+        from krt.calls import STORE as _S
+        d_ = _S.load()
+        d_["news_calls"] = [x for x in (d_.get("news_calls") or []) if x.get("date", "") >= str((t - pd.Timedelta(days=30)).date()) and x.get("date") != day] + L
+        _S.dirty = True
+    except Exception:
+        pass
+
+
+def news_calls_rows():
+    """call-book shape for History P/L boxes."""
+    from krt.calls import STORE as _S
+    return [{"source": "📰 News Intelligence", "kind": "NEWSI", "date": x["date"], "time": x["time"], "symbol": x["symbol"], "strike": x.get("strike"),
+             "side": x["side"], "entry": x["entry"], "sl": x.get("sl"), "targets": x.get("targets"), "lot": x.get("lot"),
+             "status": "OPEN" if x["status"] in ("OPEN", "T1 HIT") else x["status"], "pnl_lot": x.get("pnl") or 0}
+            for x in (_S.load().get("news_calls") or []) if x.get("entry")]
 
 
 def pat_option_plan(sym, side, spot, stop, target, level=None, status=None, expiry=None, strike=None, near=False):
@@ -4360,7 +4432,7 @@ def news_intel(t=None):
                "high": abs(sc) >= 5, "heads": x.get("heads") or [], "events": x.get("events") or [], "ltp": ltp, "pct": q.get("pct"),
                "vol_ratio": vr, "pdh": pdh, "pdl": pdl, "hist": hist, "checks": ck, "n": n, "setup": None}
         lvl = pdh if sc > 0 else pdl
-        if ltp and lvl and ck[list(ck)[2]] and n >= 4:
+        if ltp and lvl and ck[list(ck)[2]] and n >= 3:          # v267: 3/5 confirms (with the PDH / PDL break) → setup + call (was 4/5 → almost never)
             k = ("news", sym, side)
             c = HIX["optc"].get(k)
             if c and time.time() - c[0] < 600:
@@ -4387,6 +4459,10 @@ def news_intel(t=None):
         out.append(row)
     out.sort(key=lambda r: (-(r["setup"] is not None), -r["n"], -abs(r["score"])))
     try:
+        news_calls_update(out)
+    except Exception:
+        traceback.print_exc()
+    try:
         from krt import events as _EV
         res = [{"symbol": r.get("symbol"), "date": r.get("date"), "days": r.get("days"), "lean": ((r.get("ai") or {}).get("lean") if isinstance(r.get("ai"), dict) else None),
                 "move": ((r.get("ai") or {}).get("exp_move") if isinstance(r.get("ai"), dict) else None)} for r in (_EV.STATE.get("results") or []) if (r.get("days") or 0) >= 0][:10]
@@ -4394,7 +4470,7 @@ def news_intel(t=None):
         res = []
     secs = {x["sector"]: x.get("pct") for x in (((STATE.get("full") or {}).get("money") or {}).get("sectors") or []) if x.get("sector")}
     sm = [{"sector": s_["sector"], "news": s_["score"], "n": s_["n"], "pct": secs.get(s_["sector"])} for s_ in (dg.get("sectors") or [])[:8]]
-    NEWS["intel"] = {"time": now_ist().strftime("%H:%M"), "rows": out, "sectors": sm, "market": dg.get("market"), "results": res,
+    NEWS["intel"] = {"time": now_ist().strftime("%H:%M"), "rows": out, "calls": list(NEWSC.get("list") or [])[:20], "sectors": sm, "market": dg.get("market"), "results": res,
                      "counts": {"all": len(out), "high": sum(1 for r in out if r["high"]), "results": sum(1 for r in out if r["tag"] == "RESULTS"),
                                 "setups": sum(1 for r in out if r["setup"])},
                      "rule": "news = keyword score · historical = this stock's own past ≥2% days (next 3 sessions) · setup only when PDH / PDL breaks with "
@@ -5719,7 +5795,8 @@ def trident_loop():
                         TRC[f"f_{n}"] = time.time()
                         try:
                             ex_, tok_ = _BHm.TOKS[n]
-                            df_ = ANGEL.candles(ex_, tok_, "FIVE_MINUTE", t.normalize() + pd.Timedelta(hours=9, minutes=15), t)
+                            with ANGEL.priority():
+                                df_ = ANGEL.candles(ex_, tok_, "FIVE_MINUTE", t.normalize() + pd.Timedelta(hours=9, minutes=15), t)
                             if df_ is not None and len(df_):
                                 BHC.setdefault("today", {})[n] = df_
                                 d5 = _tri_d5(n, t)
@@ -5805,13 +5882,14 @@ def trident_loop():
                 for name in CM.CFG["watch"]:
                     f = CM.FR.get(name)
                     fr = f[1] if f else None
-                    stale_ = (not fr or not FF.recent(fr.get("data_time"),FF.clock(),240)
-                              or fr["5M"].index[-1]+pd.Timedelta(minutes=5)!=t.floor("5min"))
+                    stale_ = (not fr or not FF.recent(fr.get("data_time"),FF.clock(),480)          # v267: one 5-min bar of Angel lag is OK (was exact → "NO DATA")
+                              or fr["5M"].index[-1]+pd.Timedelta(minutes=5) < t.floor("5min")-pd.Timedelta(minutes=5))
                     if stale_ and time.time() - TRC.get(f"fc_{name}", 0) > 120:             # v144: build MCX frames ourselves if missing
                         TRC[f"fc_{name}"] = time.time()
                         try:
                             fut_ = CM._fut(load_inst(ROOT / "data" / "cache"), name)
-                            fr2 = CM.frames(ANGEL, name, fut_, t) if fut_ else None
+                            with ANGEL.priority():
+                                fr2 = CM.frames(ANGEL, name, fut_, t) if fut_ else None
                             if fr2:
                                 CM.FR[name] = (t, fr2)
                                 fr, stale_ = fr2, False
@@ -8206,6 +8284,7 @@ try:
     _AIx.EXTRA.append(k65_calls)
     _AIx.EXTRA.append(ten_calls)
     _AIx.EXTRA.append(triple_calls)
+    _AIx.EXTRA.append(news_calls_rows)
 except Exception:
     pass
 
@@ -10839,6 +10918,18 @@ def top_calls(calls=None, t=None):
     cap = (load_settings().get("risk") or {}).get("max_risk_per_trade",2500)
     qualified=[]
     from krt import spider as _sp
+    try:                                                  # v267: ⭐ good-strategy calls (ACTIVE / IMPROVING / STABLE since 29-12) + 📰 News calls → Rising cards
+        from krt.ai import STATE as _AIS, BOX_SKIP as _BSK
+        _good = {r["module"] for r in ((_AIS.get("opt") or {}).get("decay") or []) if r["status"] in ("ACTIVE", "IMPROVING", "STABLE") and r["module"] not in _BSK}
+    except Exception:
+        _good = set()
+    calls = [dict(c, good_src=True) if (c.get("source") or c.get("kind")) in _good or "News" in str(c.get("source") or "") else c for c in calls]
+    try:
+        if NEWSC.get("day") == str(t.date()):
+            calls += [dict(x, id=f"NWI|{x['symbol']}|{x['side']}|{x['time']}", source="📰 News Intelligence", kind="NEWSI", good_src=True)
+                      for x in NEWSC["list"] if x.get("status") == "OPEN"]
+    except Exception:
+        pass
     for row in calls:
         try:
             rule=_sp.wl_rule(row, "trident") if row.get("market") and not row.get("symbol") else _sp.wl_rule(row)

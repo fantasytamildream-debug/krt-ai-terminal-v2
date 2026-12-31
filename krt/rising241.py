@@ -99,7 +99,8 @@ def board(calls, early, now, *, nse, mcx, duplicate, observed, proven, live,
                 counts["expiry"] += 1
                 continue
             age = age_min(now,c)
-            if age < 0 or age > 45:
+            gs = bool(c.get("good_src"))                     # v267: call from a strategy that is working (since 29-12) → shown in Rising all day while still open
+            if age < 0 or age > (330 if gs else 45):
                 counts["age"] += 1
                 continue
             p = price(observed(ex,token))
@@ -119,7 +120,7 @@ def board(calls, early, now, *, nse, mcx, duplicate, observed, proven, live,
                 counts["targets"] += 1
                 continue
             fe = (p/entry-1)*100
-            if fe < -3.0001 or fe > 5.0001:
+            if fe < (-10.0001 if gs else -3.0001) or fe > (12.0001 if gs else 5.0001):
                 counts["entry"] += 1
                 continue
             m = momentum.get((ex,token))
@@ -127,7 +128,7 @@ def board(calls, early, now, *, nse, mcx, duplicate, observed, proven, live,
                 m = None
             tr = history(c,proven)
             q,tier,conf,parts = rate(sym,side=="CE",com,ctx,direction,tr,fe,age,m,early=event)
-            if q < cfg["min_q"]:
+            if q < cfg["min_q"] and not gs:
                 counts["rating"] += 1
                 continue
             reasons = []
@@ -170,6 +171,8 @@ def board(calls, early, now, *, nse, mcx, duplicate, observed, proven, live,
             if reasons and q >= 8:
                 q,tier,conf = 7.9,"STRONG","MEDIUM"
             src = c.get("source_label") or c.get("source") or tr["record"]
+            if gs:
+                src = "⭐ " + str(src)
             if tr["record"] != src and not event:
                 parts[0][2] = tr["record"]+" · "+parts[0][2]
             row = dict(id=c.get("id"),kind="EARLY" if event else "CALL",symbol=sym,
@@ -182,7 +185,7 @@ def board(calls, early, now, *, nse, mcx, duplicate, observed, proven, live,
                        edge=dict(name=tr.get("record"),win=w_,n=n_,net=round(net_),
                                  hot=bool(not event and n_>=10 and (w_ or 0)>=60 and net_>0),
                                  clean=not any(x.startswith(("R:R","1 lot","desk","against","entry window","record under")) for x in reasons)),
-                       hold=c.get("hold_until"),exit=eod if com else "15:20")
+                       hold=c.get("hold_until"),exit=eod if com else "15:20",good=gs)
             key = ex,token
             old = best.get(key)
             if old:

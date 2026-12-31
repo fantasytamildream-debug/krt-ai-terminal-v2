@@ -1,0 +1,8 @@
+KRT Terminal v267 — 31-12-2026
+1. Rising Now-ல "⭐ நல்ல setups" bar நீக்கம். நல்ல strategies (ACTIVE / IMPROVING / STABLE since 29-12) + 📰 News calls இப்போ Rising Now cards-ஆகவே வரும் (⭐ strategy பெயருடன்) — open-ஆ இருக்கும் வரை நாள் முழுதும்.
+2. தவறான price data calls → VOID (எல்லா strategies-க்கும்): premium 70 %+ விழுந்து, planned SL-ஐ விட 5 மடங்கு loss = wrong quote. 30-12 FINNIFTY 28400 PE (₹3,751.75 → ₹384.75, −₹2,02,020) VOID → OI Footprint P/L சரியானது.
+3. History P/L boxes: 🥇🥈🥉 Rank #1, #2, #3… = 29-12 முதல் உண்மையான P/L (open உட்பட) — தினமும் தானா மாறும்.
+4. 📰 News Intelligence மேல: NEWS CALLS bar — date · time · strike · entry · SL · T1/T2 · live LTP · P/L · நிலை · Paper. Setup 3/5 confirm + PDH/PDL break-லயே வரும் (முன்பு 4/5). History P/L-ல "📰 News Intelligence" box.
+5. Chart Room: restart ஆனதும் உடனே chart build; NIFTY/BANKNIFTY/FINNIFTY/SENSEX எப்போதும்; Angel busy-னா கடைசி chart-ஐயே காட்டும் (காலி ஆகாது).
+6. Commodity (Triple Alpha) "NO DATA": ஒரு 5-min bar lag OK; candles fetch priority.
+Upload: 23:55-க்கு அப்புறம் அல்லது 09:00-க்கு முன் மட்டும்.

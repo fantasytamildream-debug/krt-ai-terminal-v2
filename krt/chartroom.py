@@ -652,7 +652,7 @@ def run_once(ag, inst, store, now, extra=None, indices=None):
                       "opt": {k: c.get(k) for k in ("entry", "sl", "targets")}, "votes": (a.get("methods") or {}).get("votes"),
                       "mscore": (a.get("methods") or {}).get("score")}
         tail = df.tail(80)
-        charts.append({"is_index": bool(c.get("is_index")),
+        charts.append({"is_index": bool(c.get("is_index")), "day": day,
                        "call": {k: c.get(k) for k in ("id", "symbol", "strike", "side", "entry", "sl", "targets", "ltp", "status", "source", "time",
                                                        "expiry", "lot", "pnl_lot", "token", "exch", "contract")},
                        "candles": [[str(i)[11:16], round(float(r.open), 2), round(float(r.high), 2), round(float(r.low), 2), round(float(r.close), 2), float(r.volume)]
@@ -704,6 +704,17 @@ def run_once(ag, inst, store, now, extra=None, indices=None):
         if p.get("correct") is not None:
             b["dir_n"] += 1
             b["dir_ok"] += bool(p["correct"])
+    try:                                                   # v267: a chart whose candles failed this round (Angel busy) keeps its last good copy → Chart Room never empties
+        have = {(ch.get("call") or {}).get("symbol") for ch in charts}
+        for ch in STATE.get("charts") or []:
+            sy = (ch.get("call") or {}).get("symbol")
+            if sy and sy not in have and str(ch.get("day") or day) == day and len(charts) < 20:
+                ch["stale"] = True
+                charts.append(ch)
+                have.add(sy)
+        charts.sort(key=lambda ch: not ch.get("is_index"))
+    except Exception:
+        pass
     STATE.update(time=now.strftime("%H:%M:%S"), charts=charts, acc=acc, by_pattern=by, by_symbol=bysym, calls_table=ctab,
                  preds=sorted(allp, key=lambda p: p.get("time_full", ""), reverse=True)[:60], err=None)
     return STATE

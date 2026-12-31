@@ -1089,6 +1089,26 @@ def fast_track(ag, now):
     return n
 
 
+def bad_price(c):
+    """v267 data-error guard (all strategies): a premium that drops ≥ 70 % from entry while the loss is ≥ 5× the planned risk
+    (entry − first SL) is a wrong quote / wrong contract, not a trade (e.g. FINNIFTY 28400 PE 30-12: entry ₹3,751.75 → ₹384.75 = −₹2,02,020
+    on a ₹31 SL). Such a call is VOID. Returns the reason or None."""
+    try:
+        if c.get("status") in ("VOID", "CANCELLED"):
+            return None
+        e = float(c.get("entry") or 0)
+        sl0 = float(c.get("sl0") or (c.get("plan") or {}).get("sl") or c.get("sl") or 0)
+        px = float(c.get("exit") or c.get("ltp") or 0)
+        risk = e - sl0
+        if e <= 0 or px <= 0 or risk <= 0:
+            return None
+        if px <= e * 0.30 and (e - px) >= 5 * risk:
+            return f"⚠ wrong price data: entry ₹{e:,.2f} → ₹{px:,.2f} with a ₹{risk:,.2f} SL — VOID (P/L கணக்கில் இல்லை)"
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
 def strategy_boxes(base, now=None, allc=None):
     """v265 History P/L boxes: every strategy (call book + KRT 65 + Trident) since HIST_FROM — net after charges, win %, open (running),
     active today, last call. Nothing here blocks a call."""
@@ -1104,6 +1124,8 @@ def strategy_boxes(base, now=None, allc=None):
         rows += [c for c in ex_ if str(c.get("date") or "") >= _HF]
         every += ex_
     hist = {}                                            # v266: ALL-TIME record per strategy (shown under each box; decisions still use 29-12 +)
+    rows = [c for c in rows if not bad_price(c)]
+    every = [c for c in every if not bad_price(c)]
     for c in every:
         if c.get("status") in OPN or c.get("status") in ("VOID", "CANCELLED") or not c.get("entry"):
             continue
@@ -1151,7 +1173,10 @@ def strategy_boxes(base, now=None, allc=None):
         B["state"] = "RUNNING" if B["open"] else "ACTIVE" if B["today"] else "IDLE"
         B["verdict"] = "WORKING" if B["closed"] and B["net"] > 0 else "LOSING" if B["closed"] and B["net"] < 0 else "NEW"
         L.append(B)
-    L.sort(key=lambda B: (not B["top"], B["calls"] == 0, -B["net"], -B["hist"]["net"]))
+    # v267 ranking = real P/L since HIST_FROM (changes every day, auto) — Rank 1 = most profit. No-call strategies last (by history).
+    L.sort(key=lambda B: (B["calls"] == 0, -(B["net"] + B["open_pl"]) if B["calls"] else -B["hist"]["net"]))
+    for i, B in enumerate(L):
+        B["rank"] = i + 1 if B["calls"] else None
     return {"since": _HF, "today": today, "rows": L, "net": sum(B["net"] for B in L), "open": sum(B["open"] for B in L),
             "working": sum(B["verdict"] == "WORKING" for B in L), "losing": sum(B["verdict"] == "LOSING" for B in L)}
 
@@ -1563,6 +1588,11 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
                 tg(f"⏱ Time/expiry exit: {c['symbol']} {c['strike']:g} {c['side']} @ {c['ltp']} · P/L/lot ₹{c['pnl_lot']}")
             changed = True
 
+    for c in calls.values():                              # v267: wrong-price (bad tick / wrong contract) calls → VOID, out of every P/L
+        why = bad_price(c)
+        if why:
+            c.update(status="VOID", pnl_lot=0, recalc=why, void_pl=c.get("pnl_lot"))
+            changed = True
     if changed:
         STORE.dirty = True
     STORE.save(force=changed and live)
