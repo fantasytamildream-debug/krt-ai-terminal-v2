@@ -5,7 +5,7 @@
 - Stock option strike (ATM / 1 ITM, liquidity check)
 - NIFTY / BANKNIFTY / FINNIFTY / SENSEX option OI: PCR, support/resistance, strikes
 """
-import re, time, threading
+import os, re, time, threading
 from . import fastfeed as FF
 import pandas as pd
 from .config import ROOT, load_settings
@@ -418,6 +418,23 @@ def attach_plan(r, opt, now, source=None):
         r.pop("_alt", None)
 
 
+BUDGET = (int(os.environ.get("KRT_LOT_PREF", "18000")), int(os.environ.get("KRT_LOT_MAX", "20000")))
+MNY_ORDER = {"ATM": 0, "ITM": 1, "1 OTM": 2, "2 OTM": 3}
+
+
+def budget_pick(best, alts, budget=BUDGET):
+    """v266 user capital rule: prefer a strike whose 1-lot cost is ≤ ₹18,000, else ≤ ₹20,000 — nearest to ATM (ATM → ITM → 1 OTM → 2 OTM),
+    then the most OI. Nothing fits → keep the original and mark it (no block). Same expiry (a later month costs MORE, not less)."""
+    if not best or not best.get("lot_cost") or best["lot_cost"] <= budget[0]:
+        return best
+    for cap in budget:
+        fits = [a for a in alts if a.get("lot_cost") and a["lot_cost"] <= cap]
+        if fits:
+            pick = min(fits, key=lambda a: (MNY_ORDER.get(a.get("moneyness"), 9), -(a.get("oi") or 0)))
+            return dict(pick, budget_note=f"₹{best['lot_cost']:,} ({best['moneyness']}) > ₹{budget[0]:,} → {pick['moneyness']} {pick['strike']:g} ₹{pick['lot_cost']:,} (budget-க்குள்)")
+    return dict(best, budget_note=f"⚠ 1 lot ₹{best['lot_cost']:,} — ₹{budget[1]:,}-க்குள் strike இல்லை", over_budget=True)
+
+
 def pick_options(ag, inst, rows):
     """ATM / 1 ITM — spread ≤ 3%, OI அதிகம். Cheap far-OTM தேர்வு இல்லை."""
     plan, toks = [], {}
@@ -432,7 +449,8 @@ def pick_options(ag, inst, rows):
         i = strikes.index(atm)
         itm = strikes[i - 1] if r["side"] == "CE" and i > 0 else (strikes[i + 1] if r["side"] == "PE" and i + 1 < len(strikes) else None)
         otm = strikes[i + 1] if r["side"] == "CE" and i + 1 < len(strikes) else (strikes[i - 1] if r["side"] == "PE" and i > 0 else None)
-        chosen = [c for c in cs if c[3] in (atm, itm, otm)]
+        otm2 = strikes[i + 2] if r["side"] == "CE" and i + 2 < len(strikes) else (strikes[i - 2] if r["side"] == "PE" and i > 1 else None)
+        chosen = [c for c in cs if c[3] in (atm, itm, otm, otm2)]       # v266: 2 OTM only for the ₹18k–20k budget fit
         plan.append((r, chosen, atm))
         for c in chosen:
             toks.setdefault(c[6], []).append(c[0])
@@ -446,6 +464,9 @@ def pick_options(ag, inst, rows):
             pass
     for r, chosen, atm in plan:
         best, alts, ref = None, [], None
+        _sk = sorted({c[3] for c in chosen})
+        _ia = _sk.index(atm) if atm in _sk else 0
+        otm2_ = (_sk[_ia + 2] if r["side"] == "CE" and _ia + 2 < len(_sk) else _sk[_ia - 2] if r["side"] == "PE" and _ia > 1 else None)
         if chosen and not any(qs.get(c[0]) for c in chosen):
             r["option"] = {"none": "Option quote வரல (API) — அடுத்த tick-ல் மறுபடி", "retry": True}
             continue
@@ -457,7 +478,7 @@ def pick_options(ag, inst, rows):
             bid, ask = _depth(q)
             mid = (bid + ask) / 2 if bid and ask else 0
             spread = (ask - bid) / mid * 100 if mid else 999
-            mny = "ATM" if c[3] == atm else ("ITM" if ((c[3] < atm) == (r["side"] == "CE")) else "1 OTM")
+            mny = "ATM" if c[3] == atm else ("ITM" if ((c[3] < atm) == (r["side"] == "CE")) else "2 OTM" if c[3] == otm2_ else "1 OTM")
             cand = {"token": c[0], "exch": c[6], "contract": c[1], "strike": c[3], "expiry": c[2], "type": c[4], "lot": c[5],
                     "moneyness": mny, "bid": bid, "ask": ask,
                     "ltp": _f(q.get("ltp")), "spread_pct": round(spread, 2), "oi": int(_f(q.get("opnInterest"))),
@@ -468,8 +489,11 @@ def pick_options(ag, inst, rows):
                 ref = dict(cand, no_depth=True, ask=cand["ltp"], bid=cand["ltp"])   # bid/ask இல்லை — LTP reference
             if spread <= smax and bid > 0:
                 alts.append(cand)
-                if best is None or (mny != "1 OTM", cand["oi"]) > (best["moneyness"] != "1 OTM", best["oi"]):   # v264: 1 OTM only as a fallback
+                if mny != "2 OTM" and (best is None or (mny != "1 OTM", cand["oi"]) > (best["moneyness"] != "1 OTM", best["oi"])):   # v264: 1 OTM only as a fallback
                     best = cand
+        if best is None and alts:
+            best = alts[0]
+        best = budget_pick(best, alts)                   # v266: 1-lot cost ≤ ₹18k (else ≤ ₹20k) — nearest strike that fits
         if best and best["spread_pct"] > 3:
             best["wide_spread"] = True
             best["alt_reason"] = f"Spread {best['spread_pct']}% — limit order மட்டும் (market order வேண்டாம்)"

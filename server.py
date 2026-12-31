@@ -371,7 +371,9 @@ def chart_loop():
             if not (nse or CM.mcx_open(t)):
                 continue
             done = t
-            chart_once(t)
+            from krt.angel_api import Angel as _A5
+            with _A5.shared().priority():              # v266: Chart Room (Fibonacci / 15 methods) was stuck on "chart queue" behind other scans
+                chart_once(t)
             try:                                     # 📈 breakout / invalid → phone push + Telegram (browser மூடியிருந்தாலும்)
                 from krt import ailab as AL
                 from krt.chartroom import STATE as CRS
@@ -409,7 +411,8 @@ def mcx_loop():
             from krt.angel_api import Angel
             from krt.instruments import load as load_inst
             ANGEL = ANGEL or Angel.shared()
-            CM.run_once(ANGEL, load_inst(ROOT / "data" / "cache"), t)
+            with ANGEL.priority():                       # v266: MCX charts showed "NO DATA" — candles starved by other scans
+                CM.run_once(ANGEL, load_inst(ROOT / "data" / "cache"), t)
             try:
                 from krt import mannan as MN
                 MN.run_commodity(ANGEL, load_inst(ROOT / "data" / "cache"), t)     # 👑 Mannan Commodity (அதே frames)
@@ -939,7 +942,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v265"
+APP_VERSION = "v266"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -2707,7 +2710,12 @@ def pat_option_plan(sym, side, spot, stop, target, level=None, status=None, expi
         sel = next((x for x in out if abs(x["strike"] - float(strike)) < 1e-6), None)
     if sel is None:
         ok = [x for x in out if x.get("ok")]
-        sel = min(ok, key=lambda x: abs(x["strike"] - spot)) if ok else next((x for x in out if x["atm"]), out[0])
+        from krt.fullscan import BUDGET as _BG                  # v266: 1-lot cost ≤ ₹18k, else ≤ ₹20k (nearest to spot)
+        cost = lambda x: (x.get("ltp") or 0) * (x.get("lot") or 0)
+        fit = [x for x in ok if 0 < cost(x) <= _BG[0]] or [x for x in ok if 0 < cost(x) <= _BG[1]]
+        sel = min(fit or ok, key=lambda x: abs(x["strike"] - spot)) if ok else next((x for x in out if x["atm"]), out[0])
+        if sel and cost(sel) > _BG[1]:
+            sel = dict(sel, budget_note=f"⚠ 1 lot ₹{cost(sel):,.0f} > ₹{_BG[1]:,}")
     lvl = float(level) if level else None
     if not sel.get("ltp"):
         dec, why = "NO QUOTE", "இந்த strike-க்கு live price இல்லை — வேற strike பாருங்க"
@@ -8178,10 +8186,26 @@ def ten_calls():
     return out
 
 
+def triple_calls():
+    """v266: 🎯 Triple Alpha / Trident engine calls (Strategy performance table — INDEX Support & resistance §3.14 82 % etc.) in call-book shape."""
+    from krt.calls import STORE as _S
+    out = []
+    for x in (_S.load().get("trident") or []):
+        if not x.get("entry") or not x.get("date"):
+            continue
+        out.append({"id": f"TRI|{x.get('date')}|{x.get('time')}|{x.get('market') or x.get('symbol')}|{x.get('side')}", "kind": "TRIPLE",
+                    "source": f"🎯 {x.get('engine') or ''} · {x.get('lead') or '?'}".strip(), "date": x.get("date"), "time": x.get("time"),
+                    "symbol": x.get("symbol") or x.get("market"), "strike": x.get("strike"), "side": x.get("side"), "entry": x.get("entry"),
+                    "sl": x.get("sl"), "sl0": x.get("sl"), "targets": (x.get("targets") or [])[:3], "status": x.get("status") or "OPEN",
+                    "pnl_lot": x.get("pnl") or 0, "lot": x.get("lot"), "exch": x.get("exch"), "ltp": x.get("ltp")})
+    return out
+
+
 try:
     from krt import ai as _AIx
     _AIx.EXTRA.append(k65_calls)
     _AIx.EXTRA.append(ten_calls)
+    _AIx.EXTRA.append(triple_calls)
 except Exception:
     pass
 
@@ -8641,7 +8665,30 @@ def front_calls():
           "entry": x.get("opt_entry"), "sl": x.get("opt_sl"), "targets": [x.get("opt_target")], "status": x["status"], "ltp": x.get("ltp"),
           "pl": x.get("pnl") or 0, "open": x["status"] == "OPEN", "take": x.get("take")} for x in K]
     rows = [r for r in (B.get("rows") or []) if not str(r.get("from", "")).startswith("📘 KRT65")] + k
-    rows.sort(key=lambda r: (not r.get("open"), str(r.get("time") or "")), reverse=False)
+    try:                                                  # v266: 🦶 FOOTDEX auto calls (JACKPOT when BEST)
+        from krt import footdex_picks as _FXa
+        for x in (_FXa.AUTO.get("list") or []) if _FXa.AUTO.get("day") == day else []:
+            rows.append({"from": ("🎰 FOOTDEX JACKPOT" if x.get("tier") == "BEST" else "🦶 FOOTDEX") + f" · {x.get('lit')} lights", "time": x.get("time"),
+                         "call": f"{x.get('contract')}", "side": x.get("side"), "entry": x.get("entry"), "sl": x.get("sl"), "targets": [x.get("t1"), x.get("t2")],
+                         "status": x.get("status"), "ltp": x.get("ltp"), "pl": x.get("pnl") or 0, "open": x.get("status") in ("OPEN", "T1 HIT"),
+                         "jackpot": x.get("tier") == "BEST"})
+    except Exception:
+        pass
+    try:                                                  # v266: 📰 News Radar calls (every one, with strike + LTP)
+        from krt.calls import STORE as _S2, OPEN as _OP2
+        seen_ = {(r.get("time"), r.get("call")) for r in rows}
+        for c in (_S2.load().get("calls") or {}).values():
+            if c.get("date") != day or "News" not in str(c.get("source") or ""):
+                continue
+            cl = f"{c.get('symbol')} {c.get('strike') or ''} {c.get('side') or ''}".strip()
+            if (c.get("time"), cl) in seen_:
+                continue
+            rows.append({"from": "📰 " + str(c.get("source")), "time": c.get("time"), "call": cl, "side": c.get("side"), "entry": c.get("entry"),
+                         "sl": c.get("sl"), "targets": (c.get("targets") or [])[:3], "status": c.get("status"), "ltp": c.get("ltp"),
+                         "pl": round(c.get("pnl_lot") or 0), "open": c.get("status") in _OP2})
+    except Exception:
+        pass
+    rows.sort(key=lambda r: (not r.get("open"), not r.get("jackpot"), str(r.get("time") or "")), reverse=False)
     out = {"rows": rows[:24], "pl": sum(r.get("pl") or 0 for r in rows), "open": sum(1 for r in rows if r.get("open")), "n": len(rows), "day": day}
     FRONT.update(t=time.time(), v=out)
     return out
@@ -9951,7 +9998,35 @@ def radar_rows(update=False):
     return rows, so
 
 
-def sector_radar_state(excl=False):
+RADC = {}          # v266: excl → {"t", "v", "busy"} — last radar result, refreshed in the background (page never waits / never blank)
+
+
+def sector_radar_state(excl=False, max_age=6, wait=20):
+    k = bool(excl)
+    C_ = RADC.setdefault(k, {"t": 0, "v": None, "busy": False, "err": None})
+    if C_["v"] is not None and time.time() - C_["t"] < max_age:
+        return C_["v"]
+
+    def work():
+        try:
+            C_["v"], C_["t"], C_["err"] = _sector_radar_build(excl), time.time(), None
+        except Exception as e:
+            C_["err"] = f"{type(e).__name__}: {str(e)[:100]}"
+            traceback.print_exc()
+        finally:
+            C_["busy"] = False
+    if not C_["busy"]:
+        C_["busy"] = True
+        th = threading.Thread(target=work, daemon=True, name="radar-build")
+        th.start()
+        if C_["v"] is None:
+            th.join(wait)
+    if C_["v"] is not None:
+        return dict(C_["v"], age=round(time.time() - C_["t"], 1)) if isinstance(C_["v"], dict) else C_["v"]
+    return {"ok": False, "msg": "Sector Radar தயாராகுது — " + (C_["err"] or "quotes வருகிறது, சில நொடி")}
+
+
+def _sector_radar_build(excl=False):
     from krt import radar as RD
     rows, so = radar_rows(update=True)
     it = TICK.get("items") or {}
@@ -12126,7 +12201,13 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, _json({"ok": False, "symbol": sym, "msg": str(e)[:150]}))
         if self.path == "/api/patterns":
             try:
-                return self._send(200, _json(patterns_state()))
+                ps_ = dict(patterns_state() or {})
+                try:                                          # v266: current LTP of every stock card
+                    ps_["spots"] = {k: round(v, 2) for k, v in mom_spots().items()}
+                    ps_["spots_t"] = real_hms()
+                except Exception:
+                    pass
+                return self._send(200, _json(ps_))
             except Exception as e:
                 return self._send(500, _json({"ok": False, "msg": str(e)[:200]}))
         if self.path == "/api/holding":

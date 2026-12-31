@@ -190,13 +190,14 @@ function boHTML(P){ const B=(P&&P.breakouts)||[]; if(!B.length) return '';
 /* v265 🤖 FOOTDEX AUTO CALL — system picks one call from Auto picks, tracked live (paper) */
 function autoHTML(A){ if(!A) return ''; if(A.error) return '<div class="fdh">auto call: '+e(A.error)+'</div>';
   const st=x=>x.status==='OPEN'?'🟢 OPEN':x.status==='T1 HIT'?'🎯 T1 HIT (SL → cost)':x.status.startsWith('T2')?'✅ '+x.status:x.status.startsWith('SL')?'❌ SL HIT':x.status.startsWith('T1 →')?'⚪ '+x.status:'⏱ '+x.status;
-  const row=x=>{ const up=x.side==='CE'; return '<tr><td>'+e(x.day.slice(5))+' '+e(x.time)+'</td><td><b class="'+(up?'up':'dn')+'">'+(up?'▲':'▼')+' '+e(x.contract)+'</b><div class="fdh">'+e(x.symbol)+' spot '+n(x.spot)+' · '+e(x.tier)+' '+(x.lit||'–')+' lights</div></td>'+
+  const row=x=>{ const up=x.side==='CE'; return '<tr><td>'+e(x.day.slice(5))+' '+e(x.time)+'</td><td><b class="'+(up?'up':'dn')+'">'+(up?'▲':'▼')+' '+e(x.contract)+'</b><div class="fdh">'+e(x.symbol)+' spot '+n(x.spot)+' · '+(x.tier==='BEST'?'<b style="color:#fde047">🎰 JACKPOT</b>':e(x.tier))+' '+(x.lit||'–')+' lights</div></td>'+
     '<td>₹'+n(x.entry)+'</td><td class="dn">₹'+n(x.sl0||x.sl)+'</td><td class="up">₹'+n(x.t1)+' / ₹'+n(x.t2)+'</td><td>₹'+n(x.exit||x.ltp)+'</td><td><b>'+st(x)+'</b>'+(x.closed?'<div class="fdh">'+e(x.closed)+'</div>':'')+'</td><td><b class="'+((x.pnl||0)>=0?'up':'dn')+'">₹'+n(x.pnl,0)+'</b></td></tr>'; };
   const O=(A.open||[])[0], T=A.today||[];
-  let h='<div class="box" style="border:3px solid #fbbf24;margin:0 0 8px;padding:9px 11px"><b style="color:#fde047;font-size:16px">🤖 FOOTDEX AUTO CALL — footprint + volume profile + flow வைத்து நானே தேர்ந்தெடுத்தது</b>'+
+  let h='<style>@keyframes fdjk{0%,100%{box-shadow:0 0 3px #fbbf24}50%{box-shadow:0 0 16px #f59e0b}}.fdjk{animation:fdjk 1.3s infinite}</style><div class="box" style="border:3px solid #fbbf24;margin:0 0 8px;padding:9px 11px"><b style="color:#fde047;font-size:16px">🤖 FOOTDEX AUTO CALL — footprint + volume profile + flow வைத்து நானே தேர்ந்தெடுத்தது</b>'+
     '<div class="fdh">Auto picks-ல் BEST / GOOD (6+ lights) உள்ளதில் முதலாவது · ஒரே நேரத்தில் ஒன்று · premium SL / T1 / T2 = chart plan × 0.5 · T1 → SL cost · 15:20 (MCX 23:20) exit · paper</div>';
   if(O){ const up=O.side==='CE';
     h+='<div style="margin:6px 0;padding:8px;border-radius:10px;background:rgba(15,23,42,.6);border:2px solid '+(up?'#22c55e':'#ef4444')+'">'+
+      (O.tier==='BEST'?'<div class="fdjk" style="display:inline-block;margin-bottom:4px;padding:2px 9px;border-radius:8px;background:#b45309;color:#fde047;font-weight:900">🎰 JACKPOT SETUP · '+(O.lit||'–')+' lights · '+e(O.time)+'</div>':'')+
       '<div style="font-size:17px;font-weight:900" class="'+(up?'up':'dn')+'">'+(up?'▲ BUY ':'▼ BUY ')+e(O.contract)+' @ ₹'+n(O.entry)+'</div>'+
       '<div>இப்போ ₹<b>'+n(O.ltp)+'</b> · P&L <b class="'+((O.pnl||0)>=0?'up':'dn')+'">₹'+n(O.pnl,0)+'</b> · SL ₹<span class="dn">'+n(O.sl)+'</span> · T1 ₹<span class="up">'+n(O.t1)+'</span> · T2 ₹<span class="up">'+n(O.t2)+'</span> · lot '+O.lot+' · '+st(O)+'</div>'+
       '<div class="fdh">ஏன்: '+e((O.why||[]).join(' · '))+(O.gates&&O.gates.length?' · ⚠ '+e(O.gates.join(' · ')):'')+' · spot SL '+n(O.spot_sl)+' · T1 '+n(O.spot_t1)+'</div></div>'; }

@@ -310,6 +310,12 @@ def _new(kind, src, r, opt, now, day, hold=0, session=None):
         c["desk"] = ai_desk(c, now)                     # 🤖 v166: 5 AI agents vote on every call (voice speaks only TAKE)
     except Exception:
         pass
+    try:                                               # v266: strike was changed to fit the ₹18k–20k budget → say so on the card
+        if (opt or {}).get("budget_note"):
+            c["budget_note"] = opt["budget_note"]
+            c.setdefault("risk_warn", []).append("💰 " + opt["budget_note"])
+    except Exception:
+        pass
     try:                                               # v264: 1-lot cost above the ₹20,000 paper budget → warning only (no block)
         cost_ = float(c.get("entry") or 0) * float(c.get("lot") or 0)
         if cost_ > PAPER_BUDGET:
@@ -1083,17 +1089,30 @@ def fast_track(ag, now):
     return n
 
 
-def strategy_boxes(base, now=None):
+def strategy_boxes(base, now=None, allc=None):
     """v265 History P/L boxes: every strategy (call book + KRT 65 + Trident) since HIST_FROM — net after charges, win %, open (running),
     active today, last call. Nothing here blocks a call."""
     from .ai import net_of as _net, EXTRA as _EX, HIST_FROM as _HF
     OPN = ("OPEN", "T1 HIT", "T2 HIT", "T3 HIT", "T4 HIT")
     rows = list(base)
+    every = list(allc if allc is not None else base)
     for fn in _EX:
         try:
-            rows += [c for c in (fn() or []) if str(c.get("date") or "") >= _HF]
+            ex_ = list(fn() or [])
         except Exception:
-            pass
+            ex_ = []
+        rows += [c for c in ex_ if str(c.get("date") or "") >= _HF]
+        every += ex_
+    hist = {}                                            # v266: ALL-TIME record per strategy (shown under each box; decisions still use 29-12 +)
+    for c in every:
+        if c.get("status") in OPN or c.get("status") in ("VOID", "CANCELLED") or not c.get("entry"):
+            continue
+        k = c.get("source") or c.get("kind")
+        H = hist.setdefault(k, {"n": 0, "w": 0, "net": 0})
+        x = round(_net(c))
+        H["n"] += 1
+        H["w"] += x > 0
+        H["net"] += x
     today = str(now.date()) if now is not None else max([str(c.get("date") or "") for c in rows] or [""])
     out = {}
     for c in rows:
@@ -1115,16 +1134,24 @@ def strategy_boxes(base, now=None):
             B["closed"] += 1
             B["wins"] += x > 0
             B["net"] += x
+            B["worst"] = min(B.get("worst", 0), x)
             B["days"][d] = B["days"].get(d, 0) + x
             if d == today:
                 B["today_net"] += x
+    for k, H in hist.items():                            # strategies with history but no call since HIST_FROM still get a box
+        if k not in out and k:
+            out[k] = {"name": k, "calls": 0, "closed": 0, "wins": 0, "net": 0, "open": 0, "open_pl": 0, "today": 0, "today_net": 0, "last": "", "days": {}}
     L = []
     for B in out.values():
+        H = hist.get(B["name"]) or {"n": 0, "w": 0, "net": 0}
+        B["hist"] = {"n": H["n"], "win": round(H["w"] / H["n"] * 100) if H["n"] else None, "net": H["net"]}
+        B["top"] = bool(H["n"] >= 10 and H["net"] > 0 and H["w"] / H["n"] >= .6)
+        B["avg"] = round(B["net"] / B["closed"]) if B["closed"] else None
         B["win"] = round(B["wins"] / B["closed"] * 100) if B["closed"] else None
         B["state"] = "RUNNING" if B["open"] else "ACTIVE" if B["today"] else "IDLE"
         B["verdict"] = "WORKING" if B["closed"] and B["net"] > 0 else "LOSING" if B["closed"] and B["net"] < 0 else "NEW"
         L.append(B)
-    L.sort(key=lambda B: (-B["net"], -B["calls"]))
+    L.sort(key=lambda B: (not B["top"], B["calls"] == 0, -B["net"], -B["hist"]["net"]))
     return {"since": _HF, "today": today, "rows": L, "net": sum(B["net"] for B in L), "open": sum(B["open"] for B in L),
             "working": sum(B["verdict"] == "WORKING" for B in L), "losing": sum(B["verdict"] == "LOSING" for B in L)}
 
@@ -1567,7 +1594,7 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
     except Exception:
         pass
     try:
-        summary["BY_SRC"] = strategy_boxes(base, now)          # v265: one box per strategy (calls since HIST_FROM) — old record removed from the view
+        summary["BY_SRC"] = strategy_boxes(base, now, allc)          # v265: one box per strategy (calls since HIST_FROM) — old record removed from the view
     except Exception as e:
         summary["BY_SRC"] = {"err": str(e)[:120]}
     # 🩺 Module health: இன்று calls · மொத்தம் · இன்றைய rejected காரணங்கள்

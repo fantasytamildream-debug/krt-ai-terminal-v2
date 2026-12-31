@@ -1,0 +1,11 @@
+KRT Terminal v266 — 31-12-2026
+1. Strike budget: 1 lot ≤ ₹18,000 முதலில், இல்லைனா ≤ ₹20,000 (ATM → ITM → 1 OTM → 2 OTM). Fit ஆகலைனா call வரும் + 💰 note (block இல்லை). Sector Radar picks + Patterns plan-க்கும் இதே.
+2. Rising Now 🤖 AI PICK → Paper / Chart button நேரடியா வேலை செய்யும் ("Call கிடைக்கல" fix).
+3. ⭐ தனி front bar நீக்கம் → Rising Now உள்ளே "⭐ நல்ல setups" (strategy பெயருடன்): best strategies, Trident TAKE, KRT 65, 🦶 FOOTDEX auto (BEST = 🎰 JACKPOT), 📰 News Radar calls (time, strike, LTP). Mannan bar அதே இடத்தில்.
+4. History P/L boxes: 🎯 Triple Alpha strategies (INDEX Support & resistance §3.14, Price momentum §3.1 …) சேர்ப்பு; ஒவ்வொரு box-லும் 📜 முழு history (calls · win % · P/L), avg/call, worst loss; 29-12 முதல் call இல்லாத strategies (V4 Silver Bullet, Gamma …) box-உம் வரும்; 🏆 TOP WINNER = தங்க நிறம் (history 10+ calls, 60 %+ win, லாபம்) — முதலில்.
+5. Patterns: ஒவ்வொரு card-லும் 💹 current LTP; JACKPOT-க்கு 🕒 time + தங்க blink.
+6. FOOTDEX auto call BEST → 🎰 JACKPOT SETUP label.
+7. Sector Radar / KRT Momentum: server cache + client timeout/retry → blank ஆகாது.
+8. Chart Room chart பெரிசு (screen-க்கு ஏற்ப); chart / MCX candle fetch-க்கு priority turn → Commodity "NO DATA" குறையும் (lag tolerance 1m 4 நிமிடம், 5m 1 bar).
+9. JACKPOT / DANGER ring light: on ஆனதும் sound (முதல் load-லும்), on-ஆக இருக்கும் வரை 5 நிமிடத்துக்கு ஒரு தடவை; பார்க்க வேண்டிய option பெயர் banner-ல். Phone-ல் screen-ஐ ஒரு தடவை தொட்டால் sound unlock.
+Upload: market நேரம் கடந்த பிறகு மட்டும் (23:55-க்கு அப்புறம் அல்லது 09:00-க்கு முன்).

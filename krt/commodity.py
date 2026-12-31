@@ -81,14 +81,14 @@ def frames(ag, name, fut, now):
         joined = pd.concat([prev,td]) if prev is not None else td
         m1 = joined[~joined.index.duplicated(keep="last")].sort_index()
         m1 = m1[(m1.index>=at)&(m1.index<now)]
-        if m1.empty or m1.index[-1]<now-pd.Timedelta(minutes=2):
+        if m1.empty or m1.index[-1]<now-pd.Timedelta(minutes=4):          # v266: Angel MCX 1-min candles often lag 2–3 min (was 2 → "NO DATA")
             return None
         ch["today"] = m1
         fr = {"1M":m1.copy(),"3M":MW.complete(m1,3,now)}
         for mins,key in ((5,"5M"),(15,"15M"),(60,"1H")):
             past = hist if mins==5 else MW.complete(hist,mins,day,5)
             fr[key]=pd.concat([past,MW.complete(m1,mins,now)]).sort_index()
-        if len(fr["5M"])<40 or fr["5M"].index[-1]+pd.Timedelta(minutes=5)!=now.floor("5min"):
+        if len(fr["5M"])<40 or fr["5M"].index[-1]+pd.Timedelta(minutes=5)<now.floor("5min")-pd.Timedelta(minutes=5):   # v266: one 5-min bar of lag allowed
             return None
         fr["5M"]["fvol"]=fr["5M"]["volume"]
         fr["has_vol"]=float(fr["5M"]["volume"].sum())>0

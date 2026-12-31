@@ -73,9 +73,17 @@ function render(D){ ST.d=D; if(!D.ok){ P.innerHTML='<div class="mb">'+e(D.msg||'
   P.querySelectorAll('tr[data-tk]').forEach(r=>r.onclick=()=>replay(r.dataset.tk));
   voice(D); }
 async function replay(tk){ ST.sel=tk; try{ const r=await fetch('/api/momentum/replay?token='+encodeURIComponent(tk),{credentials:'same-origin'}); ST.rp=await r.json(); }catch(err){ ST.rp={ok:false,msg:err.message}; } render(ST.d); }
-async function load(){ try{ const r=await fetch('/api/momentum?side='+ST.side,{credentials:'same-origin'}); const D=await r.json(); render(D);
-    if(!ST.sel&&D.movers&&D.movers.length) replay(D.movers[0].token); }catch(err){ P.innerHTML='<div class="mb">Momentum load error: '+e(err.message)+'</div>'; } }
-new MutationObserver(()=>{ if(!P.hidden&&!ST.d) load(); }).observe(P,{attributes:true,attributeFilter:['hidden']});
+let BUSY=false;
+async function load(){ if(BUSY) return; BUSY=true;                  /* v266: one fetch at a time · 25 s timeout · last data stays · never blank */
+  if(!P.innerHTML.trim()) P.innerHTML='<div class="mb">🚀 KRT Momentum ஏற்றுகிறது…</div>';
+  const ac=new AbortController(), to=setTimeout(()=>ac.abort(),25000);
+  try{ const r=await fetch('/api/momentum?side='+ST.side,{credentials:'same-origin',signal:ac.signal}); const D=await r.json();
+    try{ render(D); }catch(er){ P.innerHTML='<div class="mb">Momentum render error: '+e(er.message)+'</div>'; }
+    if(!ST.sel&&D.movers&&D.movers.length) replay(D.movers[0].token); }
+  catch(err){ if(ST.d){ try{ render(ST.d); }catch(_){} P.insertAdjacentHTML('afterbegin','<div class="mb">⏳ server மெதுவா பதில் — கடைசி data</div>'); }
+    else P.innerHTML='<div class="mb">Momentum load error: '+e(err.message)+' — சில நொடியில் மறுபடி</div>'; }
+  finally{ clearTimeout(to); BUSY=false; } }
+new MutationObserver(()=>{ if(!P.hidden){ if(ST.d&&!P.innerHTML.trim()) try{ render(ST.d); }catch(_){} load(); } }).observe(P,{attributes:true,attributeFilter:['hidden']});
 setInterval(()=>{ if(!P.hidden) load(); },20000);
 window.KRT_MOMENTUM={load,render,replay};
 })();

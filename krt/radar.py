@@ -468,6 +468,39 @@ class Radar:
                                    win=(c["side"] if sp2 is None or sp > sp2 + 1 else ("PE" if c["side"] == "CE" else "CE") if sp2 > sp + 1 else "EVEN"))
             elif o:
                 c["opt"] = dict(o, premium=None)
+        try:                                             # v266 user budget: 1 lot ≤ ₹18k (else ≤ ₹20k) → try 1–2 strikes OTM (one extra batched quote)
+            from krt.fullscan import BUDGET as BG
+            over = [c for c in cand if (c.get("opt") or {}).get("cost") and c["opt"]["cost"] > BG[0]]
+            alt = []
+            for c in over:
+                d = 1 if c["side"] == "CE" else -1
+                for k in (1, 2, 3):
+                    o2 = strike_fn(c["sym"], c["side"], c["ltp"] * (1 + d * .012 * k))
+                    if o2 and o2.get("token") and o2.get("strike") != c["opt"].get("strike"):
+                        alt.append((c, o2))
+            Q2 = quotes_fn([(o2.get("exch") or "NFO", str(o2["token"])) for _, o2 in alt]) or {} if alt and quotes_fn else {}
+            for c in over:
+                best = None
+                for cc, o2 in alt:
+                    if cc is not c:
+                        continue
+                    q2 = Q2.get(str(o2["token"])) or {}
+                    p2 = _f(q2.get("ask")) or _f(q2.get("ltp"))
+                    lot = _f(o2.get("lot"))
+                    if p2 and lot and p2 * lot <= BG[1] and (best is None or abs(o2["strike"] - c["ltp"]) < abs(best[0]["strike"] - c["ltp"])
+                                                             or (best[1] * lot > BG[0] and p2 * lot <= BG[0])):
+                        best = (o2, p2)
+                if best:
+                    o2, p2 = best
+                    lot = _f(o2.get("lot"))
+                    old = c["opt"]["cost"]
+                    c["opt"] = dict(o2, premium=p2, p_sl=round(max(.05, p2 - .35 * c["R"]), 2), p_t=[round(p2 + .35 * k * c["R"], 2) for k in CFG["t_r"]],
+                                    cost=round(p2 * lot), risk=round(.35 * c["R"] * lot),
+                                    budget_note=f"ATM 1 lot ₹{old:,} → OTM {o2['strike']:g} ₹{round(p2 * lot):,} (budget-க்குள் · OTM delta ≈ 0.35)")
+                else:
+                    c["opt"]["budget_note"] = f"⚠ 1 lot ₹{c['opt']['cost']:,} — ₹{BG[1]:,}-க்குள் strike கிடைக்கல"
+        except Exception:
+            pass
         cand.sort(key=lambda c: ({"RETEST": 0, "SECTOR": 1}[c["kind"]], -abs(c["pct"])))
         out = {"rows": cand, "t": now, "n_quotes": len(toks)}
         self._pk = (now, out)

@@ -130,7 +130,7 @@ function picksBox(D){ const P=(D.picks||{}), R=P.rows||[];
       '<div style="display:flex;justify-content:space-between"><b class="'+(up?'up':'dn')+'" style="font-size:15px">'+(up?'▲':'▼')+' BUY '+e(c.sym)+' '+(o.strike!=null?n(o.strike,1):'')+' '+c.side+'</b><span class="pill" style="font-size:10.5px">'+(c.kind==='RETEST'?'🔁 RETEST HOLD':'🏭 SECTOR')+'</span></div>'+
       '<div class="sub">'+e(c.why)+'</div>'+
       '<div>Spot ₹'+n(c.ltp)+' ('+(c.pct>=0?'+':'')+c.pct+'%) · SL <span class="dn">'+n(c.sl)+'</span> · T1 <span class="up">'+n(c.targets[0])+'</span> T2 '+n(c.targets[1])+' T3 '+n(c.targets[2])+'</div>'+
-      (o.premium?'<div><b>Premium ₹'+n(o.premium)+'</b> × lot '+(o.lot||'–')+(o.cost?' = ₹'+n(o.cost,0):'')+' · SL ₹<span class="dn">'+n(o.p_sl)+'</span> · T ₹'+o.p_t.map(x=>n(x)).join(' / ')+(o.risk?' · risk ≈ ₹'+n(o.risk,0):'')+' <span class="sub">'+e(o.expiry||'')+'</span></div>':'<div class="sub">'+(o.strike!=null?'Strike '+n(o.strike,1)+' · premium quote இன்னும் வரல':'strike கிடைக்கல')+'</div>')+
+      (o.premium?'<div><b>Premium ₹'+n(o.premium)+'</b> × lot '+(o.lot||'–')+(o.cost?' = ₹'+n(o.cost,0):'')+' · SL ₹<span class="dn">'+n(o.p_sl)+'</span> · T ₹'+o.p_t.map(x=>n(x)).join(' / ')+(o.risk?' · risk ≈ ₹'+n(o.risk,0):'')+' <span class="sub">'+e(o.expiry||'')+'</span></div>'+(o.budget_note?'<div class="sub" style="color:#fde68a">💰 '+e(o.budget_note)+'</div>':''):'<div class="sub">'+(o.strike!=null?'Strike '+n(o.strike,1)+' · premium quote இன்னும் வரல':'strike கிடைக்கல')+'</div>')+
       (B?'<div style="margin-top:3px">⏱ CE vs PE ('+e(B.basis)+'): <b class="'+(up?'up':'dn')+'">'+c.side+' '+(B.mine>=0?'+':'')+n(B.mine,1)+'%</b> · '+(up?'PE':'CE')+' '+(B.other==null?'–':(B.other>=0?'+':'')+n(B.other,1)+'%')+' → <b>'+(B.win===c.side?'✅ '+c.side+' ஜெயிக்குது':B.win==='EVEN'?'🟡 சமம்':'⚠ எதிர் பக்கம் வேகம்')+'</b></div>':'')+
       '</div>'; }).join('')+'</div><p class="sub">Premium SL / targets ≈ delta 0.5 estimate · paper only · rules, not a win %.</p>'; }
 function render(D){ ST.d=D;
@@ -151,10 +151,20 @@ function render(D){ ST.d=D;
   const x=document.getElementById('rd-ex'); if(x) x.onchange=()=>{ ST.ex=x.checked; load(); };
   voice(D); }
 
-async function load(){ try{ const r=await fetch('/api/radar?ex='+(ST.ex?1:0),{credentials:'same-origin'}); render(await r.json()); }catch(err){ P.innerHTML='<div class="rbox">Radar load error: '+e(err.message)+'</div>'; } }
+let BUSY=false;
+async function load(){ if(BUSY) return; BUSY=true;                    /* v266: one fetch at a time · 20 s timeout · last data stays · never blank */
+  if(!P.innerHTML.trim()) P.innerHTML=ST.d?'':'<div class="rbox">📡 Sector Radar ஏற்றுகிறது…</div>';
+  if(ST.d&&!P.innerHTML.trim()) try{ render(ST.d); }catch(_){}
+  const ac=new AbortController(), to=setTimeout(()=>ac.abort(),20000);
+  try{ const r=await fetch('/api/radar?ex='+(ST.ex?1:0),{credentials:'same-origin',signal:ac.signal}); const D=await r.json();
+    if(D&&D.ok===false&&ST.d){ render(ST.d); P.insertAdjacentHTML('afterbegin','<div class="rbox sub">⏳ '+e(D.msg||'refresh')+' — கடைசி data காட்டுகிறது</div>'); }
+    else { try{ render(D); }catch(er){ P.innerHTML='<div class="rbox">Radar render error: '+e(er.message)+'</div>'; } } }
+  catch(err){ if(ST.d){ try{ render(ST.d); }catch(_){} P.insertAdjacentHTML('afterbegin','<div class="rbox sub">⏳ server மெதுவா பதில் — கடைசி data ('+e(err.name==='AbortError'?'timeout':err.message)+')</div>'); }
+    else P.innerHTML='<div class="rbox">Radar load error: '+e(err.message)+' — சில நொடியில் மறுபடி முயற்சி</div>'; }
+  finally{ clearTimeout(to); BUSY=false; } }
 function visible(){ return !P.hidden; }
 function tick(){ if(visible()) load(); }
-new MutationObserver(()=>{ if(visible()&&!ST.d) load(); }).observe(P,{attributes:true,attributeFilter:['hidden']});
+new MutationObserver(()=>{ if(visible()){ if(ST.d&&!P.innerHTML.trim()) try{ render(ST.d); }catch(_){} load(); } }).observe(P,{attributes:true,attributeFilter:['hidden']});
 ST.timer=setInterval(tick,8000);
 window.KRT_RADAR={load,render};
 })();
