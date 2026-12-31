@@ -681,6 +681,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
 
   <ul class="notes" id="notes"></ul>
 
+  <div id="todaySetups"></div>   <!-- v269 📋 Today Setups — 7 modules -->
   <nav class="tabs" role="tablist" id="tabs">
     <button role="tab" data-p="cl" aria-selected="false">📢 Calls <span id="clCount"></span></button>
     <button role="tab" data-p="pt">📝 Paper Trade</button>
@@ -2767,6 +2768,35 @@ function newsCallsBar(L){ NWC=L;
    ${L.map((x,i)=>`<tr${x.best?' class="aig"':""}><td>${esc(String(x.date).slice(5).split("-").reverse().join("-"))}</td><td>${esc(x.time)}</td><td><b class="${x.side==="CE"?"up":"dn"}">${x.side==="CE"?"▲":"▼"} ${esc(x.symbol)} ${n2(x.strike)} ${esc(x.side)}</b>${x.best?' <b style="color:#fde047">🎰 BEST</b>':""}<div class="hint">${esc(x.tag||"")} · score ${x.score>0?"+":""}${x.score} · ${x.n}/5 · ${esc(String(x.head||"").slice(0,70))}${x.budget_note?" · "+esc(x.budget_note):""}</div></td>
      <td>₹${n2(x.entry)}</td><td class="dn">₹${n2(x.sl)}</td><td class="up">₹${(x.targets||[]).slice(0,2).map(n2).join(" / ₹")}</td><td><b>₹${n2(x.ltp)}</b></td><td><b class="${(x.pnl||0)>=0?"up":"dn"}">₹${n2(x.pnl)}</b></td><td>${st(x)}${x.exit_time?` <small class="hint">${esc(x.exit_time)}</small>`:""}</td>
      <td>${x.token&&(x.status==="OPEN")?`<button class="pickbtn pp" onclick="newsCallPaper(${i})">📝 Paper</button>`:""}</td></tr>`).join("")}</table></div></div>`; }
+
+/* v269 📋 TODAY SETUPS — 7 modules (F&O Advanced · KRT AI Intelligence · Mannan AI · Chart Room · Patterns · Sector Radar · KRT Momentum).
+   Each module's own rule picks the setup → one dated paper call (time · strike · entry · SL · T1/T2) → live result. Same name in History P/L. */
+let MODV=null, MODOPEN=JSON.parse((()=>{try{return localStorage.getItem("modOpen")||"{}"}catch(e){return "{}"}})()), MODROWS=[];
+function modSt(x){ return x.status==="OPEN"?"🟢 OPEN":x.status==="T1 HIT"?"🎯 T1 (SL→cost)":String(x.status).startsWith("T2")?"✅ T2":String(x.status).startsWith("SL")?"❌ SL":String(x.status).startsWith("T1 →")?"➖ cost":"⏱ "+x.status; }
+function modRow(x){ const i=MODROWS.push(x)-1, up=x.side==="CE", pl=x.pnl||0, op=x.status==="OPEN"||x.status==="T1 HIT";
+  return `<tr class="${op&&x.tag?"aig":""}"><td>${esc(String(x.date||"").slice(5).split("-").reverse().join("-"))}<br><b>${esc(x.time||"")}</b></td>
+   <td style="text-align:left"><b class="${up?"up":"dn"}">${up?"▲":"▼"} ${esc(x.symbol)} ${x.strike!=null?n2(x.strike):""} ${esc(x.side)}</b>${x.tag?` <b style="color:#fde047">${esc(x.tag)}</b>`:""}<div class="hint">${esc(x.why||"")}</div></td>
+   <td>₹${n2(x.entry)}</td><td class="dn">₹${n2(x.sl0||x.sl)}${x.sl!==x.sl0&&x.sl0?`<div class="hint">now ₹${n2(x.sl)}</div>`:""}</td><td class="up">${(x.targets||[]).slice(0,2).map(t=>"₹"+n2(t)).join(" / ")}</td>
+   <td><b>₹${n2(x.ltp)}</b></td><td><b class="${pl>=0?"up":"dn"}" style="font-size:14px">${pl>=0?"+":"−"}₹${n2(Math.abs(pl))}</b></td><td>${modSt(x)}${x.exit_time?`<div class="hint">${esc(x.exit_time)}</div>`:""}</td>
+   <td>${op&&x.token?`<button class="pickbtn pp" onclick="modPaper(${i})">📝 Paper</button>`:""}</td></tr>`; }
+function modPaper(i){ const x=MODROWS[i]; if(!x||!x.token) return; paperGo({symbol:x.symbol,side:x.side,strike:x.strike,expiry:x.expiry,contract:x.contract,token:x.token,exch:x.exch||"NFO",lot:x.lot,ltp:x.ltp,sl:x.sl,from_src:x.name,src_modules:[x.name]}); }
+function modTbl(L){ return `<div style="overflow:auto"><table class="tbl" style="width:100%;font-size:12.5px"><tr><th>Date / Time</th><th style="text-align:left">Call</th><th>Entry</th><th>SL</th><th>T1 / T2</th><th>LTP</th><th>P/L (1 lot)</th><th>நிலை</th><th></th></tr>${L.map(modRow).join("")}</table></div>`; }
+function modStat(S){ return `${S.n} calls · 🟢 ${S.open} open · ${S.closed} closed${S.win!=null?` · win ${S.win}%`:""} · <b class="${S.net>=0?"up":"dn"}">₹${n2(S.net)}</b>`; }
+function modToggle(k){ MODOPEN[k]=!MODOPEN[k]; try{localStorage.setItem("modOpen",JSON.stringify(MODOPEN))}catch(e){} modRender(); }
+function modRender(){ const el=$("todaySetups"); if(!el||!MODV) return; MODROWS=[]; const V=MODV;
+  const top=V.top||[];
+  el.innerHTML=`<div style="margin:8px 0;padding:9px 11px;border-radius:14px;border:3px solid #22d3ee;background:rgba(34,211,238,.06)">
+   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="font-size:17px;color:#67e8f9">📋 இன்றைய SETUPS — 7 modules calls</b>
+   <span class="hint">இன்று: ${modStat(V.today)} · paper · 1 lot · charges முன் · ${esc(V.time||"")}</span></div>
+   ${top.length?`<div style="margin-top:6px"><b style="color:#fde047">🎰 JACKPOT / 🚀 BREAKOUT setups — இன்று</b>${modTbl(top)}</div>`:`<div class="hint" style="margin-top:4px">🎰 இன்று JACKPOT / BREAKOUT setup இன்னும் இல்லை — ஒவ்வொரு module-ம் நிமிடத்துக்கு ஒரு முறை check (NSE 09:20–14:45 · MCX இரவு வரை).</div>`}
+   <div style="display:grid;gap:6px;margin-top:8px">${(V.modules||[]).map(M=>{ const T=M.today||[], S=M.st_today, A=M.st_all, op=!!MODOPEN[M.key];
+     return `<div style="border:2px solid ${S.net>0?"#22c55e":S.net<0?"#ef4444":"#475569"};border-radius:11px;padding:6px 9px">
+      <div onclick="modToggle('${M.key}')" style="cursor:pointer;display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><b style="font-size:14.5px">${op?"▼":"▶"} ${esc(M.name)} calls <span class="pill">${T.length}</span></b>
+      <span class="hint">இன்று ${modStat(S)} · 📜 மொத்தம் ${modStat(A)}</span></div>
+      ${op?(T.length?modTbl(T):`<div class="hint">இன்று இந்த module-ல் setup இன்னும் இல்லை.</div>`):""}</div>`; }).join("")}</div>
+   <div class="hint" style="margin-top:4px">ஒவ்வொரு module-ம் தன் rule-படி தேர்ந்தெடுக்கும் (F&O Advanced = trigger LIVE தாண்டியது · AI Intelligence = ICT ENTRY CONFIRMED · Mannan AI = TAKE · Chart Room = 15 methods TAKE · Patterns = JACKPOT · Sector Radar = strike pick, CE/PE வேகம் எதிராக இல்லை · Momentum = premium 1D+3D ஏறுது, 2X இல்லை, lot ≤ ₹20k) · ஒரு module-க்கு ஒரு நாள் max 8 · History P/L-ல் அதே பெயரில் box · win % = நடந்தது, promise இல்லை.</div></div>`; }
+async function modLoad(){ try{ const r=await fetch("/api/modcalls",{cache:"no-store"}); const j=await r.json(); if(j&&j.ok){ MODV=j; modRender(); } }catch(e){} }
+setTimeout(modLoad,1500); setInterval(modLoad,20000);
 function newsCallPaper(i){ const x=NWC[i]; if(!x||!x.token) return; paperGo({symbol:x.symbol,side:x.side,strike:x.strike,expiry:x.expiry,contract:x.contract,token:x.token,exch:x.exch||"NFO",lot:x.lot,ltp:x.ltp,sl:x.sl,from_src:"📰 News Intelligence",src_modules:["📰 News Intelligence"]}); }
 function newsIntelHTML(N){ if(!N) return ""; const R=N.rows||[], C=N.counts||{};
   const F=R.filter(r=>NIF==="ALL"||(NIF==="HIGH"&&r.high)||(NIF==="RESULTS"&&r.tag==="RESULTS")||(NIF==="SETUP"&&r.setup)||(NIF==="CE"&&r.side==="CE")||(NIF==="PE"&&r.side==="PE"));
@@ -7390,7 +7420,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v268";
+const APPV="v269";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;

@@ -944,7 +944,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v268"
+APP_VERSION = "v269"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -2713,6 +2713,226 @@ def news_calls_update(rows):
         _S.dirty = True
     except Exception:
         pass
+
+
+MODB = {"list": None, "t": 0, "mom_t": 0, "err": None, "time": None}
+
+
+def _modbook():
+    from krt.calls import STORE as _S
+    d_ = _S.load()
+    if MODB["list"] is None:
+        MODB["list"] = list(d_.get("mod_calls") or [])
+    return {"list": MODB["list"]}
+
+
+def _mod_plan(sym, side, spot, stop, target):
+    """spot-level setup → live option strike (budget ≤ ₹18–20k first) via the Patterns trade-plan engine."""
+    try:
+        P = pat_option_plan(sym, side, spot, stop, target)
+        sel = (P or {}).get("sel") or {}
+        if sel.get("token") and sel.get("ltp") and sel.get("sl"):
+            return {"strike": sel.get("strike"), "expiry": P.get("expiry"), "contract": sel.get("contract"), "token": sel.get("token"),
+                    "exch": sel.get("exch") or "NFO", "lot": sel.get("lot"), "entry": sel.get("ltp"), "sl": sel.get("sl"),
+                    "targets": sel.get("targets") or []}
+    except Exception:
+        traceback.print_exc()
+    return None
+
+
+def _mg_mannan():
+    out = []
+    for r in (mannan_state() or {}).get("rows") or []:
+        if r.get("verdict") == "TAKE" and r.get("token") and r.get("ltp"):
+            out.append({"symbol": r["symbol"], "side": r["side"], "strike": r.get("strike"), "expiry": r.get("expiry"), "contract": r.get("contract"),
+                        "token": r["token"], "exch": r.get("exch"), "lot": r.get("lot"), "entry": r["ltp"], "sl": r.get("sl"),
+                        "targets": r.get("targets"), "why": f"TAKE · {r.get('source') or r.get('src') or ''}", "tag": ""})
+    return out
+
+
+def _mg_chart():
+    from krt import chartroom as CR
+    out = []
+    for r in CR.STATE.get("calls_table") or []:
+        if r.get("verdict") == "TAKE" and r.get("token") and r.get("ltp") and r.get("status") in ("OPEN", None):
+            out.append({"symbol": r["symbol"], "side": r["side"], "strike": r.get("strike"), "expiry": r.get("expiry"), "contract": r.get("contract"),
+                        "token": r["token"], "exch": r.get("exch"), "lot": r.get("lot"), "entry": r["ltp"], "sl": r.get("sl"),
+                        "targets": r.get("targets"), "why": f"15 methods TAKE ({r.get('mscore')}) · {r.get('source_label') or r.get('source') or ''}",
+                        "tag": "🚀 BREAKOUT" if (r.get("mscore") or 0) >= 70 else ""})
+    return out
+
+
+def _mg_radar():
+    out = []
+    R = sector_radar_state(wait=0) or {}
+    for c in ((R.get("picks") or {}).get("rows") or []):
+        o = c.get("opt") or {}
+        B = c.get("battle") or {}
+        if not (o.get("token") and o.get("premium") and o.get("p_sl")):
+            continue
+        hot = c.get("kind") == "RETEST" and B.get("win") == c.get("side")
+        if B.get("win") not in (None, "EVEN", c.get("side")):
+            continue                                         # CE vs PE speed against the pick → not today's setup
+        out.append({"symbol": c["sym"], "side": c["side"], "strike": o.get("strike"), "expiry": o.get("expiry"), "contract": o.get("contract"),
+                    "token": o["token"], "exch": o.get("exch"), "lot": o.get("lot"), "entry": o["premium"], "sl": o["p_sl"],
+                    "targets": o.get("p_t") or o.get("p_targets") or [], "why": str(c.get("why") or "")[:120],
+                    "tag": "🎰 JACKPOT" if hot else "🔁 RETEST" if c.get("kind") == "RETEST" else ""})
+    return out
+
+
+def _mg_mom():
+    if time.time() - MODB["mom_t"] < 300:
+        return []
+    MODB["mom_t"] = time.time()
+    M = momentum_state() or {}
+    cand = []
+    for m in M.get("movers") or []:
+        ch = m.get("ch") or {}
+        if m.get("tag") or not m.get("token") or not m.get("lot"):
+            continue                                         # 2X+ already ran → the table itself says "don't chase"
+        if not all((ch.get(k) or -1) > 0 for k in ("1D", "3D")) or (ch.get("1W") is not None and ch["1W"] <= 0):
+            continue
+        cand.append(m)
+    if not cand:
+        return []
+    Q = opt_quotes([("NFO", m["token"]) for m in cand[:20]])
+    out = []
+    for m in cand[:20]:
+        p = (Q.get(str(m["token"])) or {}).get("ltp")
+        if not p or p * m["lot"] > 20000:
+            continue
+        out.append({"symbol": m["sym"], "side": m["side"], "strike": m.get("strike"), "expiry": m.get("expiry"), "contract": m.get("contract"),
+                    "token": m["token"], "exch": "NFO", "lot": m["lot"], "entry": p, "sl": round(p * 0.7, 2),
+                    "targets": [round(p * 1.3, 2), round(p * 1.6, 2)], "why": f"premium 1D +{ch.get('1D')}% · 3D +{ch.get('3D')}%"
+                    + (f" · 1W +{ch.get('1W')}%" if ch.get("1W") is not None else "") + " · SL premium −30 %", "tag": "🚀 MOMENTUM"})
+    return out
+
+
+def _mg_fnoadv(budget):
+    L = FA.get("lists") or {}
+    R = FA.get("R") or {}
+    keys = ("best", "bigmovers", "confirmed", "ready", "soon", "bear_ready", "bear_conf")
+    syms = list(dict.fromkeys(x for k in keys for x in (L.get(k) or [])))[:60]
+    if not syms:
+        return []
+    live = fa_live_all(syms)
+    out = []
+    for sy in syms:
+        lp, st_ = live.get(sy) or {}, (live.get(sy) or {}).get("st") or {}
+        s_ = (R.get("stocks") or {}).get(sy) or {}
+        P = s_.get("plan") or {}
+        if st_.get("state") != "CROSSED" or not P.get("stop") or not P.get("targets") or budget[0] <= 0:
+            continue
+        side = "PE" if s_.get("side") == "BEAR" else "CE"
+        pl = _mod_plan(sy, side, lp["ltp"], P["stop"], P["targets"][0])
+        budget[0] -= 1
+        if pl:
+            out.append(dict(pl, symbol=sy, side=side, why=f"{s_.get('why') or ''} · trigger ₹{P.get('trigger')} LIVE தாண்டியது"[:150],
+                            tag="🎰 JACKPOT" if st_.get("jackpot") else "🚀 BREAKOUT"))
+    return out
+
+
+def _mg_intel(budget, day):
+    import re as _re
+    out = []
+    for a in (ict_mem().d.get("alerts") or [])[-200:]:
+        if "|ENTRY" not in str(a.get("key")) or not str(a.get("at") or "").startswith(day) or budget[0] <= 0:
+            continue
+        t_ = str(a.get("text") or "")
+        m = _re.search(r"entry ₹([\d,\.]+)–₹([\d,\.]+) · SL ₹([\d,\.]+) · T1 ₹([\d,\.]+)", t_)
+        if not m:
+            continue
+        f_ = [float(v.replace(",", "")) for v in m.groups()]
+        side = "CE" if a.get("side") == "BULL" else "PE"
+        pl = _mod_plan(a.get("sym"), side, (f_[0] + f_[1]) / 2, f_[2], f_[3])
+        budget[0] -= 1
+        if pl:
+            out.append(dict(pl, symbol=a.get("sym"), side=side, why="ICT ENTRY CONFIRMED · " + t_[:110], tag="🎰 JACKPOT"))
+    return out
+
+
+def _mod_pat_extra():
+    """📐 Patterns already keeps its own JACKPOT call book (PJ) — shown in the same table, not recorded twice."""
+    from krt.calls import STORE as _S
+    day = str(now_ist().date())
+    hist = [x for x in (_S.load().get("pat_jackpot") or []) if x.get("date") != day]
+    out = []
+    for x in hist + list(PJ.get("list") or []):
+        if not x.get("entry") or x.get("status") == "NO OPTION":
+            continue
+        st_ = x.get("status") or "OPEN"
+        out.append({"mod": "pat", "name": "📐 Patterns", "date": x.get("date"), "time": x.get("time"), "symbol": x.get("symbol"),
+                    "side": x.get("side"), "strike": x.get("strike"), "expiry": x.get("expiry"), "contract": x.get("contract"),
+                    "token": x.get("token"), "exch": x.get("exch"), "lot": x.get("lot"), "entry": x.get("entry"), "sl": x.get("sl"),
+                    "sl0": x.get("sl0") or x.get("sl"), "targets": x.get("targets") or [], "ltp": x.get("exit") or x.get("ltp") or x.get("entry"),
+                    "status": "OPEN" if st_ in ("OPEN", "T1 HIT") else st_, "pnl": x.get("pnl") or 0, "why": x.get("why") or x.get("pattern") or "",
+                    "tag": "🎰 JACKPOT", "exit_time": x.get("exit_time")})
+    return out
+
+
+def mod_tick():
+    """one pass: gather each module's live setups → record new paper calls → track open ones on live quotes → save."""
+    from krt import modcalls as MC
+    t = now_ist()
+    day, hm = str(t.date()), t.strftime("%H:%M")
+    book = _modbook()
+    nse = market_open(t)
+    try:
+        from krt import commodity as CM
+        mcx = CM.mcx_open(t)
+    except Exception:
+        mcx = False
+    if not nse and not mcx:
+        return
+    budget = [3]                                            # max 3 new option-chain plans a pass (quote lane stays free)
+    for mod, fn in (("mannan", _mg_mannan), ("chart", _mg_chart), ("radar", _mg_radar), ("mom", _mg_mom),
+                    ("fnoadv", lambda: _mg_fnoadv(budget)), ("intel", lambda: _mg_intel(budget, day))):
+        if not nse and mod not in ("mannan", "chart"):
+            continue
+        try:
+            MC.record(book, mod, fn(), day, hm)
+        except Exception as e:
+            MODB["err"] = f"{mod}: {e}"[:160]
+            traceback.print_exc()
+    op = [x for x in book["list"] if x["status"] in MC.OPEN]
+    Q = {}
+    for i in range(0, len(op), 50):
+        for tk, q in (opt_quotes([(x.get("exch") or "NFO", x["token"]) for x in op[i:i + 50]]) or {}).items():
+            if q.get("ltp"):
+                Q[str(tk)] = q["ltp"]
+    MC.track(book, Q, day, hm)
+    MC.prune(book, str((t - pd.Timedelta(days=MC.CFG["keep_days"])).date()))
+    MODB["list"] = book["list"]
+    MODB["time"] = t.strftime("%H:%M:%S")
+    try:
+        from krt.calls import STORE as _S
+        _S.load()["mod_calls"] = MODB["list"]
+        _S.dirty = True
+    except Exception:
+        pass
+
+
+def mod_loop():
+    time.sleep(120)
+    while True:
+        try:
+            mod_tick()
+        except Exception as e:
+            MODB["err"] = str(e)[:160]
+            traceback.print_exc()
+        time.sleep(60)
+
+
+def mod_view():
+    from krt import modcalls as MC
+    V = MC.view(_modbook(), str(now_ist().date()), _mod_pat_extra())
+    V.update(time=MODB.get("time"), err=MODB.get("err"))
+    return V
+
+
+def mod_rows():
+    from krt import modcalls as MC
+    return MC.book_rows(_modbook(), _mod_pat_extra())
 
 
 def news_calls_rows():
@@ -8285,6 +8505,7 @@ try:
     _AIx.EXTRA.append(ten_calls)
     _AIx.EXTRA.append(triple_calls)
     _AIx.EXTRA.append(news_calls_rows)
+    _AIx.EXTRA.append(mod_rows)
 except Exception:
     pass
 
@@ -12107,6 +12328,12 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": f"momentum: {type(e).__name__} {e}"}))
+        if self.path.startswith("/api/modcalls"):        # v269 📋 Today Setups (7 modules)
+            try:
+                return self._send(200, _json({"ok": True, **mod_view()}))
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(200, _json({"ok": False, "msg": str(e)[:160]}))
         if self.path.startswith("/api/radar"):           # v256 📡 Sector Radar
             try:
                 from urllib.parse import urlparse, parse_qs
@@ -12833,6 +13060,7 @@ if __name__ == "__main__":
     threading.Thread(target=v4_loop, daemon=True).start()
     threading.Thread(target=mcx_loop, daemon=True).start()
     threading.Thread(target=chart_loop, daemon=True).start()
+    threading.Thread(target=mod_loop, daemon=True, name="modcalls").start()     # v269 📋 Today Setups — 7 modules call book
     threading.Thread(target=mannan_loop, daemon=True).start()
     threading.Thread(target=tick_loop, daemon=True).start()
     threading.Thread(target=behav_loop, daemon=True).start()
