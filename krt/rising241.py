@@ -100,7 +100,7 @@ def board(calls, early, now, *, nse, mcx, duplicate, observed, proven, live,
                 continue
             age = age_min(now,c)
             gs = bool(c.get("good_src"))                     # v267: call from a strategy that is working (since 29-12) → shown in Rising all day while still open
-            if age < 0 or age > (330 if gs else 45):
+            if age < 0 or age > (120 if gs else 45):          # v268: ⭐ good-strategy call stays max 2 h (was all day → one stale card lit for hours)
                 counts["age"] += 1
                 continue
             p = price(observed(ex,token))
@@ -120,7 +120,7 @@ def board(calls, early, now, *, nse, mcx, duplicate, observed, proven, live,
                 counts["targets"] += 1
                 continue
             fe = (p/entry-1)*100
-            if fe < (-10.0001 if gs else -3.0001) or fe > (12.0001 if gs else 5.0001):
+            if fe < (-5.0001 if gs else -3.0001) or fe > (8.0001 if gs else 5.0001):   # v268: −9 % from entry = entry no longer valid → hide
                 counts["entry"] += 1
                 continue
             m = momentum.get((ex,token))
@@ -128,7 +128,7 @@ def board(calls, early, now, *, nse, mcx, duplicate, observed, proven, live,
                 m = None
             tr = history(c,proven)
             q,tier,conf,parts = rate(sym,side=="CE",com,ctx,direction,tr,fe,age,m,early=event)
-            if q < cfg["min_q"] and not gs:
+            if q < cfg["min_q"] and not (gs and q >= 4):
                 counts["rating"] += 1
                 continue
             reasons = []
