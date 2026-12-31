@@ -1,0 +1,11 @@
+KRT v264 — ChatGPT "partial paper budget" patch reviewed; only the safe parts taken (paper only, no orders)
+TAKEN
+- no_limits (already ON) is now honoured in the quality gate too: no daily call cap, no "2 SL → stop" flag.
+- Option strike choice: 1 OTM is used only when no other strike passes (before: that call had no option at all).
+- ₹20,000 paper budget (env KRT_PAPER_BUDGET): 1 lot cost above it → "⚠ 1 lot செலவு ₹X > ₹20,000" warning on the card. NO block.
+  Same warning on KRT 65 calls.
+NOT TAKEN
+- The ₹20,000 hard block (NIFTY ATM ₹20,800, BANKNIFTY, CRUDEOIL, SILVER, GOLD, big-lot stocks would stop coming; My Pick blocked again).
+- The tighter per-lot SL cap (14–20 % of premium) — SL stays at the existing ₹2,500 per lot cap.
+- ORB lookup budget 8 → 16 (more Angel candle calls → more "Angel blocks").
+Includes everything in v262 + v263. Upload outside market hours (after 23:55 or before 09:00).

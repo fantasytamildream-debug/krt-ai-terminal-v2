@@ -22,7 +22,7 @@ RR = {"S01": (2, 3, 4), "S02": (2, 3, 5), "S03": (2, 3, 4), "S04": (2, 4, 6), "S
 REGIME = {"BULLISH TREND": ("S03", "S06", "S08"), "BEARISH TREND": ("S03", "S06", "S08"), "SIDEWAYS": ("S01", "S10"),
           "BREAKOUT": ("S02", "S04", "S05"), "LOW VOLATILITY": ("S04", "S10"), "REVERSAL": ("S01", "S07"),
           "HIGH VOLATILITY": (), "UNKNOWN": ()}
-CFG = {"min_score": 85, "strong": 90, "jackpot": 95, "nse_from": "09:30", "nse_last": "14:30", "mcx_last": "22:45"}
+CFG = {"min_score": 75, "strong": 90, "jackpot": 95, "nse_from": "09:30", "nse_last": "14:30", "mcx_last": "22:45"}
 IDX = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY")
 MCX = ("GOLD", "SILVER", "CRUDEOIL", "NATURALGAS", "COPPER", "ZINC", "ALUMINIUM", "LEAD", "NICKEL", "GOLDM", "SILVERM", "CRUDEOILM")
 
@@ -514,9 +514,11 @@ def scan(sym, d, regime, **kw):
         return [], ["candles குறைவு"]
     ctx = context(sym, d, regime, **kw)
     mk = "MCX" if ctx["mcx"] else "INDEX" if sym in IDX else "STOCK"
-    act = list(REGIME.get(regime, ()))
+    fit = set(REGIME.get(regime, ()))
+    act = [k for k in FN if k != "S09"]                 # v265: ALL strategies every scan (user: calls from every strategy); regime = score, not a gate
     if mk == "MCX":
         act.append("S09")
+        fit.add("S09")
     out, notes = [], []
     ctx["ran"] = []
     for sid in dict.fromkeys(act):
@@ -530,11 +532,17 @@ def scan(sym, d, regime, **kw):
             continue
         if p:
             sc, rows = master_score(d, ctx, p)
-            p.update(score=sc, score_rows=rows, regime=regime, market=mk)
+            if sid not in fit:
+                sc -= 5
+                rows = list(rows) + [["Regime fit", -5, 0, f"{regime} regime-க்கு இது முதல் தேர்வு இல்லை"]]
+                p["why"] = (p.get("why") or "") + f" · ⚠ {regime} regime-க்கு இது முதல் தேர்வு இல்லை"
+            p.update(score=sc, score_rows=rows, regime=regime, market=mk, regime_fit=sid in fit)
             out.append(p)
     SCAN_INFO.update(ran=ctx["ran"], near=ctx.get("near") or [])
-    if len({p["side"] for p in out}) > 1:               # conflicting signals → no trade
-        return [], [f"{sym}: CE + PE ஒரே நேரத்துல — conflicting → no trade"]
+    if len({p["side"] for p in out}) > 1:               # v265: CE + PE together → keep only the stronger side (was: drop both)
+        best = max(out, key=lambda p: p["score"])
+        notes.append(f"{sym}: CE + PE ஒரே நேரத்துல — {best['side']} (score {best['score']}) மட்டும்")
+        out = [p for p in out if p["side"] == best["side"]]
     return out, notes
 
 

@@ -1,0 +1,17 @@
+KRT v265 — 31 Dec 11:05 requests (paper only, no orders)
+1) History P/L: old record + per-kind boxes removed. 📦 one box per strategy (call book + 📘 KRT 65 + 🔱 Trident), only calls from 29-12:
+   net after charges, win %, ✅ WORKING / ❌ LOSING (green / red blink), 🟢 RUNNING (open) / 🔵 ACTIVE (call today) / ⚪ idle, per-day P/L.
+   History table also shows only calls from 29-12.
+2) 📡 Sector Radar → 🎯 Strike Picks (right under the sector map): strongest sector's top stocks above VWAP → CE, weakest sector's bottom
+   stocks below VWAP → PE, every breakout whose retest HELD (MOTILALOFS OR5H …) → strike · premium × lot · premium SL / T1–T3 · CE vs PE speed.
+   Premium Speedometer: shows "since first seen" until 5 minutes of history exist (was empty).
+3) 🚀 Rising Now → 🤖 AI PICK (gold blink): top 2 of the Best + Good cards by priority + proven strategy record; chance = real record.
+4) FOOTDEX → 🤖 AUTO CALL under Market Mood: system takes the best BEST / GOOD pick (6+ lights), one at a time, premium SL / T1 / T2,
+   T1 → SL cost, 15:20 (MCX 23:20) exit, live LTP + result + today / past days list (saved to logs/fdx_auto.json).
+5) Front page (under 👑 Mannan Strategy Box): ⭐ strongest strategies + 📘 KRT 65 — today's calls, open first.
+6) Trident: all 10 strategies run every scan (regime = −5 score, not a gate) · paper calls from score 75 (TAKE still 90+) ·
+   CE + PE conflict keeps the stronger side · no 30-min same-symbol skip.
+7) F&O Advanced: "daily candles கிடைக்கல" fixed — the saved 5-year file is used at any age when Angel is busy.
+8) KRT Momentum: slow trickle during market hours (40 contracts / 10 min, candles up to yesterday) so the tab fills on day one;
+   full backfill still after 15:45.
+Rules, not a win %. Upload outside market hours (after 23:55 or before 09:00).

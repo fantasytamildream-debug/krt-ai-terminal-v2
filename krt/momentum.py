@@ -22,7 +22,7 @@ from pathlib import Path
 
 DIR = Path(__file__).resolve().parents[1] / "data" / "cache" / "momentum"
 WIN = {"1D": 1, "3D": 3, "1W": 5, "10D": 10, "13D": 13, "1M": 21}
-CFG = dict(x2=2.0, fwd=10, min_prem=1.0, tight_k=1.8, vol_k=1.3, near_pct=2.0, prem_tight=25.0, per_run=350, gap_s=0.7)
+CFG = dict(x2=2.0, fwd=10, min_prem=1.0, tight_k=1.8, vol_k=1.3, near_pct=2.0, prem_tight=25.0, per_run=350, gap_s=0.7, market_trickle=40)
 STATE = dict(busy=False, last_run=None, last_msg="", learn_t=None)
 _LOCK = threading.Lock()
 
@@ -83,21 +83,23 @@ def universe(inst, spots, contracts_fn, today):
     return out
 
 
-def backfill(items, candles_fn, paused_fn=None, now=None, per_run=None, sleep=time.sleep):
-    """Fetch / extend ONE_DAY candles for the given option contracts. Never during market hours. Returns (fetched, total)."""
+def backfill(items, candles_fn, paused_fn=None, now=None, per_run=None, sleep=time.sleep, market=False):
+    """Fetch / extend ONE_DAY candles for the given option contracts. Returns (fetched, total).
+    v265 market=True: a slow trickle during market hours (only candles up to YESTERDAY, never-seen contracts only, not marked as
+    updated today → the evening run still adds today's close)."""
     import pandas as pd
-    if not after_hours(now):
+    if not after_hours(now) and not market:
         return 0, 0
     store = _load("opt_daily.json", {})
     t, today, _ = _ist(now)
     todo = []
     for it in items:
         s = store.get(it["token"])
-        if not s or s.get("upd") != today:
+        if (not s) if market else (not s or s.get("upd") != today):
             todo.append(it)
     todo.sort(key=lambda it: (it["token"] in store, it["sym"]))        # never-seen contracts first
     n = 0
-    end = pd.Timestamp(today) + pd.Timedelta(hours=16)
+    end = pd.Timestamp(today) - pd.Timedelta(minutes=1) if market else pd.Timestamp(today) + pd.Timedelta(hours=16)
     for it in todo[:per_run or CFG["per_run"]]:
         if paused_fn and paused_fn():
             STATE["last_msg"] = "Angel candle lane paused — will continue next run"
@@ -114,7 +116,7 @@ def backfill(items, candles_fn, paused_fn=None, now=None, per_run=None, sleep=ti
         merged = {r[0]: r for r in (old.get("rows") or [])}
         for r in rows:
             merged[r[0]] = r
-        store[it["token"]] = dict(it, rows=[merged[k] for k in sorted(merged)][-80:], upd=today)
+        store[it["token"]] = dict(it, rows=[merged[k] for k in sorted(merged)][-80:], upd=("partial" if market else today))
         n += 1
         if n % 25 == 0:
             _save("opt_daily.json", store)
@@ -326,15 +328,23 @@ def record(under, move_pct=3.0, days=5):
 
 def run_evening(items_fn, candles_fn, paused_fn, under_fn, sec_of, now=None):
     """Background job (outside market hours): backfill → learn → save. Safe to call often; does work at most every 10 min."""
-    if STATE["busy"] or not after_hours(now):
+    mkt = not after_hours(now)
+    if STATE["busy"] or (mkt and not CFG.get("market_trickle")):
         return
     if STATE["last_run"] and time.time() - STATE["last_run"] < 600:
         return
     STATE["busy"] = True
     try:
         items = items_fn()
-        got, total = backfill(items, candles_fn, paused_fn, now)
-        STATE["last_msg"] = f"backfill {got} contracts this run · {total} stored"
+        if mkt:                                         # v265: market hours → slow trickle (≤ market_trickle contracts / 10 min) so the tab fills the first day
+            if paused_fn and paused_fn():
+                STATE["last_msg"] = "market நேரம் · Angel candle lane busy — அடுத்த 10 நிமிடம்"
+                return
+            got, total = backfill(items, candles_fn, paused_fn, now, per_run=CFG["market_trickle"], market=True)
+            STATE["last_msg"] = f"market trickle: {got} contracts (up to yesterday) · {total} stored · முழு backfill 15:45-க்கு பிறகு"
+        else:
+            got, total = backfill(items, candles_fn, paused_fn, now)
+            STATE["last_msg"] = f"backfill {got} contracts this run · {total} stored"
         _, today, _ = _ist(now)
         L = _load("learn.json", {})
         if L.get("day") != today or got:

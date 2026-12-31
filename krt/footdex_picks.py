@@ -483,3 +483,106 @@ def market_mood(engine, per, now):
     nxt = (f"→ {M['cand']} ஆக மாறலாம் ({int(now - M['since'])} s)" if M.get("cand") else None)
     return dict(mood=k, emoji=em, color=col, ta=ta, parts=parts, votes=votes, avg=round(v, 2), next=nxt, session="NSE" if nse else "MCX", n=len(rows),
                 note="Mood = live rule summary of FOOTDEX symbols (estimated order flow). Not a prediction.")
+
+
+# ═══════════════ v265 🤖 FOOTDEX AUTO CALL — the system picks ONE call from the Auto picks and paper-tracks it live ═══════════════
+import json as _json
+import os as _os
+import pathlib as _pl
+
+AUTO = {"day": None, "list": [], "loaded": False}
+AUTO_FILE = _pl.Path(_os.environ.get("FDX_AUTO_FILE") or _pl.Path(__file__).resolve().parents[1] / "logs" / "fdx_auto.json")
+AUTO_CFG = dict(min_lit=6, cool_s=600, max_day=10, nse_exit=920, mcx_exit=1400)      # 15:20 NSE · 23:20 MCX
+
+
+def _auto_load():
+    if AUTO["loaded"]:
+        return
+    AUTO["loaded"] = True
+    try:
+        AUTO["all"] = _json.loads(AUTO_FILE.read_text())
+    except Exception:
+        AUTO["all"] = []
+
+
+def _auto_save():
+    try:
+        AUTO_FILE.parent.mkdir(parents=True, exist_ok=True)
+        keep = [x for x in AUTO.get("all", []) if x.get("day") != AUTO["day"]][-300:] + AUTO["list"]
+        tmp = AUTO_FILE.with_suffix(".tmp")
+        tmp.write_text(_json.dumps(keep, ensure_ascii=False))
+        tmp.replace(AUTO_FILE)
+        AUTO["all"] = keep
+    except Exception:
+        pass
+
+
+def _quote_of(engine, contract):
+    for c in engine.catalog.values():
+        if c.contract == contract:
+            q = engine.quotes.get(c.key)
+            return (q.ltp or None) if q else None, c
+    return None, None
+
+
+def auto_call(engine, P, now):
+    """every poll: (1) track the open auto call on FOOTDEX's own option quotes — SL · T1 (SL → entry) · T2 · 15:20 / 23:20 exit;
+    (2) if nothing is open and the cooldown passed, take the best BEST / GOOD pick (≥ 6 lights, option priced, plan ready).
+    Premium SL / targets = chart plan × delta 0.5. Paper only, saved to logs/fdx_auto.json."""
+    _auto_load()
+    tm = time.gmtime(now + 19800)
+    day, hm = time.strftime("%Y-%m-%d", tm), tm.tm_hour * 60 + tm.tm_min
+    if AUTO["day"] != day:
+        AUTO["day"] = day
+        AUTO["list"] = [x for x in AUTO.get("all", []) if x.get("day") == day]
+    ch = False
+    for x in AUTO["list"]:
+        if x["status"] not in ("OPEN", "T1 HIT"):
+            continue
+        lt, c = _quote_of(engine, x["contract"])
+        if not lt:
+            continue
+        x["ltp"], x["pnl"] = lt, round((lt - x["entry"]) * x["lot"])
+        x["hi"] = max(x.get("hi") or lt, lt)
+        st = None
+        end = AUTO_CFG["mcx_exit"] if x.get("exch") == "MCX" else AUTO_CFG["nse_exit"]
+        if lt <= x["sl"]:
+            st = "T1 → SL (cost)" if x["status"] == "T1 HIT" else "SL HIT"
+        elif lt >= x["t2"]:
+            st = "T2 DONE ✓"
+        elif hm >= end:
+            st = "TIME EXIT"
+        elif lt >= x["t1"] and x["status"] == "OPEN":
+            x["status"], x["sl"], x["t1_at"] = "T1 HIT", x["entry"], time.strftime("%H:%M", tm)
+            ch = True
+        if st:
+            x.update(status=st, exit=lt, closed=time.strftime("%H:%M", tm), closed_t=now, pnl=round((lt - x["entry"]) * x["lot"]))
+            x["net"] = x["pnl"] - 60
+            ch = True
+    opn = [x for x in AUTO["list"] if x["status"] in ("OPEN", "T1 HIT")]
+    last = max([x.get("closed_t") or x.get("t") or 0 for x in AUTO["list"]] or [0])
+    if not opn and len(AUTO["list"]) < AUTO_CFG["max_day"] and now - last >= AUTO_CFG["cool_s"]:
+        cand = [r for r in (P.get("ce") or []) + (P.get("pe") or []) if r.get("tier") in ("BEST", "GOOD") and (r.get("lit") or 0) >= AUTO_CFG["min_lit"]
+                and (r.get("opt") or {}).get("premium") and (r.get("opt") or {}).get("lot") and r.get("plan")]
+        cand.sort(key=lambda r: ({"BEST": 0, "GOOD": 1}[r["tier"]], -(r.get("lit") or 0), -(r.get("rank") or 0)))
+        for r in cand[:1]:
+            o, pl = r["opt"], r["plan"]
+            R = abs(r["ltp"] - pl["sl"]) or abs(pl["trigger"] - pl["sl"])
+            prem = float(o["premium"])
+            x = dict(day=day, t=now, time=time.strftime("%H:%M", tm), symbol=r["symbol"], side=r["side"], contract=o["contract"], strike=o.get("strike"),
+                     expiry=o.get("expiry"), lot=int(o["lot"]), entry=round(prem, 2), sl=round(max(.05, prem - .5 * R), 2),
+                     t1=round(prem + .5 * abs(pl["t1"] - r["ltp"]), 2), t2=round(prem + .5 * abs(pl["t2"] - r["ltp"]), 2),
+                     spot=r["ltp"], spot_sl=pl["sl"], spot_t1=pl["t1"], spot_t2=pl["t2"], tier=r["tier"], lit=r.get("lit"), score=r.get("score"),
+                     why=r.get("why") or [], gates=r.get("gates") or [], status="OPEN", ltp=round(prem, 2), pnl=0,
+                     exch=getattr(_quote_of(engine, o["contract"])[1], "exchange", None))
+            x["sl0"] = x["sl"]
+            AUTO["list"].append(x)
+            ch = True
+    if ch:
+        _auto_save()
+    L = AUTO["list"]
+    cl = [x for x in L if x["status"] not in ("OPEN", "T1 HIT")]
+    hist = [x for x in AUTO.get("all", []) if x.get("day") != day][-40:]
+    return dict(open=[x for x in L if x["status"] in ("OPEN", "T1 HIT")], today=list(reversed(L)), closed=len(cl),
+                wins=sum(1 for x in cl if (x.get("pnl") or 0) > 0), net=sum(x.get("net", x.get("pnl") or 0) for x in cl),
+                past=list(reversed(hist)), past_net=sum(x.get("net", x.get("pnl") or 0) for x in hist if x["status"] not in ("OPEN", "T1 HIT")))

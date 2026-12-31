@@ -187,6 +187,24 @@ function breakHTML(d){ const P=d.pro||{}, C=P.card||{}, r=d.live&&d.live.symbol=
 /* ───────── v251 Auto picks: top 5 CE + top 5 PE across all live symbols ───────── */
 function boHTML(P){ const B=(P&&P.breakouts)||[]; if(!B.length) return '';
   return '<div class="fd-bo">'+B.map(x=>'<button class="fd-go fd-bo1 '+(x.kind==='BREAKOUT'?'up':'dn')+'" data-s="'+e(x.symbol)+'" title="'+e(x.ta)+'">⚡ STRONG VOLUME '+(x.kind==='BREAKOUT'?'BREAKOUT ▲':'BREAKDOWN ▼')+' · <b>'+e(x.symbol)+'</b> '+n(x.price)+' · vol '+x.vx+'× · '+time(x.t+300).slice(0,5)+'</button>').join('')+'</div>'; }
+/* v265 🤖 FOOTDEX AUTO CALL — system picks one call from Auto picks, tracked live (paper) */
+function autoHTML(A){ if(!A) return ''; if(A.error) return '<div class="fdh">auto call: '+e(A.error)+'</div>';
+  const st=x=>x.status==='OPEN'?'🟢 OPEN':x.status==='T1 HIT'?'🎯 T1 HIT (SL → cost)':x.status.startsWith('T2')?'✅ '+x.status:x.status.startsWith('SL')?'❌ SL HIT':x.status.startsWith('T1 →')?'⚪ '+x.status:'⏱ '+x.status;
+  const row=x=>{ const up=x.side==='CE'; return '<tr><td>'+e(x.day.slice(5))+' '+e(x.time)+'</td><td><b class="'+(up?'up':'dn')+'">'+(up?'▲':'▼')+' '+e(x.contract)+'</b><div class="fdh">'+e(x.symbol)+' spot '+n(x.spot)+' · '+e(x.tier)+' '+(x.lit||'–')+' lights</div></td>'+
+    '<td>₹'+n(x.entry)+'</td><td class="dn">₹'+n(x.sl0||x.sl)+'</td><td class="up">₹'+n(x.t1)+' / ₹'+n(x.t2)+'</td><td>₹'+n(x.exit||x.ltp)+'</td><td><b>'+st(x)+'</b>'+(x.closed?'<div class="fdh">'+e(x.closed)+'</div>':'')+'</td><td><b class="'+((x.pnl||0)>=0?'up':'dn')+'">₹'+n(x.pnl,0)+'</b></td></tr>'; };
+  const O=(A.open||[])[0], T=A.today||[];
+  let h='<div class="box" style="border:3px solid #fbbf24;margin:0 0 8px;padding:9px 11px"><b style="color:#fde047;font-size:16px">🤖 FOOTDEX AUTO CALL — footprint + volume profile + flow வைத்து நானே தேர்ந்தெடுத்தது</b>'+
+    '<div class="fdh">Auto picks-ல் BEST / GOOD (6+ lights) உள்ளதில் முதலாவது · ஒரே நேரத்தில் ஒன்று · premium SL / T1 / T2 = chart plan × 0.5 · T1 → SL cost · 15:20 (MCX 23:20) exit · paper</div>';
+  if(O){ const up=O.side==='CE';
+    h+='<div style="margin:6px 0;padding:8px;border-radius:10px;background:rgba(15,23,42,.6);border:2px solid '+(up?'#22c55e':'#ef4444')+'">'+
+      '<div style="font-size:17px;font-weight:900" class="'+(up?'up':'dn')+'">'+(up?'▲ BUY ':'▼ BUY ')+e(O.contract)+' @ ₹'+n(O.entry)+'</div>'+
+      '<div>இப்போ ₹<b>'+n(O.ltp)+'</b> · P&L <b class="'+((O.pnl||0)>=0?'up':'dn')+'">₹'+n(O.pnl,0)+'</b> · SL ₹<span class="dn">'+n(O.sl)+'</span> · T1 ₹<span class="up">'+n(O.t1)+'</span> · T2 ₹<span class="up">'+n(O.t2)+'</span> · lot '+O.lot+' · '+st(O)+'</div>'+
+      '<div class="fdh">ஏன்: '+e((O.why||[]).join(' · '))+(O.gates&&O.gates.length?' · ⚠ '+e(O.gates.join(' · ')):'')+' · spot SL '+n(O.spot_sl)+' · T1 '+n(O.spot_t1)+'</div></div>'; }
+  else h+='<div class="fdh" style="margin:6px 0">இப்போ open auto call இல்லை — BEST / GOOD pick (6+ lights, option price, plan) வந்ததும் தானா எடுக்கும் (call முடிந்தபின் 10 நிமிடம் காத்திருக்கும்).</div>';
+  h+='<div><b>இன்று</b>: '+T.length+' calls · '+A.closed+' closed · '+A.wins+' win · net <b class="'+(A.net>=0?'up':'dn')+'">₹'+n(A.net,0)+'</b>'+((A.past||[]).length?' · முந்தைய நாட்கள் net <b class="'+(A.past_net>=0?'up':'dn')+'">₹'+n(A.past_net,0)+'</b>':'')+'</div>';
+  const L=T.concat(A.past||[]);
+  if(L.length) h+='<div style="overflow:auto;max-height:320px"><table class="fd-t"><tr><th>நேரம்</th><th>Call</th><th>Entry</th><th>SL</th><th>T1 / T2</th><th>LTP / Exit</th><th>Result</th><th>P&L</th></tr>'+L.map(row).join('')+'</table></div>';
+  return h+'</div>'; }
 function moodHTML(M){ if(!M) return '';
   return '<div class="fd-mood" style="border-color:'+M.color+'"><span class="em">'+M.emoji+'</span><div style="flex:1;min-width:200px"><b style="color:'+M.color+';font-size:17px">Market Mood: '+e(M.mood)+'</b> <small class="fdh">'+e(M.session)+' · '+M.n+' symbols</small><div>'+e(M.ta)+'</div>'+
    (M.next?'<div class="fdh">'+e(M.next)+' · mood 10 நிமி சராசரி, 3 நிமி நிலைத்தால் மட்டும் மாறும்</div>':'<div class="fdh">mood = 10 நிமி சராசரி · 3 நிமி நிலைத்தால் மட்டும் மாறும்</div>')+'<div class="chips" style="margin-top:3px">'+M.parts.map(p=>'<span class="pill '+(p.ok?'up':p.bad?'dn':'yl')+'">'+e(p.k)+' '+e(p.v)+'</span>').join('')+'</div></div></div>'; }
@@ -217,7 +235,7 @@ function picksHTML(d){ const P=(d.insight||{}).picks; if(!ST.auto) return boHTML
    (S.length?'<div style="margin-top:8px"><b>🏭 Sector படி (live)</b> <small class="fdh">bar = buyers % (கடைசி 5 நிமி) · வலது = இன்று %</small><div class="fd-sec">'+S.map(x=>{ const b=x.buy_pct==null?50:x.buy_pct, c=x.mood==='BUYERS'?'#22c55e':x.mood==='SELLERS'?'#ef4444':'#eab308';
      return '<div class="fd-sec1" title="'+e(x.sector+' · '+x.n+' symbols · '+x.up+' CE / '+x.dn+' PE setups')+'"><span class="nm">'+(x.mood==='BUYERS'?'▲ ':x.mood==='SELLERS'?'▼ ':'• ')+e(x.sector)+'</span><span class="bar"><i style="width:'+b+'%;background:'+c+'"></i></span><span class="pc" style="color:'+c+'">'+(x.buy_pct==null?'–':Math.round(b)+'%')+'</span><span class="ch '+(x.chg>=0?'up':'dn')+'">'+(x.chg>=0?'+':'')+n(x.chg)+'%</span></div>'; }).join('')+'</div></div>':'')+
    '<small>B/S = buyers/sellers % (கடைசி 5 நிமிஷம்) · vol = சாதாரணத்தை விட volume · எண் = score (win % இல்லை) · 🏦 = institution activity · 🦶 = footprint திற · 📝 = paper trade. '+n(P.scanned)+' symbols live scan · '+e(P.note||'')+'</small>';
-  return boHTML(P)+jkHTML(P)+moodHTML(P.mood)+advHTML(P)+sec('pk','🎯 Auto CE / PE picks — நானே தேடி கொடுக்கிறேன்','<div class="fdh" style="margin-bottom:4px"><span class="fd-best">🔥 BEST</span> = 7+ lights + score 70+ + எந்த gate-உம் எதிர் இல்லை (mood, 2 candles, நேரம், opening range, late, history) · <span class="fd-good">✅ GOOD</span> = 6+ lights · lights = Flow, 5m candle, Today, Volume, VWAP, 🏦, Sector, Score, Option, History — dots-ஐ தொட்டால் விவரம்.</div>'+h,true); }
+  return boHTML(P)+jkHTML(P)+moodHTML(P.mood)+autoHTML(P.auto)+advHTML(P)+sec('pk','🎯 Auto CE / PE picks — நானே தேடி கொடுக்கிறேன்','<div class="fdh" style="margin-bottom:4px"><span class="fd-best">🔥 BEST</span> = 7+ lights + score 70+ + எந்த gate-உம் எதிர் இல்லை (mood, 2 candles, நேரம், opening range, late, history) · <span class="fd-good">✅ GOOD</span> = 6+ lights · lights = Flow, 5m candle, Today, Volume, VWAP, 🏦, Sector, Score, Option, History — dots-ஐ தொட்டால் விவரம்.</div>'+h,true); }
 function bindPicks(){ const b=$('picks'); if(!b) return;
   b.querySelectorAll('.fd-bo1,.fd-jk').forEach(x=>x.onclick=()=>pick(x.dataset.s));
   b.querySelectorAll('.fd-mood,.fd-pkw .fd-go').forEach(x=>{ if(x.dataset.s) x.onclick=()=>pick(x.dataset.s); });

@@ -939,7 +939,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v263"
+APP_VERSION = "v265"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -3774,6 +3774,12 @@ def hist_daily(sym):
             except Exception:
                 traceback.print_exc()
             time.sleep(1.5 * (attempt + 1))
+    if (df is None or len(df) < 120) and fp.exists():          # v265: Angel busy (market hours) → the saved 5-year file at ANY age (was: < 14 h only)
+        try:
+            df = pd.read_pickle(fp)
+            src = "Angel daily (~5 y, saved " + time.strftime("%d-%m %H:%M", time.localtime(fp.stat().st_mtime + 0)) + ")"
+        except Exception:
+            df = None
     if df is None or len(df) < 120:
         _hd_load()
         df = HD["daily"].get(sym) if sym != "NIFTY" else HD.get("nifty")
@@ -7865,8 +7871,6 @@ def ten_tick(force=False):
                 key = (sym, p["sid"], p["side"])
                 if any((x["symbol"], x["sid"], x["side"]) == key for x in TEN["list"]):
                     continue
-                if any(x["symbol"] == sym and x.get("time", "") >= (t - pd.Timedelta(minutes=30)).strftime("%H:%M") for x in TEN["list"]):
-                    continue
                 try:
                     plan = pat_option_plan(sym, p["side"], p["entry"], p["stop"], p["targets"][-1], near=True)
                 except Exception as e:
@@ -8050,6 +8054,9 @@ def k65_tick(force=False):
                         warn.append(f"1-lot risk ₹{risk:,} > ₹2,500")
                     if sel.get("spread") is not None and sel["spread"] > 3:
                         warn.append(f"spread {sel['spread']}%")
+                    from krt.calls import PAPER_BUDGET as _PB
+                    if lt * lot > _PB:
+                        warn.append(f"1 lot செலவு ₹{lt * lot:,.0f} > ₹{_PB:,}")
                     if warn and tk:
                         tk, why = False, " · ".join(warn)
                     K65["list"].append({"id": f"K65|{day}|{sym}|{g['sid']}|{g['side']}", "date": day, "time": hm, "symbol": sym, **g,
@@ -8152,9 +8159,29 @@ def k65_view():
             "take": {"n": len(tk), "wins": sum(1 for x in tk if x["pnl"] > 0), "net": round(sum(x.get("pnl_net", x["pnl"]) for x in tk))}}
 
 
+def ten_calls():
+    """v265: Trident 10-strategy paper calls in the main call-book shape (History P/L boxes / ⭐ box / Strategy health)."""
+    from krt.calls import STORE as _S
+    d = _S.load()
+    day = str(now_ist().date())
+    rows = [x for x in (d.get("ten") or []) if x.get("date") != day] + (TEN["list"] if TEN.get("day") == day else
+                                                                        [x for x in (d.get("ten") or []) if x.get("date") == day])
+    out = []
+    for x in rows:
+        if not x.get("entry"):
+            continue
+        out.append({"id": f"TEN|{x.get('date')}|{x.get('time')}|{x.get('symbol')}|{x.get('sid')}", "kind": "TEN",
+                    "source": f"🔱 Trident {x.get('sid')} {x.get('name') or ''}".strip(), "date": x.get("date"), "time": x.get("time"),
+                    "symbol": x.get("symbol"), "strike": x.get("strike"), "side": x.get("side"), "entry": x.get("entry"), "sl": x.get("sl"),
+                    "sl0": x.get("sl0") or x.get("sl"), "targets": (x.get("targets") or [])[:3], "status": x.get("status") or "OPEN",
+                    "pnl_lot": x.get("pnl") or 0, "lot": x.get("lot"), "exch": x.get("exch"), "ltp": x.get("ltp")})
+    return out
+
+
 try:
     from krt import ai as _AIx
     _AIx.EXTRA.append(k65_calls)
+    _AIx.EXTRA.append(ten_calls)
 except Exception:
     pass
 
@@ -8597,6 +8624,27 @@ def agent_picks(sec_by=None):
         c_["verdict"] = "WAIT — நல்ல setup இல்லை. கட்டாயம் பார்க்கணும்னா இது தான் closest, ஆனா எடுக்க வேண்டாம்"
         uniq.append(c_)
     return uniq[:5]
+
+
+FRONT = {"t": 0, "v": None}
+
+
+def front_calls():
+    """v265 front page: today's calls from ACTIVE / IMPROVING / STABLE strategies (+ Trident TAKE) and 📘 KRT 65 — open first. Cached 10 s."""
+    if FRONT["v"] is not None and time.time() - FRONT["t"] < 10:
+        return FRONT["v"]
+    t = now_ist()
+    day = str(t.date())
+    B = agent_best_calls(t)
+    K = [x for x in (K65["list"] if K65.get("day") == day else []) if x.get("status") != "NO QUOTE"]
+    k = [{"from": f"📘 KRT65 #{x['sid']} {x['name']}", "time": x["time"], "call": f"{x['symbol']} {x.get('strike') or ''} {x['side']}", "side": x["side"],
+          "entry": x.get("opt_entry"), "sl": x.get("opt_sl"), "targets": [x.get("opt_target")], "status": x["status"], "ltp": x.get("ltp"),
+          "pl": x.get("pnl") or 0, "open": x["status"] == "OPEN", "take": x.get("take")} for x in K]
+    rows = [r for r in (B.get("rows") or []) if not str(r.get("from", "")).startswith("📘 KRT65")] + k
+    rows.sort(key=lambda r: (not r.get("open"), str(r.get("time") or "")), reverse=False)
+    out = {"rows": rows[:24], "pl": sum(r.get("pl") or 0 for r in rows), "open": sum(1 for r in rows if r.get("open")), "n": len(rows), "day": day}
+    FRONT.update(t=time.time(), v=out)
+    return out
 
 
 def agent_best_calls(t=None):
@@ -11949,7 +11997,12 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, _json({"ok": bool(c_), "candles": c_ or []}))
         if self.path == "/api/mannan":                  # 👑 v129 Mannan Strategy Box — fast (polled every 3 s)
             try:
-                return self._send(200, _json(mannan_state()))
+                M_ = mannan_state()
+                try:
+                    M_ = dict(M_, front=front_calls())          # v265 ⭐ strongest strategies + 📘 KRT 65 calls on the front page
+                except Exception as e:
+                    M_ = dict(M_, front={"err": str(e)[:100]})
+                return self._send(200, _json(M_))
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"err": str(e)[:120], "rows": []}))

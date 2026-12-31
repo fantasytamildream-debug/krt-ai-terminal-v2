@@ -468,7 +468,7 @@ def pick_options(ag, inst, rows):
                 ref = dict(cand, no_depth=True, ask=cand["ltp"], bid=cand["ltp"])   # bid/ask இல்லை — LTP reference
             if spread <= smax and bid > 0:
                 alts.append(cand)
-                if mny != "1 OTM" and (best is None or cand["oi"] > best["oi"]):
+                if best is None or (mny != "1 OTM", cand["oi"]) > (best["moneyness"] != "1 OTM", best["oi"]):   # v264: 1 OTM only as a fallback
                     best = cand
         if best and best["spread_pct"] > 3:
             best["wide_spread"] = True

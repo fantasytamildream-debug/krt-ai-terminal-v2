@@ -64,7 +64,7 @@ function domino(D){ const L=D.domino||[]; return '<h3>🁢 Market Domino Effect<
 
 function speedo(D){ const B=D.battle, H=D.heat; if(!B) return '<h3>⏱ Premium Speedometer · CE vs PE</h3><p class="sub">Premium data இல்லை (best setup / sector leader-க்கு மட்டும் எடுக்கிறோம்).</p>';
   const g=(v,c)=>{ const a=Math.max(-10,Math.min(10,v||0)), ang=(a+10)/20*180; return '<svg width="120" height="66" viewBox="0 0 120 66"><path d="M10 60 A50 50 0 0 1 110 60" fill="none" stroke="#1e293b" stroke-width="10"/><path d="M10 60 A50 50 0 0 1 110 60" fill="none" stroke="'+c+'" stroke-width="10" stroke-dasharray="'+(ang/180*157).toFixed(0)+' 200"/></svg>'; };
-  return '<h3>⏱ Premium Speedometer · CE vs PE Battle</h3><div class="sub">'+e(H.sym)+' ATM '+n(H.atm,0)+' · 5 min premium change</div><div><span class="gauge">'+g(B.ce,'#22c55e')+'<br>CE <b class="up">'+(B.ce>=0?'+':'')+n(B.ce,1)+'%</b></span><span class="gauge">'+g(B.pe,'#ef4444')+'<br>PE <b class="dn">'+(B.pe>=0?'+':'')+n(B.pe,1)+'%</b></span></div>'+
+  return '<h3>⏱ Premium Speedometer · CE vs PE Battle</h3><div class="sub">'+e(H.sym)+' ATM '+n(H.atm,0)+' · '+(B.basis||'5 min')+' premium change</div><div><span class="gauge">'+g(B.ce,'#22c55e')+'<br>CE <b class="up">'+(B.ce>=0?'+':'')+n(B.ce,1)+'%</b></span><span class="gauge">'+g(B.pe,'#ef4444')+'<br>PE <b class="dn">'+(B.pe>=0?'+':'')+n(B.pe,1)+'%</b></span></div>'+
    '<div><b>'+(B.win==='CE'?'🟢 CE ஜெயிக்குது':B.win==='PE'?'🔴 PE ஜெயிக்குது':'🟡 சமம்')+'</b></div>'+(H.divergence?'<div class="yl">⚠ Spot vs Premium divergence: '+e(H.divergence)+'</div>':''); }
 
 const STAGES=['FORMING','ALMOST READY','CONFIRMED','TARGET HIT','SL HIT'], SI={'FORMING':'🟡','ALMOST READY':'🟠','CONFIRMED':'🟢','TARGET HIT':'🔵','SL HIT':'🔴'};
@@ -121,9 +121,22 @@ function contrib(D){ const C=D.contrib||{}; return '<h3>🧮 Index Contribution<
 
 function reversal(D){ const R=D.reversal||[]; return '<h3>🔄 Market Reversal Radar</h3>'+(R.length?R.map(x=>'<div class="'+(x.side==='CE'?'up':'dn')+'">⚠ '+e(x.ta)+'</div>').join(''):'<p class="sub">Reversal அறிகுறி இல்லை.</p>'); }
 
+/* v265 🎯 Strike picks — sector leaders / laggards + breakout-retest held, with strike · premium · SL · T1–T3 · CE vs PE speed */
+function picksBox(D){ const P=(D.picks||{}), R=P.rows||[];
+  const head='<h2 style="margin:4px 0">🎯 Strike Picks — எந்த strike எடுக்கலாம் <span class="sub">(sector ஏறுது → அதன் top stocks CE · sector இறங்குது → PE · breakout retest hold ஆனது)</span></h2>';
+  if(!R.length) return head+'<p class="sub">'+(P.err?e(P.err):'இப்போ pick இல்லை — sector ±0.3% மேல் நகரணும் அல்லது breakout retest hold ஆகணும் (market நேரத்தில்)')+'</p>';
+  return head+'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px">'+R.map(c=>{ const o=c.opt||{}, up=c.side==='CE', B=c.battle;
+    return '<div style="border:2px solid '+(up?'#22c55e':'#ef4444')+';border-radius:10px;padding:8px 10px">'+
+      '<div style="display:flex;justify-content:space-between"><b class="'+(up?'up':'dn')+'" style="font-size:15px">'+(up?'▲':'▼')+' BUY '+e(c.sym)+' '+(o.strike!=null?n(o.strike,1):'')+' '+c.side+'</b><span class="pill" style="font-size:10.5px">'+(c.kind==='RETEST'?'🔁 RETEST HOLD':'🏭 SECTOR')+'</span></div>'+
+      '<div class="sub">'+e(c.why)+'</div>'+
+      '<div>Spot ₹'+n(c.ltp)+' ('+(c.pct>=0?'+':'')+c.pct+'%) · SL <span class="dn">'+n(c.sl)+'</span> · T1 <span class="up">'+n(c.targets[0])+'</span> T2 '+n(c.targets[1])+' T3 '+n(c.targets[2])+'</div>'+
+      (o.premium?'<div><b>Premium ₹'+n(o.premium)+'</b> × lot '+(o.lot||'–')+(o.cost?' = ₹'+n(o.cost,0):'')+' · SL ₹<span class="dn">'+n(o.p_sl)+'</span> · T ₹'+o.p_t.map(x=>n(x)).join(' / ')+(o.risk?' · risk ≈ ₹'+n(o.risk,0):'')+' <span class="sub">'+e(o.expiry||'')+'</span></div>':'<div class="sub">'+(o.strike!=null?'Strike '+n(o.strike,1)+' · premium quote இன்னும் வரல':'strike கிடைக்கல')+'</div>')+
+      (B?'<div style="margin-top:3px">⏱ CE vs PE ('+e(B.basis)+'): <b class="'+(up?'up':'dn')+'">'+c.side+' '+(B.mine>=0?'+':'')+n(B.mine,1)+'%</b> · '+(up?'PE':'CE')+' '+(B.other==null?'–':(B.other>=0?'+':'')+n(B.other,1)+'%')+' → <b>'+(B.win===c.side?'✅ '+c.side+' ஜெயிக்குது':B.win==='EVEN'?'🟡 சமம்':'⚠ எதிர் பக்கம் வேகம்')+'</b></div>':'')+
+      '</div>'; }).join('')+'</div><p class="sub">Premium SL / targets ≈ delta 0.5 estimate · paper only · rules, not a win %.</p>'; }
 function render(D){ ST.d=D;
   if(!D.ok){ P.innerHTML='<div class="rbox">'+e(D.msg||'radar error')+'</div>'; return; }
   P.innerHTML='<div class="rbox" style="border-color:#22c55e">'+sectors(D)+'</div>'+
+   '<div class="rbox" style="border-color:#fbbf24">'+picksBox(D)+'</div>'+
    '<div class="grid2"><div class="rbox">'+sleepers(D)+'</div><div class="rbox">'+distance(D)+'</div></div>'+
    '<div class="grid2"><div class="rbox">'+domino(D)+'</div><div class="rbox">'+speedo(D)+'</div></div>'+
    '<div class="rbox" style="border-color:#22c55e">'+bestBox(D)+'</div>'+

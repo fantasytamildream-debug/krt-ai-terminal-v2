@@ -681,6 +681,10 @@ def build(engine, now, focus="", period="today"):
         auto = FX.picks(engine, per, now)
     except Exception as exc:
         auto = dict(ce=[], pe=[], sectors=[], error=type(exc).__name__)
+    try:
+        auto["auto"] = FX.auto_call(engine, auto, now)              # v265 🤖 one auto-selected paper call, tracked live
+    except Exception as exc:
+        auto["auto"] = dict(error=f"{type(exc).__name__}: {str(exc)[:80]}")
     return dict(scanner=scanner, decision=dec, focus=focus, detail=detail, top3=tops, prealerts=pre_all, picks=auto,
                 call=dict(why=why_call(live)) if live and live.get("status") in ("CONFIRMED", "ACTIVE") else None,
                 tracking=tracking(live or (engine.history[0] if engine.history else None), now),

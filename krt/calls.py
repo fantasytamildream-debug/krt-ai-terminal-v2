@@ -222,10 +222,10 @@ def quality_gate(c, calls, now):
                 and x.get("grade", "A") == "A"]
         if any(x["symbol"] == c["symbol"] for x in main):
             codes.append("ONE_PER_STOCK")
-        if len(main) >= q["max_calls"]:
+        if not QV6.get("no_limits") and len(main) >= q["max_calls"]:          # v264 (from the ChatGPT patch): no daily cap when no_limits
             codes.append("DAILY_MAX")
         closed = sorted([x for x in main if x["status"] not in OPEN], key=lambda x: x.get("exit_time") or "")
-        if len(closed) >= 2 and all(x["status"] == "SL HIT" for x in closed[-2:]):
+        if not QV6.get("no_limits") and len(closed) >= 2 and all(x["status"] == "SL HIT" for x in closed[-2:]):
             codes.append("SL_STREAK")
     return codes
 
@@ -310,6 +310,13 @@ def _new(kind, src, r, opt, now, day, hold=0, session=None):
         c["desk"] = ai_desk(c, now)                     # 🤖 v166: 5 AI agents vote on every call (voice speaks only TAKE)
     except Exception:
         pass
+    try:                                               # v264: 1-lot cost above the ₹20,000 paper budget → warning only (no block)
+        cost_ = float(c.get("entry") or 0) * float(c.get("lot") or 0)
+        if cost_ > PAPER_BUDGET:
+            c["budget_warn"] = round(cost_)
+            c.setdefault("risk_warn", []).append(f"⚠ 1 lot செலவு ₹{cost_:,.0f} > ₹{PAPER_BUDGET:,} budget (paper — block இல்லை)")
+    except Exception:
+        pass
     why = quality_v6(c, now)
     if why and why[0] in SHADOW_CODES:
         c.update(shadow=True, shadow_why=why[1], shadow_code=why[0])     # main list-ல் வராது · paper-ல் track ஆகும் → optimizer recover பார்க்கும்
@@ -324,6 +331,7 @@ def _new(kind, src, r, opt, now, day, hold=0, session=None):
 
 
 # 🛡 QUALITY MODE V6 — எல்லா modules-க்கும் ஒரே gate (✋ My pick தவிர). நோக்கம்: குறைவான, சுத்தமான calls → win rate உயர்வு.
+PAPER_BUDGET = int(__import__("os").environ.get("KRT_PAPER_BUDGET", "20000"))   # v264: ₹ per lot — warning only
 QV6 = {"on": True, "start": 9 * 60 + 45, "end": 14 * 60 + 30, "min_sl_pct": 15, "max_day": 10 ** 6, "day_stop": -7500,
        "sl_streak": 3, "counter_pct": 0.4, "widen_max_risk": 4000, "idx_max": 10 ** 6, "no_limits": True}   # v107: no daily caps, no auto-pause (user choice)
 IDX_SYMS = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY")
@@ -1075,6 +1083,52 @@ def fast_track(ag, now):
     return n
 
 
+def strategy_boxes(base, now=None):
+    """v265 History P/L boxes: every strategy (call book + KRT 65 + Trident) since HIST_FROM — net after charges, win %, open (running),
+    active today, last call. Nothing here blocks a call."""
+    from .ai import net_of as _net, EXTRA as _EX, HIST_FROM as _HF
+    OPN = ("OPEN", "T1 HIT", "T2 HIT", "T3 HIT", "T4 HIT")
+    rows = list(base)
+    for fn in _EX:
+        try:
+            rows += [c for c in (fn() or []) if str(c.get("date") or "") >= _HF]
+        except Exception:
+            pass
+    today = str(now.date()) if now is not None else max([str(c.get("date") or "") for c in rows] or [""])
+    out = {}
+    for c in rows:
+        if c.get("status") in ("VOID", "CANCELLED") or not c.get("entry"):
+            continue
+        k = c.get("source") or c.get("kind")
+        B = out.setdefault(k, {"name": k, "calls": 0, "closed": 0, "wins": 0, "net": 0, "open": 0, "open_pl": 0, "today": 0, "today_net": 0,
+                               "last": "", "days": {}})
+        B["calls"] += 1
+        d = str(c.get("date") or "")
+        B["last"] = max(B["last"], f"{d} {c.get('time') or ''}".strip())
+        if d == today:
+            B["today"] += 1
+        if c.get("status") in OPN:
+            B["open"] += 1
+            B["open_pl"] += round(c.get("pnl_lot") or 0)
+        else:
+            x = round(_net(c))
+            B["closed"] += 1
+            B["wins"] += x > 0
+            B["net"] += x
+            B["days"][d] = B["days"].get(d, 0) + x
+            if d == today:
+                B["today_net"] += x
+    L = []
+    for B in out.values():
+        B["win"] = round(B["wins"] / B["closed"] * 100) if B["closed"] else None
+        B["state"] = "RUNNING" if B["open"] else "ACTIVE" if B["today"] else "IDLE"
+        B["verdict"] = "WORKING" if B["closed"] and B["net"] > 0 else "LOSING" if B["closed"] and B["net"] < 0 else "NEW"
+        L.append(B)
+    L.sort(key=lambda B: (-B["net"], -B["calls"]))
+    return {"since": _HF, "today": today, "rows": L, "net": sum(B["net"] for B in L), "open": sum(B["open"] for B in L),
+            "working": sum(B["verdict"] == "WORKING" for B in L), "losing": sum(B["verdict"] == "LOSING" for B in L)}
+
+
 def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patterns, gamma, gu, elite=(), elite_hold=(),
                   footprint=(), power=(), gex=()):
     try:
@@ -1510,10 +1564,12 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
                 x["net_lot"] = (x.get("pnl_lot") or 0) - x["charges"]
         summary["ALL"]["net_after"] = round(sum(_net(x) for x in base if x["status"] not in OPEN))
         summary["ALL"]["charges"] = round(sum(_chg(x) for x in base if x["status"] not in OPEN))
-        old = [c for c in allc if str(c.get("date") or "") < _HF]
-        summary["OLD_ALL"] = dict(stats(old), net_after=round(sum(_net(x) for x in old if x["status"] not in OPEN)), until=_HF)
     except Exception:
         pass
+    try:
+        summary["BY_SRC"] = strategy_boxes(base, now)          # v265: one box per strategy (calls since HIST_FROM) — old record removed from the view
+    except Exception as e:
+        summary["BY_SRC"] = {"err": str(e)[:120]}
     # 🩺 Module health: இன்று calls · மொத்தம் · இன்றைய rejected காரணங்கள்
     health = {}
     for k_ in ("POWER-A", "POWER-B", "ELITE", "ELITE HOLD", "SWING 5D", "SWING 10D", "PATTERN 5D", "GU-INTRADAY", "GU-HOLDING",
@@ -1633,7 +1689,7 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
             "skipped_today": SKIPPED["n"] if SKIPPED["day"] == day else 0, "segments": segments, "best_setup": seg_rank[:3], "today": today, "rows": today, "jackpot": [c for c in allc if c["kind"] == "JACKPOT"][:40],
             "jackpot_today": [c for c in today if c["kind"] == "JACKPOT"],
             "swing_open": [c for c in allc if c.get("hold_until") and c["status"] in OPEN],
-            "history": allc[:150], "summary": summary, "health": health, "ranking": ranking, "best_ids": best_ids, "swing_published": flag.get("swing"),
+            "history": base[:150], "summary": summary, "health": health, "ranking": ranking, "best_ids": best_ids, "swing_published": flag.get("swing"),
             "store": "GitHub (நிரந்தரம்)" if STORE.remote else "Server disk (restart / deploy-ல் அழியலாம்)",
             "store_error": STORE.error,
             "note": "5-min snapshot LTP அடிப்படையில் — இடையில் தொட்டு திரும்பியதை miss பண்ணலாம். Paper tracking மட்டும்."}

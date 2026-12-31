@@ -57,6 +57,7 @@ class Radar:
         self.events = deque(maxlen=80)
         self.prem = {}                               # token → dict(first=(t, ltp, oi), hist=deque[(t, ltp)])
         self.cross = []                              # domino: (t, sym, sector, key)
+        self._pk = None                              # v265 strike picks cache (t, out)
 
     # ------------------------------------------------------------------ daily levels (cache only, once a day, background)
     def load_levels(self, loader, syms, day):
@@ -157,7 +158,17 @@ class Radar:
             top = sec[0] if sec else None
             heat = self._strike_heat([c["sym"] for c in best][:2] or ([top["leader"]["sym"]] if top and top.get("leader") else []), rows, strike_fn, quotes_fn, now)
             alerts = self._alerts()
-            out = dict(ok=True, t=now, live=live, day=day, sectors=sec, setups=setups[:40], best=best,
+            try:
+                picks = self._picks(rows, sec, strike_fn, quotes_fn, now)
+            except Exception as e:
+                picks = {"err": f"{type(e).__name__}: {str(e)[:80]}", "rows": []}
+            if heat and not heat.get("battle"):
+                ce, pe = (next((g for g in heat["grid"] if g["strike"] == heat["atm"]), {}) or {}).get("CE") or {}, \
+                         (next((g for g in heat["grid"] if g["strike"] == heat["atm"]), {}) or {}).get("PE") or {}
+                if ce.get("pday") is not None or pe.get("pday") is not None:            # v265: no 5-min history yet → change since first seen
+                    a_, b_ = ce.get("pday") or 0, pe.get("pday") or 0
+                    heat["battle"] = dict(ce=a_, pe=b_, win="CE" if a_ > b_ + 1 else "PE" if b_ > a_ + 1 else "EVEN", basis="since first seen")
+            out = dict(ok=True, t=now, live=live, day=day, sectors=sec, setups=setups[:40], best=best, picks=picks,
                        almost=[c for c in calls if c["stage"] == "ALMOST READY"][:10], forming=[c for c in calls if c["stage"] == "FORMING"][:10],
                        done=[c for c in calls if c["stage"] in ("TARGET HIT", "SL HIT")][:20], alerts=alerts,
                        retest=[dict(b) for b in self.breaks.values() if b["retest_t"] and not b["failed"]][-12:],
@@ -371,6 +382,96 @@ class Radar:
         comp = [dict(strike=k, side=sd, rng=v["comp"]) for k, sides in grid.items() for sd, v in sides.items() if v.get("comp") is not None and v["comp"] <= CFG["compress_pct"]]
         return dict(sym=s, spot=px, expiry=exp, atm=atm, grid=[dict(strike=k, CE=grid[k].get("CE"), PE=grid[k].get("PE")) for k in sorted(grid)],
                     battle=battle, divergence=div, spot5=None if sp5 is None else round(sp5, 2), compression=comp)
+
+    def _picks(self, rows, sec, strike_fn, quotes_fn, now):
+        """v265 🎯 Strike picks: strongest sector's top stocks above VWAP → CE, weakest sector's bottom stocks below VWAP → PE,
+        every breakout whose retest HELD (still beyond the level) → same side. ATM strike + live premium + premium SL / T1–T3 (≈ delta 0.5)
+        + CE vs PE premium speed of the same strike. One batched quote call, cached 20 s. Rules, not a win %."""
+        if self._pk and now - self._pk[0] < 20:
+            return self._pk[1]
+        cand, seen = [], set()
+
+        def add(sym, side, why, lvl, kind):
+            r = rows.get(sym) or {}
+            px = _f(r.get("ltp"))
+            if not px or (sym, side) in seen or sym in IDX or sym in MCX:
+                return
+            seen.add((sym, side))
+            d = 1 if side == "CE" else -1
+            lv = lvl if _f(lvl) and (px - lvl) * d > 0 else px * (1 - d * .004)
+            R = min(max(abs(px - lv), px * .0025), px * .01)
+            cand.append(dict(sym=sym, side=side, kind=kind, why=why, ltp=px, pct=round(float(r.get("pct") or 0), 2), level=round(lv, 2),
+                             sl=round(px - d * R, 2), R=round(R, 2), targets=[round(px + d * k * R, 2) for k in CFG["t_r"]],
+                             vr=r.get("vr"), above_vwap=bool(_f(r.get("vwap")) and px >= r["vwap"])))
+        up = [x for x in sec if x["pct"] >= .3]
+        dn = [x for x in sec if x["pct"] <= -.3]
+        if up:
+            S = up[0]
+            for m in sorted(S["members"], key=lambda m: -m["pct"]):
+                r = rows.get(m["sym"]) or {}
+                if m["pct"] > 0 and _f(r.get("vwap")) and _f(r.get("ltp")) and r["ltp"] >= r["vwap"] and len([c for c in cand if c["kind"] == "SECTOR" and c["side"] == "CE"]) < 3:
+                    add(m["sym"], "CE", f"{S['sector']} {S['pct']:+.2f}% — sector ஏறுது · {m['sym']} {m['pct']:+.2f}% · VWAP மேல்", r.get("vwap"), "SECTOR")
+        if dn:
+            S = dn[-1]
+            for m in sorted(S["members"], key=lambda m: m["pct"]):
+                r = rows.get(m["sym"]) or {}
+                if m["pct"] < 0 and _f(r.get("vwap")) and _f(r.get("ltp")) and r["ltp"] <= r["vwap"] and len([c for c in cand if c["kind"] == "SECTOR" and c["side"] == "PE"]) < 3:
+                    add(m["sym"], "PE", f"{S['sector']} {S['pct']:+.2f}% — sector இறங்குது · {m['sym']} {m['pct']:+.2f}% · VWAP கீழ்", r.get("vwap"), "SECTOR")
+        rt = sorted([b for b in self.breaks.values() if b["retest_t"] and not b["failed"]], key=lambda b: -b["retest_t"])
+        for b in rt[:12]:
+            px = _f((rows.get(b["sym"]) or {}).get("ltp"))
+            d = 1 if b["dir"] == "UP" else -1
+            if px and (px - b["level"]) * d > 0 and len([c for c in cand if c["kind"] == "RETEST"]) < 6:
+                add(b["sym"], "CE" if d > 0 else "PE", f"{b['key']} {b['level']:g} {'மேலே' if d > 0 else 'கீழே'} உடைந்து retest hold — இன்னும் அதே பக்கம்",
+                    b["level"], "RETEST")
+        if not strike_fn:
+            out = {"rows": cand, "t": now}
+            self._pk = (now, out)
+            return out
+        toks = []
+        for c in cand:
+            try:
+                o = strike_fn(c["sym"], c["side"], c["ltp"])
+                oo = strike_fn(c["sym"], "PE" if c["side"] == "CE" else "CE", c["ltp"])
+            except Exception:
+                o = oo = None
+            c["opt"], c["_opp"] = o, oo
+            for x in (o, oo):
+                if x and x.get("token"):
+                    toks.append((x.get("exch") or "NFO", str(x["token"])))
+        Q = {}
+        if quotes_fn and toks:
+            try:
+                Q = quotes_fn(toks) or {}
+            except Exception:
+                Q = {}
+
+        def speed(tok, ltp):
+            P = self.prem.setdefault(tok, dict(first=(now, ltp, None), hist=deque(maxlen=120)))
+            if not P["hist"] or now - P["hist"][-1][0] >= 15:
+                P["hist"].append((now, ltp))
+            old = [p for t, p in P["hist"] if now - t >= 300]
+            return round((ltp / old[-1] - 1) * 100, 1) if old else round((ltp / P["first"][1] - 1) * 100, 1), bool(old)
+        for c in cand:
+            o, oo = c.get("opt"), c.pop("_opp", None)
+            q = Q.get(str((o or {}).get("token"))) or {}
+            prem = _f(q.get("ask")) or _f(q.get("ltp"))
+            if o and prem:
+                lot = _f(o.get("lot"))
+                c["opt"] = dict(o, premium=prem, p_sl=round(max(.05, prem - .5 * c["R"]), 2), p_t=[round(prem + .5 * k * c["R"], 2) for k in CFG["t_r"]],
+                                cost=round(prem * lot) if lot else None, risk=round(.5 * c["R"] * lot) if lot else None)
+                sp, five = speed(str(o["token"]), _f(q.get("ltp")) or prem)
+                q2 = Q.get(str((oo or {}).get("token"))) or {}
+                l2 = _f(q2.get("ltp"))
+                sp2 = speed(str(oo["token"]), l2)[0] if oo and l2 else None
+                c["battle"] = dict(mine=sp, other=sp2, basis="5 min" if five else "first seen",
+                                   win=(c["side"] if sp2 is None or sp > sp2 + 1 else ("PE" if c["side"] == "CE" else "CE") if sp2 > sp + 1 else "EVEN"))
+            elif o:
+                c["opt"] = dict(o, premium=None)
+        cand.sort(key=lambda c: ({"RETEST": 0, "SECTOR": 1}[c["kind"]], -abs(c["pct"])))
+        out = {"rows": cand, "t": now, "n_quotes": len(toks)}
+        self._pk = (now, out)
+        return out
 
     def _sleepers(self, rows, sec, sec_of):
         out = []
