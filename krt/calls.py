@@ -1495,17 +1495,23 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
                 "win_rate": round(len(wins) / len(closed) * 100) if closed else None,
                 "t1": sum(any(h.startswith("T1") for h in c["hits"]) for c in rows),
                 "net": sum(c["pnl_lot"] for c in rows)}
+    # v263: History P/L + decisions start from HIST_FROM (29-12-2026) — older calls kept, shown separately as OLD_ALL
+    from .ai import HIST_FROM as _HF
+    base = [c for c in allc if str(c.get("date") or "") >= _HF]
     # V10: calls உள்ள எல்லா kinds (புது modules — Mannan / Strong / MCX / Chart / AI Pick… தானா சேரும்)
-    summary = {k: stats([c for c in allc if c["kind"] == k]) for k in sorted({c["kind"] for c in allc} | {"INTRADAY", "JACKPOT", "V4", "GOKI"})}
-    summary["ALL"] = stats(allc)
+    summary = {k: stats([c for c in base if c["kind"] == k]) for k in sorted({c["kind"] for c in base} | {"INTRADAY", "JACKPOT", "V4", "GOKI"})}
+    summary["ALL"] = stats(base)
+    summary["ALL"]["since"] = _HF
     try:
         from .ai import net_of as _net, charges as _chg
         for x in allc:
             if x["status"] not in OPEN:
                 x["charges"] = _chg(x)
                 x["net_lot"] = (x.get("pnl_lot") or 0) - x["charges"]
-        summary["ALL"]["net_after"] = round(sum(_net(x) for x in allc if x["status"] not in OPEN))
-        summary["ALL"]["charges"] = round(sum(_chg(x) for x in allc if x["status"] not in OPEN))
+        summary["ALL"]["net_after"] = round(sum(_net(x) for x in base if x["status"] not in OPEN))
+        summary["ALL"]["charges"] = round(sum(_chg(x) for x in base if x["status"] not in OPEN))
+        old = [c for c in allc if str(c.get("date") or "") < _HF]
+        summary["OLD_ALL"] = dict(stats(old), net_after=round(sum(_net(x) for x in old if x["status"] not in OPEN)), until=_HF)
     except Exception:
         pass
     # 🩺 Module health: இன்று calls · மொத்தம் · இன்றைய rejected காரணங்கள்
@@ -1520,7 +1526,7 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
                       "rejects": sorted(rej.items(), key=lambda kv: -kv[1])[:4]}
     # Setup type ranking — எந்த setup உண்மையில் வேலை செய்கிறது
     groups = {}
-    for c in allc:
+    for c in base:
         key = "JACKPOT" if c["kind"] == "JACKPOT" else c.get("source") or c["kind"]
         groups.setdefault(key, []).append(c)
     ranking = []
@@ -1544,18 +1550,22 @@ def _update_calls(ag, session, now, live, best, orb, voi, idx, swing, add, patte
         st_["closed_mfe"] = len(closed)
     # Calibration: source வாரியாக (Jackpot calls-ம் அதன் source-க்குள் சேரும்)
     calib, edge = {}, {}
-    by_src = {}
+    by_src, by_all = {}, {}
     for c in allc:
         for src_x in (c.get("sources") or [c.get("source") or c["kind"]]):
-            by_src.setdefault(src_x, []).append(c)
-    for k, rows in by_src.items():
-        # A/B shadow (FILTERED / IMMEDIATE) calls setup-ன் edge-ஐ பாதிக்கக்கூடாது
+            by_all.setdefault(src_x, []).append(c)
+            if str(c.get("date") or "") >= _HF:
+                by_src.setdefault(src_x, []).append(c)
+    for k, rows in by_all.items():                     # v263: auto-target calibration still learns from ALL history (targets only, no block)
         closed = [c for c in rows if c["status"] not in OPEN and c.get("mfe_pct") is not None and not c.get("variant")]
         if len(closed) >= 20:
             m = _np.array([c["mfe_pct"] for c in closed])
-            q = [max(5.0, round(float(_np.quantile(m, x)), 1)) for x in (0.4, 0.6, 0.8)]
+            calib[k] = {"n": len(closed), "t_pct": [max(5.0, round(float(_np.quantile(m, x)), 1)) for x in (0.4, 0.6, 0.8)]}
+    for k, rows in by_src.items():                     # edge (POSITIVE / NEGATIVE → Jackpot) only from calls since HIST_FROM
+        # A/B shadow (FILTERED / IMMEDIATE) calls setup-ன் edge-ஐ பாதிக்கக்கூடாது
+        closed = [c for c in rows if c["status"] not in OPEN and c.get("mfe_pct") is not None and not c.get("variant")]
+        if len(closed) >= 20:
             exp_ = sum(c["pnl_lot"] for c in closed) / len(closed)
-            calib[k] = {"n": len(closed), "t_pct": q}
             edge[k] = "POSITIVE" if exp_ > 0 else "NEGATIVE"
         else:
             edge[k] = f"DATA {len(closed)}/20"

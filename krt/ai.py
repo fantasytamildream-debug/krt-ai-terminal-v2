@@ -124,6 +124,14 @@ def market_risk(live_q, res, now):
     neg = "NEGATIVE" in str(gex.get("zone", ""))
     dirn = market_dir(npct, vel, up, dn, res.get("predict"))
     lvl, txt = "OK", "Market சாதாரணம்"
+    try:                                          # v263: NSE closed → no "Big move / crash" alert from the frozen day-end numbers (came at night)
+        hm_ = now.strftime("%H:%M")
+        if now.weekday() > 4 or not ("09:15" <= hm_ <= "15:30"):
+            STATE["risk"] = {"level": "OK", "text": "NSE market closed", "nifty": npct, "vel": 0.0, "up": round(up), "dn": round(dn),
+                             "dir": None, "time": hm_, "closed": True}
+            return STATE["risk"]
+    except Exception:
+        pass
     if npct <= -1.0 or (npct <= -0.6 and dn >= 60) or vel <= -0.5:
         lvl, txt, dirn = "CRASH", f"Market crash possible — NIFTY {npct:+.2f}% · 5 நிமிடத்தில் {vel:+.2f}% · {dn:.0f}% stocks -1%-க்கு கீழ். CE வேண்டாம், size குறைங்க.", "DOWN"
     elif abs(vel) >= 0.3 or (neg and abs(npct) >= 0.5) or max(dn, up) >= 55:
@@ -186,8 +194,12 @@ def optimize(calls, min_n=8):
                      key=lambda x: str(x.get("exit_time") or x.get("date"))):
         PREC.setdefault((c_.get("ai_from") if c_.get("kind") == "AIPICK" else None) or c_.get("source") or c_.get("kind"), []).append(c_.get("pnl_lot") or 0)
     OPEN = ("OPEN", "T1 HIT", "T2 HIT", "T3 HIT", "T4 HIT")
-    rows = [c for c in calls if c.get("status") not in OPEN and c.get("status") not in ("VOID", "CANCELLED") and c.get("entry")
-            and c.get("kind") not in ("PICK", "AIPICK")]
+    rows_all = [c for c in calls if c.get("status") not in OPEN and c.get("status") not in ("VOID", "CANCELLED") and c.get("entry")
+                and c.get("kind") not in ("PICK", "AIPICK")]
+    by_all = {}
+    for c in rows_all:
+        by_all.setdefault(c.get("source") or c.get("kind"), []).append(c)
+    rows = [c for c in rows_all if str(c.get("date") or "") >= HIST_FROM]        # v263: decisions only from calls since HIST_FROM
     by = {}
     for c in rows:
         by.setdefault(c.get("source") or c.get("kind"), []).append(c)
@@ -234,10 +246,15 @@ def optimize(calls, min_n=8):
     except Exception:
         dec = []
     try:
-        box = best_box(calls, dec, doc)
+        dec_old = decay({m: [c for c in L if str(c.get("date") or "") < HIST_FROM] for m, L in by_all.items()})
+    except Exception:
+        dec_old = []
+    try:
+        box = best_box(calls, dec, doc, dec_old=dec_old)
     except Exception as e:
         box = {"err": str(e)[:160]}
-    STATE["opt"] = {"mods": mods, "blocks": blocks, "pink_cfg": PINK, "doctor": doc, "decay": dec, "bestbox": box}
+    STATE["opt"] = {"mods": mods, "blocks": blocks, "pink_cfg": PINK, "doctor": doc, "decay": dec, "bestbox": box,
+                    "since": HIST_FROM, "decay_old": dec_old}
     try:                                                # v192: commodity strategies that are ACTIVE / IMPROVING now feed Spider high-win
         from krt import spider as _SP
         _SP.DYN_WL = {r["module"] for r in dec if r["status"] in ("ACTIVE", "IMPROVING") and "🛢" in str(r["module"])}
@@ -560,12 +577,15 @@ def loss_doctor(by, mods, blocks, min_n=15):
 
 
 # ═══════════════ v262 ⭐ BEST STRATEGIES BOX — calls from 29-12-2026 onward, P/L adds up every day ═══════════════
-BOX_FROM = "2026-12-29"
+import os as _os
+EXTRA = []          # v263: callables → extra call-book rows (KRT 65 paper calls) for the optimizer / ⭐ box / Strategy health
+HIST_FROM = _os.environ.get("KRT_HIST_FROM", "2026-12-29")      # v263: History P/L + strategy decisions start here (user: last 2 days)
+BOX_FROM = HIST_FROM
 BOX_SKIP = {"Elite intraday", "Elite holding", "OI Footprint"}          # user: over-losing, not wanted
 OPEN_ST = ("OPEN", "T1 HIT", "T2 HIT", "T3 HIT", "T4 HIT")
 
 
-def best_box(calls, dec, doc=None, since=BOX_FROM):
+def best_box(calls, dec, doc=None, since=BOX_FROM, dec_old=None):
     """Every strategy the decay table does NOT mark DISABLED (ACTIVE / IMPROVING / STABLE / UNDER REVIEW / WEAKENING),
     minus the user's unwanted list. For each: calls since `since`, P/L per day (after charges), total, today, open calls,
     and one improve idea. Nothing here blocks a call."""
@@ -575,7 +595,13 @@ def best_box(calls, dec, doc=None, since=BOX_FROM):
         c0 = (r.get("causes") or [None])[0]
         if c0:
             ideas[r["module"]] = f"{c0.get('title')} → {c0.get('fix')}"
-    keep = {m for m, r in st.items() if r["status"] != "DISABLED" and m not in BOX_SKIP}
+    old_dis = {r["module"] for r in (dec_old or []) if r["status"] == "DISABLED"}       # over-losing in the OLD record (user: not wanted)
+    old = {r["module"]: r for r in (dec_old or [])}
+    keep = {m for m, r in st.items() if r["status"] != "DISABLED" and m not in BOX_SKIP and m not in old_dis}
+    for c in calls or []:                                                               # v263: strategies with < 10 calls since `since` → NEW
+        m = c.get("source") or c.get("kind")
+        if m and str(c.get("date") or "") >= since and m not in st and m not in BOX_SKIP and m not in old_dis and c.get("kind") not in ("PICK", "AIPICK"):
+            keep.add(m)
     rows, days_all = {}, set()
     for c in calls or []:
         m = c.get("source") or c.get("kind")
@@ -600,19 +626,21 @@ def best_box(calls, dec, doc=None, since=BOX_FROM):
     today = max(days_all) if days_all else None
     out = []
     for m in keep:
-        r = st[m]
+        o = old.get(m) or {}
+        r = st.get(m) or {"status": "NEW", "why": "29-12 முதல் 10 calls ஆகல — பார்த்துக்கொண்டிருக்கு", "win": o.get("win"), "n": o.get("n", 0),
+                          "rwin": o.get("rwin"), "pf": o.get("pf")}
         R = rows.get(m, {"module": m, "days": {}, "calls": [], "open": 0, "open_pl": 0, "win": 0, "closed": 0})
         R["calls"] = sorted(R["calls"], key=lambda x: (x["date"], str(x["time"])), reverse=True)[:8]
         R.update(total=sum(R["days"].values()), today=R["days"].get(today, 0) if today else 0, status=r["status"], why=r["why"],
-                 hist_win=r["win"], hist_n=r["n"], rwin=r["rwin"], pf=r["pf"], idea=ideas.get(m) or UPGRADES.get(m) or
+                 hist_win=o.get("win", r.get("win")), hist_n=o.get("n", r.get("n") or 0), rwin=o.get("rwin", r.get("rwin")), pf=o.get("pf", r.get("pf")), idea=ideas.get(m) or UPGRADES.get(m) or
                  ("லாபம் தொடருது — அப்படியே வை" if r["status"] in ("ACTIVE", "IMPROVING") else r["why"]),
                  winp=round(R["win"] / R["closed"] * 100) if R["closed"] else None)
         out.append(R)
-    order = {"ACTIVE": 0, "IMPROVING": 1, "STABLE": 2, "UNDER REVIEW": 3, "WEAKENING": 4}
+    order = {"ACTIVE": 0, "IMPROVING": 1, "STABLE": 2, "NEW": 3, "UNDER REVIEW": 4, "WEAKENING": 5}
     out.sort(key=lambda R: (order.get(R["status"], 9), -R["total"]))
     return {"since": since, "today": today, "days": sorted(days_all), "rows": out,
             "total": sum(R["total"] for R in out), "today_total": sum(R["today"] for R in out),
-            "open": sum(R["open"] for R in out), "skipped": sorted(BOX_SKIP | {m for m, r in st.items() if r["status"] == "DISABLED"})}
+            "open": sum(R["open"] for R in out), "skipped": sorted(BOX_SKIP | old_dis | {m for m, r in st.items() if r["status"] == "DISABLED"})}
 
 
 # ═══════════════ v191 📉 SIGNAL DECAY — is a strategy losing its edge? ═══════════════

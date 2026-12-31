@@ -1,0 +1,18 @@
+KRT v263 — 31 Dec requests (paper only, no orders)
+1) Night alerts fixed
+   - "Big move possible / crash" (market risk) → only 09:15–15:30 NSE. After close it was repeating the frozen day-end numbers.
+   - Chart Room "breakout அருகில்" voice / toast → only while that symbol's market is open (NSE 09:15–15:30, MCX 09:00–23:55).
+   - Paper "stop" after 11 PM = planned MCX day-end exit (MCX closes 23:55 Dec–Mar; intraday paper closes before that). Normal.
+2) History P/L + decisions start 29-12-2026 (env KRT_HIST_FROM to change)
+   - History P/L totals, setup ranking, Jackpot edge, Strategy health, auto filters, Doctor, ⭐ box: only calls from 29-12.
+   - Old 5,028-call record kept and shown separately ("📦 பழைய record") — not deleted, not used for decisions.
+   - Auto-target calibration still learns from all history (targets only).
+3) 📘 KRT 65 (Mannan AI tab) — your 65-setup guide, NIFTY + BANKNIFTY, 28 setups implemented:
+   spot #01 #02 #03 #04 #05 #06 #07 #08 #10 #11 #23 #24 #25 #26 #31 #41 #43 #44 #45 #46 #48 #53
+   futures + volume (when fresh FOOTDEX futures candles exist) #28 #29 #30 #54 #55 #56
+   Closed 5-min bars, trigger on the last bar only, ATM option, premium SL / target = chart R × delta, exit SL / target / 15:15.
+   Guide day rules → ✅ TAKE (1 position, 3 trades, stop after 2 losses, no entry after 15:10); other signals recorded as 📝 paper.
+   Every setup gets its own record and joins Strategy health + ⭐ நல்ல Strategies Box as "📘 KRT65 #NN".
+   Not yet: volume-profile shapes, OI / option-chain studies, judgment patterns, filters #49–52.
+4) krt-65-setups.skill = your guide saved as a skill (SKILL.md + the full guide text).
+Rules to test, not a win rate. Upload outside market hours (after 23:55 or before 09:00).

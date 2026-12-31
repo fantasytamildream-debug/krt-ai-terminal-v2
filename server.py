@@ -939,7 +939,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v262"
+APP_VERSION = "v263"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -5458,6 +5458,10 @@ def worldtop_loop():
                     ten_tick()                            # v203 🔱 10 strategies on the frames just fetched
                 except Exception:
                     traceback.print_exc()
+                try:
+                    k65_tick()                            # v263 📘 KRT 65 guide setups (NIFTY + BANKNIFTY)
+                except Exception:
+                    traceback.print_exc()
         except Exception as e:
             traceback.print_exc()
             from krt import worldtop as W
@@ -7955,6 +7959,206 @@ def ten_view():
             "s09": TN.S09_BLOCK, "regime_map": {k: list(v) for k, v in TN.REGIME.items() if v}, "guard": TEN_GUARD, "cfg": TN.CFG}
 
 
+# ═══════════════ v263 📘 KRT 65 — the user's 65-setup guide, NIFTY + BANKNIFTY (paper only) ═══════════════
+K65 = {"day": None, "list": [], "seen": {}, "t": 0, "time": None, "notes": [], "busy": False, "err": None, "runs": 0, "fut": {}, "scanned": {}}
+
+
+def _k65_frame(sym, t0):
+    """spot 5-min CLOSED bars, ~30 sessions (behaviour memory + today) — enough for NR7 / ATR(14) / CPR median."""
+    df = _tri_d5(sym, t0)
+    if df is None or not len(df):
+        return None
+    df = df[df.index >= df.index.max().normalize() - pd.Timedelta(days=45)]
+    return df[df.index + pd.Timedelta(minutes=5) <= t0]
+
+
+def _k65_fut(sym, t0):
+    """index futures 5-min WITH volume from the FOOTDEX candle cache (Angel getCandleData, saved to disk). None when old / missing."""
+    try:
+        from krt import footdex_pro as FPm
+        rows = FPm._disk_load(sym, "5")
+    except Exception:
+        rows = []
+    if not rows:
+        return None
+    df = pd.DataFrame(rows, columns=["t", "open", "high", "low", "close", "volume"][:len(rows[0])])
+    df.index = pd.to_datetime(df["t"].astype(int), unit="s")            # times are IST-shifted epoch seconds
+    df = df.drop(columns=["t"]).astype(float)
+    df = df[df.index + pd.Timedelta(minutes=5) <= t0]
+    if not len(df) or (t0 - df.index[-1]).total_seconds() > 15 * 60 or "volume" not in df:
+        return None
+    return df
+
+
+def k65_tick(force=False):
+    """every new closed 5-min bar of NIFTY / BANKNIFTY → all guide setups → ATM option (pat_option_plan near=True) → paper call.
+    Premium SL / target from the chart SL / target × delta. Day rules of the guide decide TAKE; every signal is still recorded as paper."""
+    from krt import k65 as KS
+    from krt.calls import STORE as _S, CALLS_LOCK as _CL
+    if K65["busy"] or (not force and time.time() - K65["t"] < 40):
+        return
+    K65.update(busy=True, t=time.time())
+    try:
+        t = now_ist()
+        day, hm = str(t.date()), t.strftime("%H:%M")
+        d = _S.load()
+        if K65["day"] != day:
+            K65.update(day=day, list=[x for x in (d.get("k65") or []) if x.get("date") == day], seen={}, scanned={})
+        t0 = pd.Timestamp(t).tz_localize(None) if getattr(t, "tzinfo", None) else pd.Timestamp(t)
+        ch, notes = False, []
+        if t.weekday() < 5 and "09:20" <= hm <= "15:15":
+            for sym in KS.SYMBOLS:
+                df = _k65_frame(sym, t0)
+                if df is None or not len(df) or df.index[-1].date() != t0.date():
+                    notes.append(f"{sym}: இன்றைய 5-min candles இல்லை")
+                    continue
+                if (t0 - df.index[-1]).total_seconds() > 12 * 60:
+                    notes.append(f"{sym}: கடைசி candle பழசு — data delay")
+                    continue
+                last = str(df.index[-1])
+                if K65["seen"].get(sym) == last and not force:
+                    continue
+                K65["seen"][sym] = last
+                fut = _k65_fut(sym, t0)
+                K65["fut"][sym] = bool(fut is not None)
+                sigs, nt = KS.scan(df, fut)
+                K65["scanned"][sym] = {"bar": df.index[-1].strftime("%H:%M"), "signals": len(sigs), "fut": fut is not None}
+                notes += [f"{sym}: {x}" for x in nt]
+                for g in sigs:
+                    key = (sym, g["sid"], g["side"])
+                    if any((x["symbol"], x["sid"], x["side"]) == key for x in K65["list"]):
+                        continue                             # one call per setup + side per day
+                    try:
+                        plan = pat_option_plan(sym, g["side"], g["entry"], g["stop"], g["target"], near=True)
+                    except Exception as e:
+                        notes.append(f"{sym} #{g['sid']}: option plan {str(e)[:50]}")
+                        continue
+                    sel = (plan or {}).get("sel") or {}
+                    if not plan or not plan.get("ok") or not sel.get("ltp"):
+                        notes.append(f"{sym} #{g['sid']}: option quote இல்லை — chart signal மட்டும் பதிவு")
+                        K65["list"].append({"id": f"K65|{day}|{sym}|{g['sid']}|{g['side']}", "date": day, "time": hm, "symbol": sym, **g,
+                                            "status": "NO QUOTE", "take": False, "guard": "option quote இல்லை (guide: chart signal மட்டும்)"})
+                        ch = True
+                        continue
+                    lt, dl, lot = float(sel["ltp"]), float(sel.get("delta") or 0.5), int(sel.get("lot") or 1)
+                    psl = round(max(lt - dl * g["R"], lt * 0.4), 2)
+                    ptg = round(lt + dl * abs(g["target"] - g["entry"]), 2)
+                    risk = round((lt - psl) * lot + 60)
+                    tk, why = KS.take_label(K65["list"], hm)
+                    warn = []
+                    if risk > TEN_GUARD["risk"]:
+                        warn.append(f"1-lot risk ₹{risk:,} > ₹2,500")
+                    if sel.get("spread") is not None and sel["spread"] > 3:
+                        warn.append(f"spread {sel['spread']}%")
+                    if warn and tk:
+                        tk, why = False, " · ".join(warn)
+                    K65["list"].append({"id": f"K65|{day}|{sym}|{g['sid']}|{g['side']}", "date": day, "time": hm, "symbol": sym, **g,
+                                        "strike": sel.get("strike"), "expiry": plan.get("expiry"), "contract": sel.get("contract"), "token": sel.get("token"),
+                                        "exch": sel.get("exch") or "NFO", "lot": lot, "opt_entry": lt, "ltp": lt, "opt_sl": psl, "opt_target": ptg,
+                                        "risk": risk, "spread": sel.get("spread"), "status": "OPEN", "take": tk, "guard": why or (" · ".join(warn) or None)})
+                    ch = True
+        try:
+            ch = k65_track(K65["list"], hm) or ch
+        except Exception:
+            traceback.print_exc()
+        if ch:
+            with _CL:
+                d["k65"] = [x for x in (d.get("k65") or []) if x.get("date") != day and x.get("date", "") >= str((t - pd.Timedelta(days=90)).date())] + K65["list"]
+                _S.dirty = True
+        K65.update(time=real_hms(), notes=(notes or K65["notes"])[-12:], runs=K65["runs"] + 1)
+    except Exception as e:
+        K65["err"] = f"{now_ist().strftime('%H:%M')} {type(e).__name__}: {str(e)[:100]}"
+        traceback.print_exc()
+    finally:
+        K65["busy"] = False
+
+
+def k65_track(items, hm):
+    """guide exits: premium SL · target · 15:15 — whichever first. Stop does not wait for a candle close. No reverse."""
+    opn = [x for x in items if x.get("status") == "OPEN" and x.get("token")]
+    if not opn:
+        return False
+    try:
+        q = {str(x["token"]): {"ltp": _observed(x.get("exch"), x["token"])} for x in opn}
+        miss = [(x.get("exch"), str(x["token"])) for x in opn if not q[str(x["token"])]["ltp"]]
+        if miss:
+            older = opt_quotes(miss, ttl=8)
+            q.update({tk: val for tk, val in older.items() if time.time() - (OQC.get(tk) or (0,))[0] <= 15})
+    except Exception:
+        q = {}
+    ch = False
+    for x in opn:
+        lt = (q.get(str(x["token"])) or {}).get("ltp")
+        if not lt:
+            continue
+        x["ltp"] = lt
+        x["pnl"] = round((lt - float(x["opt_entry"])) * float(x.get("lot") or 1))
+        st = None
+        if lt <= float(x["opt_sl"]):
+            st, ex = "SL HIT", max(lt, round(float(x["opt_sl"]) * 0.98, 2))
+        elif lt >= float(x["opt_target"]):
+            st, ex = "TARGET ✓", lt
+        elif hm >= KS_EXIT():
+            st, ex = "EXIT 15:15", lt
+        if st:
+            x.update(status=st, exit=ex, closed=hm, pnl=round((ex - float(x["opt_entry"])) * float(x.get("lot") or 1)))
+            x["pnl_net"] = x["pnl"] - 60
+            ch = True
+    return ch
+
+
+def KS_EXIT():
+    from krt import k65 as KS
+    return KS.RULES["exit"]
+
+
+def k65_calls(days=None):
+    """KRT 65 paper calls in the main call-book shape (for Strategy health / ⭐ box / optimizer)."""
+    from krt.calls import STORE as _S
+    d = _S.load()
+    rows = [x for x in (d.get("k65") or []) if x.get("date") != K65["day"]] + (K65["list"] if K65["day"] else [])
+    out = []
+    for x in rows:
+        if x.get("status") == "NO QUOTE" or not x.get("opt_entry"):
+            continue
+        st = "OPEN" if x.get("status") == "OPEN" else x.get("status")
+        out.append({"id": x["id"], "kind": "K65", "source": f"📘 KRT65 #{x['sid']} {x['name']}", "date": x["date"], "time": x["time"],
+                    "symbol": x["symbol"], "strike": x.get("strike"), "side": x["side"], "entry": x["opt_entry"], "sl": x["opt_sl"],
+                    "sl0": x["opt_sl"], "targets": [x["opt_target"]], "status": st, "pnl_lot": x.get("pnl") or 0, "lot": x.get("lot"),
+                    "exch": x.get("exch"), "ltp": x.get("ltp")})
+    return out
+
+
+def k65_view():
+    from krt import k65 as KS
+    t_ = now_ist()
+    if time.time() - K65["t"] > 90 and not K65["busy"] and t_.weekday() < 5 and "09:20" <= t_.strftime("%H:%M") <= "15:20":
+        threading.Thread(target=k65_tick, daemon=True, name="k65").start()
+    from krt.calls import STORE as _S
+    d = _S.load()
+    hist = [x for x in (d.get("k65") or []) if x.get("date") != K65["day"]] + (K65["list"] if K65["day"] else [])
+    hist = sorted(hist, key=lambda x: (x.get("date", ""), x.get("time", "")), reverse=True)
+    stats = {}
+    for x in hist:
+        if x.get("status") in ("OPEN", "NO QUOTE") or x.get("pnl") is None:
+            continue
+        S = stats.setdefault(x["sid"], {"sid": x["sid"], "name": x["name"], "n": 0, "wins": 0, "net": 0})
+        S["n"] += 1
+        S["wins"] += (x.get("pnl") or 0) > 0
+        S["net"] += round(x.get("pnl_net", x.get("pnl")) or 0)
+    tk = [x for x in hist if x.get("take") and x.get("pnl") is not None and x.get("status") not in ("OPEN", "NO QUOTE")]
+    return {"time": K65["time"], "runs": K65["runs"], "notes": K65["notes"], "err": K65["err"], "scanned": K65["scanned"], "fut": K65["fut"],
+            "calls": hist[:120], "stats": sorted(stats.values(), key=lambda s: -s["net"]), "names": KS.NAMES, "rules": KS.RULES,
+            "take": {"n": len(tk), "wins": sum(1 for x in tk if x["pnl"] > 0), "net": round(sum(x.get("pnl_net", x["pnl"]) for x in tk))}}
+
+
+try:
+    from krt import ai as _AIx
+    _AIx.EXTRA.append(k65_calls)
+except Exception:
+    pass
+
+
 FR = {"day": None, "list": []}
 FLOW_CFG = {"best_min": 7, "good_min": 5, "max_day": 20, "nse_last": "14:00"}
 
@@ -8407,7 +8611,11 @@ def agent_best_calls(t=None):
     d = _S.load()
     OP = ("OPEN", "T1 HIT", "T2 HIT", "T3 HIT", "T4 HIT")
     rows = []
-    for c in (d.get("calls") or {}).values():
+    try:
+        extra = k65_calls()
+    except Exception:
+        extra = []
+    for c in list((d.get("calls") or {}).values()) + extra:
         m = c.get("source") or c.get("kind")
         if c.get("date") != day or m not in good or c.get("status") in ("VOID", "CANCELLED") or c.get("kind") in ("PICK", "AIPICK"):
             continue
@@ -8549,7 +8757,7 @@ def agent_snapshot(sym=None, side=None):
         warn.append(f"{len(stale)} charts-ல கடைசி candle 10 நிமிஷத்துக்கு மேல பழசு — அவற்றை நம்பாதீங்க")
     snap = {"asof": t.strftime("%Y-%m-%d %H:%M"), "market_open": bool(market_open(t)), "doctor": rep, "competition": comp, "radar": radar[:30],
             "challenge": chal, "sectors": sec, "news": news_rows, "daily": daily, "rise": rise, "routine": AG.routine(hm),
-            "selected": sym, "sel": sel, "strikes": strikes, "warnings": warn, "picks": picks, "best_calls": best_calls, "ten": ten_view(), "dropped": AGT.get("dropped") or [], "chat": AG.CHAT["log"][-6:],
+            "selected": sym, "sel": sel, "strikes": strikes, "warnings": warn, "picks": picks, "best_calls": best_calls, "ten": ten_view(), "k65": k65_view(), "dropped": AGT.get("dropped") or [], "chat": AG.CHAT["log"][-6:],
             "limits": ["tick / footprint / market depth history இல்லை", "Moneycontrol · Reuters · Trendlyne paid feeds இல்லை",
                        "delivery % data இல்லை", "orders இல்லை — research + paper மட்டும்"]}
     AGT["snap"] = snap

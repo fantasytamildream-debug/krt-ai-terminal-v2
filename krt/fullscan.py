@@ -1659,7 +1659,12 @@ def run_ai(live_q, res, now, live):
         try:
             _all = list((STORE.load().get("calls") or {}).values())
             train(_all)
-            from .ai import optimize
+            from .ai import optimize, EXTRA as _EX
+            for fn_ in _EX:                              # v263: KRT 65 paper calls join the optimizer / ⭐ box (not AI training)
+                try:
+                    _all = _all + list(fn_() or [])
+                except Exception:
+                    pass
             optimize(_all)
         except Exception:
             pass
