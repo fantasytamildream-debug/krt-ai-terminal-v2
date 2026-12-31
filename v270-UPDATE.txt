@@ -1,0 +1,9 @@
+KRT Terminal v270 — 31-12-2026
+- முன் பக்க "📋 இன்றைய SETUPS — 7 modules" பெரிய box நீக்கம்.
+- பதிலாக: ஒவ்வொரு tab-க்குள்ளேயே மேல், FOOTDEX AUTO CALL மாதிரியே தனி "🤖 <module> AUTO CALL" box:
+  🚀 F&O Advanced · 🧠 KRT AI Intelligence · 🤖 Mannan AI · 📈 Chart Room · 📐 Patterns · 📡 Sector Radar · 🚀 KRT Momentum
+  → பெரிய card: BUY <contract> @ entry · இப்போ LTP · P&L · SL · T1 · T2 · lot · நிலை · ஏன் · நேரம் · Paper
+  → "இன்று: n calls · closed · win · net" + 📜 மொத்தம் win % / P/L
+  → இன்றைய calls table (நேரம் · call · entry · SL · T1/T2 · LTP · P/L · நிலை)
+- அந்த tab திறந்தால் மட்டும் அதன் box தெரியும். Server logic (v269) அப்படியே; History P/L boxes அதே பெயரில்.
+Upload: 23:55-க்கு அப்புறம் அல்லது 09:00-க்கு முன் மட்டும்.

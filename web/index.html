@@ -681,7 +681,6 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
 
   <ul class="notes" id="notes"></ul>
 
-  <div id="todaySetups"></div>   <!-- v269 📋 Today Setups — 7 modules -->
   <nav class="tabs" role="tablist" id="tabs">
     <button role="tab" data-p="cl" aria-selected="false">📢 Calls <span id="clCount"></span></button>
     <button role="tab" data-p="pt">📝 Paper Trade</button>
@@ -725,6 +724,7 @@ tr.pinkrow td{background:rgba(249,168,212,.12)}tr.pink2row td{background:rgba(21
     <button role="tab" data-p="hi">History P/L</button>
 
 </nav>
+  <div id="modAuto"></div>   <!-- v270: each module's own AUTO CALL box (FOOTDEX style), shown on top of that tab -->
 
   <section class="pane" id="p-cc"></section>
   <section class="pane" id="p-cl" hidden><div id="aiTop"></div><div id="cotdTop"></div><div class="callboard" id="callboard" aria-live="polite"><div class="cempty">Calls load ஆகுது…</div></div><div id="bestTop"></div><div id="callTable"></div><div id="callsRest"></div><div id="strongBelow"></div><div id="v4strip"></div></section>
@@ -2783,18 +2783,30 @@ function modPaper(i){ const x=MODROWS[i]; if(!x||!x.token) return; paperGo({symb
 function modTbl(L){ return `<div style="overflow:auto"><table class="tbl" style="width:100%;font-size:12.5px"><tr><th>Date / Time</th><th style="text-align:left">Call</th><th>Entry</th><th>SL</th><th>T1 / T2</th><th>LTP</th><th>P/L (1 lot)</th><th>நிலை</th><th></th></tr>${L.map(modRow).join("")}</table></div>`; }
 function modStat(S){ return `${S.n} calls · 🟢 ${S.open} open · ${S.closed} closed${S.win!=null?` · win ${S.win}%`:""} · <b class="${S.net>=0?"up":"dn"}">₹${n2(S.net)}</b>`; }
 function modToggle(k){ MODOPEN[k]=!MODOPEN[k]; try{localStorage.setItem("modOpen",JSON.stringify(MODOPEN))}catch(e){} modRender(); }
-function modRender(){ const el=$("todaySetups"); if(!el||!MODV) return; MODROWS=[]; const V=MODV;
-  const top=V.top||[];
-  el.innerHTML=`<div style="margin:8px 0;padding:9px 11px;border-radius:14px;border:3px solid #22d3ee;background:rgba(34,211,238,.06)">
-   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b style="font-size:17px;color:#67e8f9">📋 இன்றைய SETUPS — 7 modules calls</b>
-   <span class="hint">இன்று: ${modStat(V.today)} · paper · 1 lot · charges முன் · ${esc(V.time||"")}</span></div>
-   ${top.length?`<div style="margin-top:6px"><b style="color:#fde047">🎰 JACKPOT / 🚀 BREAKOUT setups — இன்று</b>${modTbl(top)}</div>`:`<div class="hint" style="margin-top:4px">🎰 இன்று JACKPOT / BREAKOUT setup இன்னும் இல்லை — ஒவ்வொரு module-ம் நிமிடத்துக்கு ஒரு முறை check (NSE 09:20–14:45 · MCX இரவு வரை).</div>`}
-   <div style="display:grid;gap:6px;margin-top:8px">${(V.modules||[]).map(M=>{ const T=M.today||[], S=M.st_today, A=M.st_all, op=!!MODOPEN[M.key];
-     return `<div style="border:2px solid ${S.net>0?"#22c55e":S.net<0?"#ef4444":"#475569"};border-radius:11px;padding:6px 9px">
-      <div onclick="modToggle('${M.key}')" style="cursor:pointer;display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><b style="font-size:14.5px">${op?"▼":"▶"} ${esc(M.name)} calls <span class="pill">${T.length}</span></b>
-      <span class="hint">இன்று ${modStat(S)} · 📜 மொத்தம் ${modStat(A)}</span></div>
-      ${op?(T.length?modTbl(T):`<div class="hint">இன்று இந்த module-ல் setup இன்னும் இல்லை.</div>`):""}</div>`; }).join("")}</div>
-   <div class="hint" style="margin-top:4px">ஒவ்வொரு module-ம் தன் rule-படி தேர்ந்தெடுக்கும் (F&O Advanced = trigger LIVE தாண்டியது · AI Intelligence = ICT ENTRY CONFIRMED · Mannan AI = TAKE · Chart Room = 15 methods TAKE · Patterns = JACKPOT · Sector Radar = strike pick, CE/PE வேகம் எதிராக இல்லை · Momentum = premium 1D+3D ஏறுது, 2X இல்லை, lot ≤ ₹20k) · ஒரு module-க்கு ஒரு நாள் max 8 · History P/L-ல் அதே பெயரில் box · win % = நடந்தது, promise இல்லை.</div></div>`; }
+const MODTAB={fa:"fnoadv",ki:"intel",agent:"mannan",cr:"chart",pat:"pat",radar:"radar",momentum:"mom"};
+const MODHOW={fnoadv:"F&O Advanced plan trigger LIVE-ஆ தாண்டியதும் நானே தேர்ந்தெடுத்தது",intel:"ICT ENTRY CONFIRMED வந்ததும் நானே தேர்ந்தெடுத்தது",
+  mannan:"Mannan AI TAKE verdict வந்ததும் நானே தேர்ந்தெடுத்தது",chart:"15 methods TAKE வந்ததும் நானே தேர்ந்தெடுத்தது",pat:"Pattern JACKPOT (5-min / 15-min) வந்ததும் நானே தேர்ந்தெடுத்தது",
+  radar:"Sector strike pick + CE/PE வேகம் ஒத்துப்போனதும் நானே தேர்ந்தெடுத்தது",mom:"premium 1D + 3D ஏறுது, 2X இல்லை, lot ≤ ₹20k — நானே தேர்ந்தெடுத்தது"};
+function modCurTab(){ const b=document.querySelector('#tabs [role=tab][aria-selected="true"]'); return b?b.dataset.p:null; }
+function modRender(){ const el=$("modAuto"); if(!el) return; const tab=modCurTab(), key=MODTAB[tab];
+  if(!key||!MODV){ el.innerHTML=""; return; }
+  const M=(MODV.modules||[]).find(m=>m.key===key); if(!M){ el.innerHTML=""; return; }
+  MODROWS=[]; const T=M.today||[], S=M.st_today, A=M.st_all;
+  const cur=T.find(x=>x.status==="OPEN"||x.status==="T1 HIT")||T[0];
+  let big="";
+  if(cur){ const up=cur.side==="CE", pl=cur.pnl||0, i=MODROWS.push(cur)-1, op=cur.status==="OPEN"||cur.status==="T1 HIT";
+    big=`<div style="margin:8px 0;padding:10px 12px;border-radius:12px;border:3px solid ${up?"#22c55e":"#ef4444"}">
+      <div style="font-size:19px;font-weight:900" class="${up?"up":"dn"}">${up?"▲":"▼"} BUY ${esc(cur.contract||(cur.symbol+" "+n2(cur.strike)+" "+cur.side))} @ ₹${n2(cur.entry)} ${cur.tag?`<span style="color:#fde047;font-size:14px">${esc(cur.tag)}</span>`:""}</div>
+      <div style="font-size:15px;font-weight:700;margin-top:3px">இப்போ ₹${n2(cur.ltp)} · P&L <span class="${pl>=0?"up":"dn"}">${pl>=0?"+":"−"}₹${n2(Math.abs(pl))}</span> · SL <span class="dn">₹${n2(cur.sl)}</span> · T1 <span class="up">₹${n2((cur.targets||[])[0])}</span>${(cur.targets||[])[1]?` · T2 <span class="up">₹${n2(cur.targets[1])}</span>`:""} · lot ${cur.lot||"–"} · ${modSt(cur)}</div>
+      <div class="hint" style="margin-top:3px">ஏன்: ${esc(cur.why||"")} · ${esc(cur.time)}</div>
+      ${op&&cur.token?`<button class="pickbtn pp" style="margin-top:6px" onclick="modPaper(${i})">📝 Paper</button>`:""}</div>`; }
+  el.innerHTML=`<div style="margin:8px 0;padding:9px 12px;border-radius:14px;border:3px solid #facc15;background:rgba(250,204,21,.05)">
+   <b style="font-size:17px;color:#fde047">🤖 ${esc(M.name)} AUTO CALL — ${esc(MODHOW[key]||"")}</b>
+   <div class="hint">ஒரு module-க்கு ஒரு நாள் max 8 · premium SL / T1 / T2 · T1 → SL cost · 15:20 (MCX 23:25) exit · paper · 1 lot · ${esc(MODV.time||"")}</div>
+   ${big||`<div class="hint" style="margin:8px 0;font-size:13.5px">இன்று இந்த module-ல் auto call இன்னும் இல்லை — setup வந்ததும் இங்கே வரும் (NSE 09:20–14:45 · MCX இரவு வரை).</div>`}
+   <div style="font-size:15px;font-weight:800;margin-top:4px">இன்று: ${S.n} calls · ${S.closed} closed · ${S.wins||0} win · net <span class="${S.net>=0?"up":"dn"}">₹${n2(S.net)}</span> <small class="hint">· 📜 மொத்தம் ${A.n} calls${A.win!=null?` · win ${A.win}%`:""} · <span class="${A.net>=0?"up":"dn"}">₹${n2(A.net)}</span></small></div>
+   ${T.length?modTbl(T):""}</div>`; }
+document.addEventListener("click",e=>{ if(e.target.closest&&e.target.closest("#tabs [role=tab]")) setTimeout(modRender,30); });
 async function modLoad(){ try{ const r=await fetch("/api/modcalls",{cache:"no-store"}); const j=await r.json(); if(j&&j.ok){ MODV=j; modRender(); } }catch(e){} }
 setTimeout(modLoad,1500); setInterval(modLoad,20000);
 function newsCallPaper(i){ const x=NWC[i]; if(!x||!x.token) return; paperGo({symbol:x.symbol,side:x.side,strike:x.strike,expiry:x.expiry,contract:x.contract,token:x.token,exch:x.exch||"NFO",lot:x.lot,ltp:x.ltp,sl:x.sl,from_src:"📰 News Intelligence",src_modules:["📰 News Intelligence"]}); }
@@ -7420,7 +7432,7 @@ function crHTML(s){
 }
 /* ⚡ V12 LIVE TICKER — /api/ticks (server 2 sec Angel quote) → page 2 sec-க்கு ஒருமுறை update + green/red flash */
 let TICKS={}, TICKT="", APPV_SRV=null;
-const APPV="v269";
+const APPV="v270";
 function tkId(n){ return "tk-"+String(n).replace(/[^A-Za-z0-9]/g,""); }
 function idxTicker(s){
   const el=$("idxTicker"); if(!el) return;
