@@ -944,7 +944,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v271"
+APP_VERSION = "v272"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -2347,9 +2347,10 @@ def holding_track(t):
             continue
         hi, lo = max(hi or px, px), min(lo or px, px)
         up = c["side"] == "CE"
-        sl = c["close"] if c.get("status") in ("T1 HIT", "T2 HIT") else c["ul_sl"]
+        sl = c["ul_t1"] if c.get("status") == "T2 HIT" else c["close"] if c.get("status") == "T1 HIT" else c["ul_sl"]   # v272 trail: T1 → cost · T2 → T1
         if (up and lo <= sl) or (not up and hi >= sl):
-            c.update(status="SL HIT" if c["status"] == "OPEN" else "EXIT AT COST", result=-1.0 if c["status"] == "OPEN" else 0.0)
+            c.update(status={"OPEN": "SL HIT", "T1 HIT": "EXIT AT COST", "T2 HIT": "EXIT AT T1 ✓"}[c["status"]],
+                     result={"OPEN": -1.0, "T1 HIT": 0.0, "T2 HIT": 1.0}[c["status"]])
         elif (up and hi >= c["ul_t3"]) or (not up and lo <= c["ul_t3"]):
             c.update(status="T3 DONE", result=3.0)
         elif (up and hi >= c["ul_t2"]) or (not up and lo <= c["ul_t2"]):
@@ -2750,6 +2751,66 @@ def _mg_mannan():
     return out
 
 
+def _mg_cc():
+    """🏛 Command Center: 200-strategy library LIVE-rule calls + KRT Top-10 calls that are still at their entry."""
+    out = []
+    for x in LIB.get("calls") or []:
+        P = x.get("plan") or {}
+        if x.get("status") != "OPEN" or not x.get("token") or not P.get("entry") or not P.get("sl"):
+            continue
+        l_ = float(x.get("ltp") or P["entry"])
+        if not (-3 <= (l_ - P["entry"]) / P["entry"] * 100 <= 5):
+            continue
+        out.append({"symbol": x.get("sym"), "side": x.get("side"), "strike": x.get("strike"), "expiry": x.get("expiry"), "contract": x.get("contract"),
+                    "token": x["token"], "exch": x.get("exch"), "lot": x.get("lot"), "entry": l_, "sl": P["sl"], "targets": P.get("targets") or [],
+                    "why": f"200-strategy library · {x.get('name') or x.get('rule') or x.get('k') or ''} · LIVE rule", "tag": "🚀 BREAKOUT" if "Breakout" in str(x.get("name")) else ""})
+    return out
+
+
+def _mg_jv():
+    """🤖 JARVIS: scored setups with validator APPROVE (or score ≥ 75) still inside the entry zone."""
+    out = []
+    try:
+        from krt import jarvis as JV
+        rows = JV.STATE.get("top") or []
+    except Exception:
+        rows = []
+    for r in rows:
+        P = r.get("plan") or {}
+        ok_ = ((r.get("val") or {}).get("decision") == "APPROVE") or (r.get("score") or 0) >= 75
+        if not ok_ or not r.get("token") or not r.get("ltp") or not P.get("entry") or not P.get("sl"):
+            continue
+        z = P.get("zone") or [P["entry"] * .97, P["entry"] * 1.05]
+        if not (z[0] <= float(r["ltp"]) <= z[1]):
+            continue
+        out.append({"symbol": r["symbol"], "side": r.get("side"), "strike": r.get("strike"), "expiry": r.get("expiry"), "contract": r.get("contract"),
+                    "token": r["token"], "exch": r.get("exch"), "lot": r.get("lot"), "entry": r["ltp"], "sl": P["sl"],
+                    "targets": [t.get("prem") for t in (P.get("targets") or []) if t.get("prem")][:3], "score": r.get("score"),
+                    "why": f"JARVIS {r.get('score')}/100 {r.get('rating') or ''} · {(r.get('val') or {}).get('decision') or ''} · {r.get('module') or ''}",
+                    "tag": "🎰 JACKPOT" if (r.get("score") or 0) >= 85 else ""})
+    return out
+
+
+def _mod_hold_extra():
+    """📦 Holding keeps its own 1–4-week call book (daily candles) — shown in the same AUTO CALL box, not recorded twice."""
+    out = []
+    for c in HD.get("calls") or []:
+        o = c.get("opt") or {}
+        e_, s_ = o.get("entry") or o.get("ltp"), o.get("sl")
+        if not e_:
+            continue
+        T = o.get("targets") or [o.get(k) for k in ("t1", "t2", "t3") if o.get(k)]
+        st_ = c.get("status") or "OPEN"
+        R_ = (float(e_) - float(s_ or 0)) * float(o.get("lot") or 1) if s_ else 0
+        out.append({"mod": "hold", "name": "📦 Holding", "date": c.get("date"), "time": str(c.get("called") or "")[-5:], "symbol": c.get("symbol"),
+                    "side": c.get("side"), "strike": o.get("strike"), "expiry": o.get("expiry"), "contract": o.get("contract"), "token": o.get("token"),
+                    "exch": o.get("exch") or "NFO", "lot": o.get("lot"), "entry": e_, "sl": s_, "sl0": s_, "targets": T, "ltp": e_,
+                    "status": st_ if st_ in ("OPEN", "T1 HIT", "T2 HIT") else st_, "pnl": round((c.get("result") or 0) * R_) if c.get("result") is not None else 0,
+                    "why": f"{c.get('name') or ''} · spot now {c.get('ul_now') or '–'} · day {c.get('days') or 0}/20 · P/L in R = {c.get('result') if c.get('result') is not None else 'open'}",
+                    "tag": "💰 JACKPOT" if c.get("jackpot") else ""})
+    return out
+
+
 def _mg_k65():
     out = []
     for x in K65.get("list") or []:
@@ -2783,7 +2844,7 @@ def _mg_radar():
     ④ stock itself ≥ 0.80 % that way, on the right side of VWAP, volume ≥ 1.2× when known ⑤ CE vs PE premium speed WON by the pick's side
     ⑥ setup score ≥ 70 (same score as the 🔥 card) ⑦ 1 lot ≤ ₹20,000 ⑧ premium SL ≥ 12 % (no 2–4 % noise SL). Max 4 a day · 2 open · 2 SL in a row → stop."""
     t = now_ist()
-    if not ("09:45" <= t.strftime("%H:%M") <= "14:30"):
+    if not ("09:45" <= t.strftime("%H:%M") <= "14:45"):
         return []
     R = sector_radar_state(wait=0) or {}
     sec = R.get("sectors") or []
@@ -2799,23 +2860,24 @@ def _mg_radar():
         S = of.get(c.get("sym")) or {}
         if not (o.get("token") and o.get("premium") and o.get("lot")):
             continue
-        if (mkt * dn) < -0.10 or (S.get("pct") or 0) * dn < 0.40:
+        if (mkt * dn) < -0.15 or (S.get("pct") or 0) * dn < 0.30:
             continue
         side_n = (S.get("vwap_up") or 0) if sd == "CE" else (S.get("n") or 0) - (S.get("vwap_up") or 0)
-        if S.get("n") and side_n / S["n"] < 0.60:
+        if S.get("n") and side_n / S["n"] < 0.55:
             continue
-        if (c.get("pct") or 0) * dn < 0.80 or c.get("above_vwap") != (sd == "CE") or (c.get("vr") and c["vr"] < 1.2):
+        if (c.get("pct") or 0) * dn < 0.60 or c.get("above_vwap") != (sd == "CE") or (c.get("vr") and c["vr"] < 1.0):
             continue
-        if B.get("win") != sd:
-            continue
+        if B.get("win") not in (sd, "EVEN", None):
+            continue                                     # opposite side's premium running faster → not this side
         cost = o["premium"] * o["lot"]
         if cost > 20000:
             continue
-        sc = 25 * min(1, abs(S.get("pct") or 0) / 1.5) + 15 * min(1, abs(c.get("pct") or 0) / 2) + (15 if c.get("kind") == "RETEST" else 8) + 17 + 10
+        sc = 25 * min(1, abs(S.get("pct") or 0) / 1.5) + 15 * min(1, abs(c.get("pct") or 0) / 2) + (15 if c.get("kind") == "RETEST" else 8) \
+            + (17 if B.get("win") == sd else 5) + 10
         d_ = dist.get((c.get("sym"), sd))
         sc += 15 if d_ is not None and d_ <= .5 else 8 if d_ is not None and d_ <= 1 else 0
         sc += 5 if (c.get("vr") or 0) >= 1.5 else 0
-        if sc < 70:
+        if sc < 65:
             continue
         prem = o["premium"]
         out.append({"symbol": c["sym"], "side": sd, "strike": o.get("strike"), "expiry": o.get("expiry"), "contract": o.get("contract"),
@@ -2825,7 +2887,7 @@ def _mg_radar():
                            f"{c['sym']} {c.get('pct', 0):+.2f}% · {sd} வேகம் ஜெயிக்குது" + (" · retest hold" if c.get("kind") == "RETEST" else ""),
                     "tag": "🎰 JACKPOT" if sc >= 85 else "🔥 GOOD"})
     out.sort(key=lambda x: -x["score"])
-    return out[:2]
+    return out[:3]
 
 
 def _mg_pat(budget):
@@ -2978,7 +3040,8 @@ def mod_tick():
         return
     budget = [4]                                            # max 4 new option-chain plans a pass (quote lane stays free)
     for mod, fn in (("mannan", lambda: _mg_mannan() + _mg_k65()), ("chart", _mg_chart), ("radar", _mg_radar), ("mom", _mg_mom),
-                    ("intel", lambda: _mg_intel(budget, day)), ("fnoadv", lambda: _mg_fnoadv(budget)), ("pat", lambda: _mg_pat(budget))):
+                    ("intel", lambda: _mg_intel(budget, day)), ("fnoadv", lambda: _mg_fnoadv(budget)), ("pat", lambda: _mg_pat(budget)),
+                    ("cc", _mg_cc), ("jv", _mg_jv)):
         if not nse and mod not in ("mannan", "chart"):
             continue
         try:
@@ -3029,7 +3092,7 @@ def _mod_news_extra():
 
 def mod_view():
     from krt import modcalls as MC
-    V = MC.view(_modbook(), str(now_ist().date()), _mod_pat_extra() + _mod_news_extra())
+    V = MC.view(_modbook(), str(now_ist().date()), _mod_pat_extra() + _mod_news_extra() + _mod_hold_extra())
     V.update(time=MODB.get("time"), err=MODB.get("err"))
     return V
 
@@ -12213,6 +12276,10 @@ def scheduler():
         from krt.fullscan import WARM
         if market_open(t) and t.minute % 5 == 1 and STATE["fslot"] != fslot and angel_configured():
             STATE["fslot"] = fslot
+            threading.Thread(target=do_full, daemon=True).start()
+        elif (market_open(t) and angel_configured() and not STATE["full_running"] and t.minute % 5 != 0 and STATE.get("full_last")
+              and (t - pd.Timestamp(STATE["full_last"])).total_seconds() > 330):
+            STATE["fslot"] = fslot                           # v272: a scan that ran past its 5-min slot → next one starts at once (no 5-min wait)
             threading.Thread(target=do_full, daemon=True).start()
         elif (market_open(t) and angel_configured() and not STATE["full_running"] and t.minute%5 != 0
               and WARM.due(FF.clock().normalize()) and not get_angel().paused("quote")):

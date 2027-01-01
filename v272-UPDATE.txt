@@ -1,0 +1,10 @@
+KRT Terminal v272 — 01-01-2027
+1. Trailing SL — எல்லா AUTO CALL-க்கும்: T1 hit → SL entry விலைக்கு · T2 hit → SL T1-க்கு · T3 → close. (Holding-லும்: T2 → SL T1.)
+2. Premium SL 12–30 % (index 10–25 %) band: Patterns / F&O Advanced-ல் daily-chart stop-ஆல் 50 % SL வந்தது (ICICIGI ₹52.5 → ₹26.25) → இனி max 30 %;
+   இன்று ஏற்கனவே open-ஆ இருக்கும் calls-க்கும் ஒரு முறை இந்த rule apply · T1/T2/T3 = 1.2R / 2R / 3R.
+3. Sector Radar: "max 4 · 2 SL → நிறுத்தம்" நீக்கம் — 09:45–14:45 நாள் முழுதும் calls வரும் (score 65+, CE/PE வேகம் எதிர் இல்லை).
+   எல்லா module-க்கும் max-open / SL-streak stop நீக்கம் (ஒரு நாள் max 15 calls).
+4. புது AUTO CALL boxes: 🏛 Command Center (200-strategy library LIVE calls) · 🤖 JARVIS (APPROVE / score 75+) · 📦 Holding (1–4 வாரம் calls).
+5. 🧠 Auto-learning: ஒவ்வொரு module-ம் கடந்த 10 நாள் closed calls-ஐ நேரம் + பக்கம் வாரியாக பார்க்கும்; 5+ calls, 20 %- win, நஷ்டம் → அந்த நேரம்+பக்கம் தவிர்க்கும் (காரணம் box-ல் "🧠 கற்றது").
+6. Deep scan: ஒரு scan 5 நிமிட slot-ஐ தாண்டி ஓடினால் அடுத்தது உடனே தொடங்கும் (5 நிமிடம் காத்திருக்காது).
+Upload: 15:31-க்கு பிறகு (NSE) · MCX calls-க்கு 23:55-க்கு பிறகு · அல்லது 09:00-க்கு முன்.

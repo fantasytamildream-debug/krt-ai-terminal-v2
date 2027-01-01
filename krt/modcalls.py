@@ -13,13 +13,16 @@ from __future__ import annotations
 MODULES = [
     ("fnoadv", "🚀 F&O Advanced"), ("intel", "🧠 KRT AI Intelligence"), ("mannan", "🤖 Mannan AI"), ("chart", "📈 Chart Room"),
     ("pat", "📐 Patterns"), ("radar", "📡 Sector Radar"), ("mom", "🚀 KRT Momentum"), ("news", "📰 News Intelligence"),
+    ("cc", "🏛 Command Center"), ("jv", "🤖 JARVIS"), ("hold", "📦 Holding"),
 ]
 NAME = dict(MODULES)
-CFG = dict(max_day=8, nse_from="09:20", nse_last="14:45", nse_exit="15:20", mcx_last="22:45", mcx_exit="23:25", keep_days=45,
-           max_open=3, stop_after_sl=3, start=None, min_sl_stock=0.12, min_sl_index=0.10, t1_r=1.2, t2_r=2.0)
+CFG = dict(max_day=15, nse_from="09:20", nse_last="14:45", nse_exit="15:20", mcx_last="22:45", mcx_exit="23:25", keep_days=45,
+           max_open=99, stop_after_sl=99, start=None, min_sl_stock=0.12, min_sl_index=0.10, max_sl_stock=0.30, max_sl_index=0.25,
+           t1_r=1.2, t2_r=2.0, t3_r=3.0, learn_n=5, learn_win=20)
 # v271 per-module limits (31-12 / 01-01 review: Sector Radar took 8 calls in 3 minutes at 09:20–09:23, all SL on a 2.5–4 % premium SL)
-LIMITS = {"radar": dict(max_day=4, max_open=2, stop_after_sl=2, start="09:45"), "pat": dict(max_day=5, max_open=2, start="09:45"),
-          "mom": dict(max_day=4, max_open=2, start="09:45"), "fnoadv": dict(max_day=5, start="09:30")}
+# v272: no "max 4 / stop after 2 SL" any more (01-01 feedback: calls must keep coming on time) — only the opening-range wait stays
+LIMITS = {"radar": dict(start="09:45"), "pat": dict(start="09:45"), "mom": dict(start="09:45"), "fnoadv": dict(start="09:30")}
+OPEN = ("OPEN", "T1 HIT", "T2 HIT")
 INDEXES = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY")
 
 
@@ -28,19 +31,55 @@ def _lim(mod, k):
 
 
 def noise_sl(r):
-    """premium SL never tighter than 12 % (stock) / 10 % (index) of entry — a 2–4 % option SL is hit by normal 5-min noise.
-    Targets keep at least 1.2 R / 2 R from the (new) risk. Returns a copy."""
+    """premium SL between 12–30 % (index 10–25 %) of entry: a 2–4 % SL is hit by 5-min noise, a 50 % SL (daily-chart stop) loses too much.
+    When the SL is moved, T1 / T2 / T3 = 1.2R / 2R / 3R from the new risk. Returns a copy."""
     e, s_ = float(r["entry"]), float(r["sl"])
-    mn = CFG["min_sl_index"] if str(r.get("symbol", "")).upper() in INDEXES else CFG["min_sl_stock"]
-    if (e - s_) / e >= mn:
-        return r
-    s2 = round(e * (1 - mn), 2)
+    ix = str(r.get("symbol", "")).upper() in INDEXES
+    mn, mx = (CFG["min_sl_index"], CFG["max_sl_index"]) if ix else (CFG["min_sl_stock"], CFG["max_sl_stock"])
+    f = (e - s_) / e
+    T = [float(t) for t in (r.get("targets") or []) if t and float(t) > e]
+    if mn <= f <= mx:
+        R = e - s_
+        if not T:
+            T = [e + CFG["t1_r"] * R]
+        if len(T) == 1:
+            T.append(max(e + CFG["t2_r"] * R, T[0] + 0.8 * R))
+        if len(T) == 2:
+            T.append(T[1] + (T[1] - T[0]))
+        return dict(r, targets=[round(t, 2) for t in sorted(T)[:3]])
+    s2 = round(e * (1 - (mn if f < mn else mx)), 2)
     R = e - s2
-    T = [float(t) for t in (r.get("targets") or []) if t]
-    t1 = max(T[0] if T else 0, e + CFG["t1_r"] * R)
-    t2 = max(T[1] if len(T) > 1 else 0, e + CFG["t2_r"] * R)
-    return dict(r, sl=s2, targets=[round(t1, 2), round(t2, 2)], why=(str(r.get("why") or "") + f" · SL ₹{s_:g}→₹{s2:g} (min {int(mn * 100)} %)")[:200])
-OPEN = ("OPEN", "T1 HIT")
+    T = [round(e + k * R, 2) for k in (CFG["t1_r"], CFG["t2_r"], CFG["t3_r"])]
+    return dict(r, sl=s2, targets=T, why=(str(r.get("why") or "") + f" · SL ₹{s_:g}→₹{s2:g} ({int((mn if f < mn else mx) * 100)} %)")[:220])
+
+
+def _bucket(x):
+    return f'{str(x.get("time") or "00")[:2]}h {x.get("side")}'
+
+
+def lessons(book, mod, day):
+    """🧠 auto-learning: closed calls of the last 10 days for this module, grouped by hour + side. A group with ≥ 5 calls and ≤ 20 % win
+    and a net loss is avoided next time (with the reason shown). Fresh data can bring it back."""
+    L = [x for x in book.get("list") or [] if x["mod"] == mod and x["status"] not in OPEN and x["date"] >= _days_back(day, 10)]
+    g = {}
+    for x in L:
+        b = g.setdefault(_bucket(x), [0, 0, 0])
+        b[0] += 1
+        b[1] += (x.get("pnl") or 0) > 0
+        b[2] += x.get("pnl") or 0
+    out = {}
+    for k, (n, w, net) in g.items():
+        if n >= CFG["learn_n"] and w * 100 / n <= CFG["learn_win"] and net < 0:
+            out[k] = f"{k}: {n} calls · win {round(w * 100 / n)}% · ₹{net:,.0f} → இந்த நேரம் + பக்கம் தவிர்க்கிறேன்"
+    return out
+
+
+def _days_back(day, n):
+    import datetime as _dt
+    try:
+        return str(_dt.date.fromisoformat(day) - _dt.timedelta(days=n))
+    except Exception:
+        return "0000"
 
 
 def _ok_row(r):
@@ -66,8 +105,11 @@ def record(book, mod, rows, day, hm):
     if streak >= _lim(mod, "stop_after_sl") or (st_ and hm < st_):
         return 0                                     # 2–3 SL in a row → that module rests for the day · no entry in the opening noise
     new = 0
+    bad = lessons(book, mod, day)
     for r in rows or []:
         if n_day >= _lim(mod, "max_day") or n_open >= _lim(mod, "max_open") or not _ok_row(r):
+            continue
+        if _bucket({"time": hm, "side": r.get("side")}) in bad:
             continue
         r = noise_sl(r)
         k = (mod, str(r["symbol"]).upper(), r["side"])
@@ -104,17 +146,26 @@ def track(book, quotes, day, hm):
             x["status"], x["exit_time"] = "TIME EXIT", "EOD"
             ch += 1
             continue
+        if x["status"] == "OPEN" and not x.get("v272"):        # v272: calls opened with a 50 % (daily-chart) SL get the 12–30 % rule once
+            x["v272"] = True
+            y = noise_sl({"symbol": x["symbol"], "entry": x["entry"], "sl": x["sl0"], "targets": x.get("targets"), "why": x.get("why")})
+            x.update(sl=y["sl"], sl0=y["sl"], targets=y["targets"], why=y.get("why") or x.get("why"))
         p = quotes.get(str(x["token"]))
         if p:
             x["ltp"] = round(float(p), 2)
             x["high"] = max(x.get("high") or 0, x["ltp"])
         T = x.get("targets") or []
+        if len(T) == 2:
+            T = T + [round(T[1] + (T[1] - T[0]), 2)]
         px = x["ltp"]
-        if px <= x["sl"]:
-            x["status"] = "SL HIT" if x["status"] == "OPEN" else "T1 → COST"
+        if px <= x["sl"]:                                     # trail: T1 → SL = entry · T2 → SL = T1 · T3 → close
+            x["status"] = {"OPEN": "SL HIT", "T1 HIT": "T1 → COST", "T2 HIT": "T2 → T1 SL ✓"}.get(x["status"], "SL HIT")
             x["exit_time"] = hm
-        elif len(T) > 1 and px >= T[1]:
-            x["status"], x["exit_time"] = "T2 HIT ✓", hm
+            x["ltp"] = max(px, x["sl"]) if x["status"] != "SL HIT" else px
+        elif len(T) > 2 and px >= T[2]:
+            x["status"], x["exit_time"] = "T3 HIT ✓", hm
+        elif len(T) > 1 and px >= T[1] and x["status"] in ("OPEN", "T1 HIT"):
+            x["status"], x["sl"] = "T2 HIT", T[0]
         elif T and px >= T[0] and x["status"] == "OPEN":
             x["status"], x["sl"] = "T1 HIT", x["entry"]
         elif hm >= (CFG["mcx_exit"] if mcx else CFG["nse_exit"]):
@@ -145,6 +196,8 @@ def view(book, day, extra=None):
         out.append({"key": key, "name": name, "today": T, "st_today": _stats(T), "st_all": _stats(M)})
     allT = [x for x in L if x["date"] == day]
     top = sorted([x for x in allT if x.get("tag")], key=lambda x: (x["status"] not in OPEN, x["time"]))[:10]
+    for m in out:
+        m["lessons"] = list(lessons({"list": [x for x in L if x.get("mod") == m["key"]]}, m["key"], day).values())
     return {"modules": out, "top": top, "today": _stats(allT), "all": _stats(L)}
 
 
