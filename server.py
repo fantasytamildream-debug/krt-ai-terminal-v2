@@ -944,7 +944,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v270"
+APP_VERSION = "v271"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -2750,33 +2750,125 @@ def _mg_mannan():
     return out
 
 
+def _mg_k65():
+    out = []
+    for x in K65.get("list") or []:
+        if x.get("take") and x.get("status") == "OPEN" and x.get("token") and x.get("ltp") and x.get("opt_sl"):
+            out.append({"symbol": x["symbol"], "side": x["side"], "strike": x.get("strike"), "expiry": x.get("expiry"), "contract": x.get("contract"),
+                        "token": x["token"], "exch": x.get("exch"), "lot": x.get("lot"), "entry": x["ltp"], "sl": x["opt_sl"],
+                        "targets": [x.get("opt_target")] if x.get("opt_target") else [], "why": f"📘 KRT65 #{x.get('sid')} {x.get('name')} · TAKE",
+                        "tag": "🎰 JACKPOT" if "Failed Opening" in str(x.get("name")) else ""})
+    return out
+
+
 def _mg_chart():
     from krt import chartroom as CR
     out = []
     for r in CR.STATE.get("calls_table") or []:
-        if r.get("verdict") == "TAKE" and r.get("token") and r.get("ltp") and r.get("status") in ("OPEN", None):
+        e_, l_ = float(r.get("entry") or 0), float(r.get("ltp") or 0)
+        ok_ = r.get("verdict") == "TAKE" or ((r.get("mscore") or 0) >= 60 and r.get("verdict") != "AVOID")   # v271: 15 methods score 60+ and chart not against
+        if ok_ and r.get("token") and l_ and e_ and -3 <= (l_ - e_) / e_ * 100 <= 5 and not r.get("hits") and r.get("status") in ("OPEN", None) \
+                and ((r.get("now") or {}).get("k") not in ("LATE", "SKIP", "DONE")):
             out.append({"symbol": r["symbol"], "side": r["side"], "strike": r.get("strike"), "expiry": r.get("expiry"), "contract": r.get("contract"),
                         "token": r["token"], "exch": r.get("exch"), "lot": r.get("lot"), "entry": r["ltp"], "sl": r.get("sl"),
-                        "targets": r.get("targets"), "why": f"15 methods TAKE ({r.get('mscore')}) · {r.get('source_label') or r.get('source') or ''}",
+                        "targets": r.get("targets"), "why": f"15 methods {r.get('verdict') or ''} score {r.get('mscore')} · {r.get('source_label') or r.get('source') or ''}",
                         "tag": "🚀 BREAKOUT" if (r.get("mscore") or 0) >= 70 else ""})
     return out
 
 
 def _mg_radar():
-    out = []
+    """v271 Sector Radar AUTO CALL — rebuilt after 01-01 (8 calls 09:20–09:23, all SL, −₹13,036). Every check must pass:
+    ① 09:45–14:30 only (no opening-range noise) ② market side: average of all sectors agrees (CE needs ≥ −0.10 %, PE ≤ +0.10 %)
+    ③ the stock's OWN sector moves the same way ≥ 0.40 % with ≥ 60 % of its stocks on that side of VWAP
+    ④ stock itself ≥ 0.80 % that way, on the right side of VWAP, volume ≥ 1.2× when known ⑤ CE vs PE premium speed WON by the pick's side
+    ⑥ setup score ≥ 70 (same score as the 🔥 card) ⑦ 1 lot ≤ ₹20,000 ⑧ premium SL ≥ 12 % (no 2–4 % noise SL). Max 4 a day · 2 open · 2 SL in a row → stop."""
+    t = now_ist()
+    if not ("09:45" <= t.strftime("%H:%M") <= "14:30"):
+        return []
     R = sector_radar_state(wait=0) or {}
+    sec = R.get("sectors") or []
+    if not sec:
+        return []
+    mkt = sum(x.get("pct") or 0 for x in sec) / len(sec)
+    of = {m["sym"]: S for S in sec for m in (S.get("members") or [])}
+    dist = {(x.get("sym"), x.get("side")): x.get("dist") for x in (R.get("distance") or [])}
+    out = []
     for c in ((R.get("picks") or {}).get("rows") or []):
-        o = c.get("opt") or {}
-        B = c.get("battle") or {}
-        if not (o.get("token") and o.get("premium") and o.get("p_sl")):
+        o, B, sd = c.get("opt") or {}, c.get("battle") or {}, c.get("side")
+        dn = 1 if sd == "CE" else -1
+        S = of.get(c.get("sym")) or {}
+        if not (o.get("token") and o.get("premium") and o.get("lot")):
             continue
-        hot = c.get("kind") == "RETEST" and B.get("win") == c.get("side")
-        if B.get("win") not in (None, "EVEN", c.get("side")):
-            continue                                         # CE vs PE speed against the pick → not today's setup
-        out.append({"symbol": c["sym"], "side": c["side"], "strike": o.get("strike"), "expiry": o.get("expiry"), "contract": o.get("contract"),
-                    "token": o["token"], "exch": o.get("exch"), "lot": o.get("lot"), "entry": o["premium"], "sl": o["p_sl"],
-                    "targets": o.get("p_t") or o.get("p_targets") or [], "why": str(c.get("why") or "")[:120],
-                    "tag": "🎰 JACKPOT" if hot else "🔁 RETEST" if c.get("kind") == "RETEST" else ""})
+        if (mkt * dn) < -0.10 or (S.get("pct") or 0) * dn < 0.40:
+            continue
+        side_n = (S.get("vwap_up") or 0) if sd == "CE" else (S.get("n") or 0) - (S.get("vwap_up") or 0)
+        if S.get("n") and side_n / S["n"] < 0.60:
+            continue
+        if (c.get("pct") or 0) * dn < 0.80 or c.get("above_vwap") != (sd == "CE") or (c.get("vr") and c["vr"] < 1.2):
+            continue
+        if B.get("win") != sd:
+            continue
+        cost = o["premium"] * o["lot"]
+        if cost > 20000:
+            continue
+        sc = 25 * min(1, abs(S.get("pct") or 0) / 1.5) + 15 * min(1, abs(c.get("pct") or 0) / 2) + (15 if c.get("kind") == "RETEST" else 8) + 17 + 10
+        d_ = dist.get((c.get("sym"), sd))
+        sc += 15 if d_ is not None and d_ <= .5 else 8 if d_ is not None and d_ <= 1 else 0
+        sc += 5 if (c.get("vr") or 0) >= 1.5 else 0
+        if sc < 70:
+            continue
+        prem = o["premium"]
+        out.append({"symbol": c["sym"], "side": sd, "strike": o.get("strike"), "expiry": o.get("expiry"), "contract": o.get("contract"),
+                    "token": o["token"], "exch": o.get("exch"), "lot": o.get("lot"), "entry": prem, "sl": min(o.get("p_sl") or prem, prem * 0.88),
+                    "targets": [], "score": round(sc),
+                    "why": f"score {round(sc)} · market {mkt:+.2f}% · {S.get('sector')} {S.get('pct', 0):+.2f}% ({side_n}/{S.get('n')} VWAP) · "
+                           f"{c['sym']} {c.get('pct', 0):+.2f}% · {sd} வேகம் ஜெயிக்குது" + (" · retest hold" if c.get("kind") == "RETEST" else ""),
+                    "tag": "🎰 JACKPOT" if sc >= 85 else "🔥 GOOD"})
+    out.sort(key=lambda x: -x["score"])
+    return out[:2]
+
+
+def _mg_pat(budget):
+    """v271 📐 Patterns AUTO CALL — a daily pattern (or CONFLUENCE BUY CE / PE) whose level the LIVE price crosses today:
+    FORMING / BREAKOUT pattern with score ≥ 65 · spot 0–1.2 % beyond the level (fresh, not extended) · 09:45–14:30 ·
+    option strike from the pattern stop / target (Patterns trade-plan engine)."""
+    t = now_ist()
+    if not ("09:45" <= t.strftime("%H:%M") <= "14:30") or budget[0] <= 0:
+        return []
+    spots = mom_spots()
+    cand = []
+    for it in PT.get("list") or []:
+        sy = it.get("sym")
+        px = spots.get(sy)
+        if not px:
+            continue
+        for p in (it.get("all") or [])[:4]:
+            if p.get("status") not in ("FORMING", "BREAKOUT") or (p.get("score") or 0) < 65:
+                continue
+            lv, P = float(p.get("level") or 0), p.get("plan") or {}
+            dn = 1 if p.get("side") == "CE" else -1
+            mv = (px - lv) / lv * 100 * dn if lv else -1
+            if 0 <= mv <= 1.2 and P.get("stop") and P.get("target"):
+                cand.append((p.get("score"), sy, p.get("side"), px, P["stop"], P["target"], f"{p.get('name')} level ₹{lv:g} LIVE உடைந்தது ({mv:+.1f}%) · score {p.get('score')}", "🚀 BREAKOUT" if dn > 0 else "🔻 BREAKDOWN"))
+    for r in CXS.get("list") or []:
+        px = spots.get(r.get("symbol"))
+        if not px or not str(r.get("status", "")).startswith("BUY") or (r.get("score") or 0) < 85 or not r.get("targets"):
+            continue
+        sd = "CE" if r.get("side") in ("CE", "BUY", "BULL") else "PE"
+        dn = 1 if sd == "CE" else -1
+        mv = (px - float(r["entry"])) / float(r["entry"]) * 100 * dn
+        if -0.3 <= mv <= 1.0 and (px - float(r["sl"])) * dn > 0:
+            cand.append((r["score"], r["symbol"], sd, px, r["sl"], r["targets"][0], f"CONFLUENCE {' + '.join((r.get('combos') or [])[:2])} · score {r['score']}", "🎰 JACKPOT" if r["score"] >= 95 else "🔥 CONFLUENCE"))
+    cand.sort(key=lambda x: -x[0])
+    out, seen = [], set()
+    for sc, sy, sd, px, st_, tg, why, tag in cand:
+        if (sy, sd) in seen or budget[0] <= 0:
+            continue
+        seen.add((sy, sd))
+        pl = _mod_plan(sy, sd, px, st_, tg)
+        budget[0] -= 1
+        if pl:
+            out.append(dict(pl, symbol=sy, side=sd, why=why, tag=tag, score=sc))
     return out
 
 
@@ -2884,9 +2976,9 @@ def mod_tick():
         mcx = False
     if not nse and not mcx:
         return
-    budget = [3]                                            # max 3 new option-chain plans a pass (quote lane stays free)
-    for mod, fn in (("mannan", _mg_mannan), ("chart", _mg_chart), ("radar", _mg_radar), ("mom", _mg_mom),
-                    ("fnoadv", lambda: _mg_fnoadv(budget)), ("intel", lambda: _mg_intel(budget, day))):
+    budget = [4]                                            # max 4 new option-chain plans a pass (quote lane stays free)
+    for mod, fn in (("mannan", lambda: _mg_mannan() + _mg_k65()), ("chart", _mg_chart), ("radar", _mg_radar), ("mom", _mg_mom),
+                    ("intel", lambda: _mg_intel(budget, day)), ("fnoadv", lambda: _mg_fnoadv(budget)), ("pat", lambda: _mg_pat(budget))):
         if not nse and mod not in ("mannan", "chart"):
             continue
         try:
@@ -2923,16 +3015,28 @@ def mod_loop():
         time.sleep(60)
 
 
+def _mod_news_extra():
+    from krt.calls import STORE as _S
+    day = str(now_ist().date())
+    L = [x for x in (_S.load().get("news_calls") or []) if x.get("date") != day] + list(NEWSC.get("list") or [] if NEWSC.get("day") == day else [])
+    return [{"mod": "news", "name": "📰 News Intelligence", "date": x.get("date"), "time": x.get("time"), "symbol": x.get("symbol"), "side": x.get("side"),
+             "strike": x.get("strike"), "expiry": x.get("expiry"), "contract": x.get("contract"), "token": x.get("token"), "exch": x.get("exch"),
+             "lot": x.get("lot"), "entry": x.get("entry"), "sl": x.get("sl"), "sl0": x.get("sl"), "targets": x.get("targets") or [],
+             "ltp": x.get("ltp"), "status": x.get("status") if x.get("status") in ("OPEN", "T1 HIT") else (x.get("status") or "OPEN"),
+             "pnl": x.get("pnl") or 0, "why": f"{x.get('tag') or ''} · {x.get('n')}/5 · {str(x.get('head') or '')[:80]}",
+             "tag": "🎰 BEST" if x.get("best") else "", "exit_time": x.get("exit_time")} for x in L if x.get("entry")]
+
+
 def mod_view():
     from krt import modcalls as MC
-    V = MC.view(_modbook(), str(now_ist().date()), _mod_pat_extra())
+    V = MC.view(_modbook(), str(now_ist().date()), _mod_pat_extra() + _mod_news_extra())
     V.update(time=MODB.get("time"), err=MODB.get("err"))
     return V
 
 
 def mod_rows():
     from krt import modcalls as MC
-    return MC.book_rows(_modbook(), _mod_pat_extra())
+    return MC.book_rows(_modbook(), _mod_pat_extra())          # 📰 news calls already have their own History P/L box
 
 
 def news_calls_rows():

@@ -12,10 +12,34 @@ from __future__ import annotations
 
 MODULES = [
     ("fnoadv", "🚀 F&O Advanced"), ("intel", "🧠 KRT AI Intelligence"), ("mannan", "🤖 Mannan AI"), ("chart", "📈 Chart Room"),
-    ("pat", "📐 Patterns"), ("radar", "📡 Sector Radar"), ("mom", "🚀 KRT Momentum"),
+    ("pat", "📐 Patterns"), ("radar", "📡 Sector Radar"), ("mom", "🚀 KRT Momentum"), ("news", "📰 News Intelligence"),
 ]
 NAME = dict(MODULES)
-CFG = dict(max_day=8, nse_from="09:20", nse_last="14:45", nse_exit="15:20", mcx_last="22:45", mcx_exit="23:25", keep_days=45)
+CFG = dict(max_day=8, nse_from="09:20", nse_last="14:45", nse_exit="15:20", mcx_last="22:45", mcx_exit="23:25", keep_days=45,
+           max_open=3, stop_after_sl=3, start=None, min_sl_stock=0.12, min_sl_index=0.10, t1_r=1.2, t2_r=2.0)
+# v271 per-module limits (31-12 / 01-01 review: Sector Radar took 8 calls in 3 minutes at 09:20–09:23, all SL on a 2.5–4 % premium SL)
+LIMITS = {"radar": dict(max_day=4, max_open=2, stop_after_sl=2, start="09:45"), "pat": dict(max_day=5, max_open=2, start="09:45"),
+          "mom": dict(max_day=4, max_open=2, start="09:45"), "fnoadv": dict(max_day=5, start="09:30")}
+INDEXES = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY")
+
+
+def _lim(mod, k):
+    return (LIMITS.get(mod) or {}).get(k, CFG.get(k))
+
+
+def noise_sl(r):
+    """premium SL never tighter than 12 % (stock) / 10 % (index) of entry — a 2–4 % option SL is hit by normal 5-min noise.
+    Targets keep at least 1.2 R / 2 R from the (new) risk. Returns a copy."""
+    e, s_ = float(r["entry"]), float(r["sl"])
+    mn = CFG["min_sl_index"] if str(r.get("symbol", "")).upper() in INDEXES else CFG["min_sl_stock"]
+    if (e - s_) / e >= mn:
+        return r
+    s2 = round(e * (1 - mn), 2)
+    R = e - s2
+    T = [float(t) for t in (r.get("targets") or []) if t]
+    t1 = max(T[0] if T else 0, e + CFG["t1_r"] * R)
+    t2 = max(T[1] if len(T) > 1 else 0, e + CFG["t2_r"] * R)
+    return dict(r, sl=s2, targets=[round(t1, 2), round(t2, 2)], why=(str(r.get("why") or "") + f" · SL ₹{s_:g}→₹{s2:g} (min {int(mn * 100)} %)")[:200])
 OPEN = ("OPEN", "T1 HIT")
 
 
@@ -32,11 +56,20 @@ def record(book, mod, rows, day, hm):
     Returns the number of new calls. Never more than CFG['max_day'] a module a day."""
     L = book.setdefault("list", [])
     have = {(x["mod"], x["symbol"], x["side"]) for x in L if x["date"] == day}
-    n_day = sum(1 for x in L if x["date"] == day and x["mod"] == mod)
+    mine = [x for x in L if x["date"] == day and x["mod"] == mod]
+    n_day = len(mine)
+    n_open = sum(1 for x in mine if x["status"] in OPEN)
+    streak = 0
+    for x in sorted([x for x in mine if x["status"] not in OPEN], key=lambda x: x.get("exit_time") or x["time"]):
+        streak = streak + 1 if str(x["status"]).startswith("SL") else 0
+    st_ = _lim(mod, "start")
+    if streak >= _lim(mod, "stop_after_sl") or (st_ and hm < st_):
+        return 0                                     # 2–3 SL in a row → that module rests for the day · no entry in the opening noise
     new = 0
     for r in rows or []:
-        if n_day >= CFG["max_day"] or not _ok_row(r):
+        if n_day >= _lim(mod, "max_day") or n_open >= _lim(mod, "max_open") or not _ok_row(r):
             continue
+        r = noise_sl(r)
         k = (mod, str(r["symbol"]).upper(), r["side"])
         if k in have:
             continue
@@ -55,6 +88,7 @@ def record(book, mod, rows, day, hm):
                   "tag": r.get("tag") or "", "score": r.get("score"), "high": round(float(r["entry"]), 2)})
         have.add(k)
         n_day += 1
+        n_open += 1
         new += 1
     return new
 

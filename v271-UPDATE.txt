@@ -1,0 +1,12 @@
+KRT Terminal v271 — 01-01-2027
+1. 📡 Sector Radar AUTO CALL — selection முழுசா புதுசு (01-01: 09:20–09:23-ல் 8 calls, எல்லாம் SL, −₹13,036):
+   09:45–14:30 மட்டும் · market (எல்லா sector சராசரி) அதே பக்கம் · stock-ன் சொந்த sector ≥ 0.40 % + 60 %+ stocks VWAP அதே பக்கம் ·
+   stock ≥ 0.80 % + VWAP சரியான பக்கம் + volume ≥ 1.2× · CE vs PE வேகம் pick பக்கம் ஜெயிக்கணும் · score ≥ 70 · 1 lot ≤ ₹20k ·
+   ஒரு நாள் max 4 · ஒரே நேரம் max 2 open · 2 SL தொடர்ந்தா அன்று நிறுத்தம்.
+2. எல்லா AUTO CALL-க்கும்: premium SL குறைந்தது 12 % (index 10 %) — 2–4 % SL noise-ல் அடிபட்டது; T1 ≥ 1.2R, T2 ≥ 2R · 3 SL தொடர்ந்தா module நிறுத்தம்.
+3. 📐 Patterns AUTO CALL: daily pattern (score 65+) level-ஐ LIVE price இன்று உடைத்தால் (0–1.2 %, fresh) BREAKOUT / BREAKDOWN call; CONFLUENCE BUY CE/PE (score 85+) entry zone-ல் வந்தால் call.
+4. 🤖 Mannan AI AUTO CALL: Mannan TAKE + 📘 KRT65 TAKE signals.
+5. 📈 Chart Room AUTO CALL: 15 methods score 60+ & chart எதிர் இல்லை & entry −3 %…+5 % (TAKE மட்டும் காத்திருந்தது → வரவே இல்லை).
+6. 📰 News Intelligence-க்கும் AUTO CALL box (news calls book).
+7. Table சுருக்கம்: நேரம் · Call · P/L முதலில் · LTP · Entry · SL · T1/T2 · நிலை; பெரிய card-ல் P/L வலது பக்கம் பெரிதாக.
+Upload: 15:31-க்கு பிறகு அல்லது 23:55-க்கு பிறகு (MCX) / 09:00-க்கு முன் மட்டும்.
