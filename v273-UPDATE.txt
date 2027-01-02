@@ -1,0 +1,12 @@
+KRT Terminal v273 — 02-01-2027
+1. 🗓 "2027 Setups" — புது tab (tabs வரிசையில் முதலில்), அதன் மேல் "🗓 2027 Setups AUTO CALL" box:
+   • "KRT | 21 Strategy Tests" sheet-ன் 21 setups முழுதும் (Index I01 I02 I06 I07 I10 I11 I12 I31 I32 · Stock S01 S02 S04 S05 S06 S10 ·
+     MCX M01 M03 Gold · M18 Crude · M25 M26 Natural Gas · M33 Copper) — base + Check + Skip + V2 tag, sheet rules அப்படியே
+     (5-min close · 11:00–14:30, MCX 17:00–22:00 · PDH first green break / first PDL red breakdown · 60m ±0.25 % · >0.5 ATR → skip ·
+      stop 6-bar / 0.8 ATR · R = min(0.45E, max(0.08E, 0.5D)) · T 1.5R/2R/3R · T1→entry · T2→T1 · T3 exit).
+   • Stock Options CE Buying Intraday plan: WATCHLIST (weekly SMA20 + RSI>60 + daily EMA200 + EMA20>EMA50) → READY (PDH அருகில்) →
+     CONFIRMED (15m PDH break + VWAP + EMA20 + RSI 60–75 + volume 1.8× + green body 65 %) → RETEST (3 × 5m-க்குள், 0.3 ATR) →
+     ENTRY (retest high break + NIFTY 15m EMA20 மேலே) · AVOID · stage board tab-ல்.
+   • உங்கள் rule: 1 lot risk ≤ ₹2,500 · lot cost ≤ ₹20,000 · daily stop இல்லை · calls எத்தனை வந்தாலும் வரும் (நாள் max 40).
+2. எல்லா AUTO CALL tables-லும் ஒவ்வொரு call-க்கும் 5m · 15m · 1h · 1D candle 🟢/🔴 badges.
+Upload: 15:31-க்கு பிறகு (NSE) · MCX calls-க்கு 23:55-க்கு பிறகு · அல்லது 09:00-க்கு முன்.

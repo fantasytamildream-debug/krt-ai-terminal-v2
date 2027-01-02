@@ -944,7 +944,7 @@ def power_loop():
             traceback.print_exc()
 
 
-APP_VERSION = "v272"
+APP_VERSION = "v273"
 from krt import fastfeed as FF
 from krt import pulse as PULSE
 EVC = {"t": 0, "d": None}
@@ -2811,6 +2811,145 @@ def _mod_hold_extra():
     return out
 
 
+Y27 = {"bars": {}, "stages": {}, "wl": {"day": None, "ok": {}}, "hits": [], "time": None, "err": None, "scanned": 0}
+
+
+def _daily_cached(sym):
+    """daily candles WITHOUT a new Angel fetch (session cache → 5-year pickle). Last row = yesterday during market hours."""
+    s_ = str(sym).upper()
+    hit = HIX["d"].get(s_)
+    if hit:
+        return hit[1]
+    fp = ROOT / "data" / "cache" / "h5y" / f"{re.sub(r'[^A-Z0-9&-]', '_', s_)}.pkl"
+    try:
+        if fp.exists():
+            df = pd.read_pickle(fp)
+            t = now_ist()
+            if len(df) and market_open(t) and pd.Timestamp(df.index[-1]).date() >= t.date():
+                df = df.iloc[:-1]
+            return df
+    except Exception:
+        pass
+    return None
+
+
+def _mg_y27(budget):
+    """🗓 2027 Setups: the 21 research setups (index · stock · MCX) + the Stock CE breakout-retest plan, on closed 5-min bars.
+    Candidates: 4 indices · GOLD / CRUDEOIL / NATURALGAS / COPPER · stocks nearest their PDH / PDL (≤ 0.6 %) · Stock-CE WATCHLIST names
+    that are READY (≤ 0.5 % under PDH). Max ~12 new candle fetches a pass (cache 4 min)."""
+    from krt import y2027 as Y, chartroom as CR
+    from krt.instruments import INDEX_SPOT, load as load_inst
+    t = now_ist()
+    day, hm = str(t.date()), t.strftime("%H:%M")
+    inst = load_inst(ROOT / "data" / "cache")
+    ag = get_angel()
+    spots = mom_spots()
+    nse = market_open(t)
+    cand = []
+    if nse:
+        cand += [(s_, INDEX_SPOT[s_]) for s_ in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")]
+    for m_ in ("GOLD", "CRUDEOIL", "NATURALGAS", "COPPER"):
+        f_ = (inst.get("mcx_fut") or {}).get(m_)
+        if f_:
+            cand.append((m_, ("MCX", f_[0])))
+    near, ready = [], []
+    if nse:
+        W = Y27["wl"]
+        if W["day"] != day:
+            W.update(day=day, ok={})
+        eq = inst.get("eq") or {}
+        for sy, px in spots.items():
+            if sy in Y.INDEX or sy not in eq:
+                continue
+            D = _daily_cached(sy)
+            if D is None or len(D) < 2:
+                continue
+            ph, pl = float(D["high"].iloc[-1]), float(D["low"].iloc[-1])
+            dist = min(abs(px - ph) / ph, abs(px - pl) / pl) * 100
+            if dist <= 0.6:
+                near.append((dist, sy))
+            if sy not in W["ok"]:
+                W["ok"][sy] = Y.watchlist_ok(D)[0]
+            if W["ok"][sy] and px >= ph * 0.995:
+                ready.append(sy)
+        near.sort()
+        for _, sy in near[:10]:
+            cand.append((sy, ("NSE", eq[sy])))
+        for sy in ready[:12]:
+            if sy not in [c_[0] for c_ in cand]:
+                cand.append((sy, ("NSE", eq[sy])))
+    Y27["scanned"] = len(cand)
+    out, fetches = [], [0]
+    n15 = True
+    try:
+        dn = CR.DFC.get("NIFTY")
+        if dn:
+            q15 = Y.resample(dn[1], "15min")
+            n15 = bool(len(q15) >= 21 and q15["close"].iloc[-1] > Y.ema(q15["close"], 20).iloc[-1])
+    except Exception:
+        pass
+    for sy, u in cand:
+        hit = CR.DFC.get(sy)
+        fresh = hit and (t - hit[0]).total_seconds() <= 240
+        if not fresh and fetches[0] >= 12:
+            continue
+        if not fresh:
+            fetches[0] += 1
+        d5 = CR.df_for(ag, u, sy, t)
+        if d5 is None or len(d5) < 30:
+            continue
+        last = str(d5.index[-1])
+        if Y27["bars"].get(sy) == last:
+            continue                                       # evaluated this bar already
+        Y27["bars"][sy] = last
+        D = _daily_cached(sy) if sy not in ("GOLD", "CRUDEOIL", "NATURALGAS", "COPPER") else None
+        matches = []
+        try:
+            matches = Y.evaluate(sy, d5, D)
+        except Exception as e:
+            Y27["err"] = f"{sy}: {e}"[:160]
+        if sy in ready or sy in Y27["stages"]:
+            try:
+                M = Y.stock_ce_stage(sy, D, d5, spots.get(sy), n15, day)
+                Y27["stages"][sy] = dict(M, time=hm, spot=spots.get(sy), sym=sy)
+                if M.get("stage") == "ENTRY" and not M.get("called"):
+                    M["called"] = True
+                    a_ = float(Y.atr(d5).iloc[-2])
+                    U = float(spots.get(sy) or d5["close"].iloc[-1])
+                    st_ = min(float(d5["low"].iloc[-6:].min()), U - 0.8 * a_)
+                    matches.append({"side": "CE", "ids": ["STOCK-CE"], "names": ["Stock CE breakout-retest"], "v2": [], "U": U, "stop": st_,
+                                    "D": abs(U - st_), "level": M.get("pdh"), "time": hm, "why": M.get("why"), "plan": True})
+            except Exception as e:
+                Y27["err"] = f"stage {sy}: {e}"[:160]
+        for m in matches:
+            Y27["hits"].insert(0, dict(m, symbol=sy, at=hm, date=day))
+            if budget[0] <= 0:
+                continue
+            pl = _mod_plan(sy, m["side"], m["U"], m["stop"], m["U"] + (1 if m["side"] == "CE" else -1) * 2 * m["D"])
+            budget[0] -= 1
+            if not pl:
+                continue
+            P = Y.premium_plan(pl["entry"], m["D"], pl.get("lot"))
+            if P["skip"]:
+                Y27["hits"][0]["skip"] = P["skip"]
+                continue
+            out.append(dict(pl, symbol=sy, side=m["side"], entry=P["entry"], sl=P["sl"], targets=P["targets"],
+                            why=f"{' + '.join(m['ids'])} · {', '.join(m['names'])} · {m['why']} · risk ₹{P['risk']:,}"
+                                + (f" · V2 ✓ {','.join(m['v2'])}" if m.get("v2") else ""),
+                            tag="📈 STOCK CE PLAN" if m.get("plan") else ("🧪 V2 ✓" if m.get("v2") else "🧪 2027")))
+    del Y27["hits"][60:]
+    Y27["time"] = t.strftime("%H:%M:%S")
+    return out
+
+
+def y27_view():
+    from krt import y2027 as Y
+    return {"ok": True, "time": Y27["time"], "err": Y27["err"], "scanned": Y27["scanned"],
+            "setups": [{"id": k, "side": v[0], "market": v[1], "name": v[2]} for k, v in Y.SETUPS.items()],
+            "stages": sorted(Y27["stages"].values(), key=lambda m: ["ENTRY", "RETEST", "CONFIRMED", "READY", "WATCHLIST", "AVOID", "—"].index(m.get("stage", "—")) if m.get("stage", "—") in ["ENTRY", "RETEST", "CONFIRMED", "READY", "WATCHLIST", "AVOID", "—"] else 9),
+            "hits": Y27["hits"][:30], "cfg": {k: v for k, v in Y.CFG.items() if k != "mcx_eve"}}
+
+
 def _mg_k65():
     out = []
     for x in K65.get("list") or []:
@@ -3038,11 +3177,11 @@ def mod_tick():
         mcx = False
     if not nse and not mcx:
         return
-    budget = [4]                                            # max 4 new option-chain plans a pass (quote lane stays free)
+    budget = [6]                                            # max 6 new option-chain plans a pass (quote lane stays free)
     for mod, fn in (("mannan", lambda: _mg_mannan() + _mg_k65()), ("chart", _mg_chart), ("radar", _mg_radar), ("mom", _mg_mom),
                     ("intel", lambda: _mg_intel(budget, day)), ("fnoadv", lambda: _mg_fnoadv(budget)), ("pat", lambda: _mg_pat(budget)),
-                    ("cc", _mg_cc), ("jv", _mg_jv)):
-        if not nse and mod not in ("mannan", "chart"):
+                    ("cc", _mg_cc), ("jv", _mg_jv), ("y27", lambda: _mg_y27(budget))):
+        if not nse and mod not in ("mannan", "chart", "y27"):
             continue
         try:
             MC.record(book, mod, fn(), day, hm)
@@ -3050,6 +3189,20 @@ def mod_tick():
             MODB["err"] = f"{mod}: {e}"[:160]
             traceback.print_exc()
     op = [x for x in book["list"] if x["status"] in MC.OPEN]
+    try:                                                  # v273: keep 5-min candles warm for open calls (timeframe colours) — max 4 fetches a pass
+        from krt import chartroom as CR
+        from krt.instruments import load as load_inst
+        inst_, n_ = load_inst(ROOT / "data" / "cache"), 0
+        for x in op:
+            h_ = CR.DFC.get(x["symbol"])
+            if h_ and (t - h_[0]).total_seconds() <= 300:
+                continue
+            u_ = CR._underlying(inst_, {"symbol": x["symbol"], "exch": x.get("exch")})
+            if u_ and n_ < 4:
+                n_ += 1
+                CR.df_for(get_angel(), u_, x["symbol"], t)
+    except Exception:
+        pass
     Q = {}
     for i in range(0, len(op), 50):
         for tk, q in (opt_quotes([(x.get("exch") or "NFO", x["token"]) for x in op[i:i + 50]]) or {}).items():
@@ -3093,6 +3246,20 @@ def _mod_news_extra():
 def mod_view():
     from krt import modcalls as MC
     V = MC.view(_modbook(), str(now_ist().date()), _mod_pat_extra() + _mod_news_extra() + _mod_hold_extra())
+    try:                                                  # v273: 5m · 15m · 1h · 1D candle colour for every call (cached candles, no new fetch here)
+        from krt import chartroom as CR, y2027 as Y
+        TF = {}
+        for m in V["modules"]:
+            for x in m["today"]:
+                sy = x.get("symbol")
+                if sy not in TF:
+                    h_ = CR.DFC.get(sy)
+                    TF[sy] = Y.tf_colors(h_[1]) if h_ else {}
+                x["tf"] = TF[sy]
+        for x in V.get("top") or []:
+            x["tf"] = TF.get(x.get("symbol")) or {}
+    except Exception:
+        traceback.print_exc()
     V.update(time=MODB.get("time"), err=MODB.get("err"))
     return V
 
@@ -12499,6 +12666,11 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 return self._send(200, _json({"ok": False, "msg": f"momentum: {type(e).__name__} {e}"}))
+        if self.path.startswith("/api/y2027"):           # v273 🗓 2027 Setups board
+            try:
+                return self._send(200, _json(y27_view()))
+            except Exception as e:
+                return self._send(200, _json({"ok": False, "msg": str(e)[:160]}))
         if self.path.startswith("/api/modcalls"):        # v269 📋 Today Setups (7 modules)
             try:
                 return self._send(200, _json({"ok": True, **mod_view()}))

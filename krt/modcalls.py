@@ -13,15 +13,16 @@ from __future__ import annotations
 MODULES = [
     ("fnoadv", "🚀 F&O Advanced"), ("intel", "🧠 KRT AI Intelligence"), ("mannan", "🤖 Mannan AI"), ("chart", "📈 Chart Room"),
     ("pat", "📐 Patterns"), ("radar", "📡 Sector Radar"), ("mom", "🚀 KRT Momentum"), ("news", "📰 News Intelligence"),
-    ("cc", "🏛 Command Center"), ("jv", "🤖 JARVIS"), ("hold", "📦 Holding"),
+    ("cc", "🏛 Command Center"), ("jv", "🤖 JARVIS"), ("hold", "📦 Holding"), ("y27", "🗓 2027 Setups"),
 ]
 NAME = dict(MODULES)
-CFG = dict(max_day=15, nse_from="09:20", nse_last="14:45", nse_exit="15:20", mcx_last="22:45", mcx_exit="23:25", keep_days=45,
+CFG = dict(max_day=15, raw=False, nse_from="09:20", nse_last="14:45", nse_exit="15:20", mcx_last="22:45", mcx_exit="23:25", keep_days=45,
            max_open=99, stop_after_sl=99, start=None, min_sl_stock=0.12, min_sl_index=0.10, max_sl_stock=0.30, max_sl_index=0.25,
            t1_r=1.2, t2_r=2.0, t3_r=3.0, learn_n=5, learn_win=20)
 # v271 per-module limits (31-12 / 01-01 review: Sector Radar took 8 calls in 3 minutes at 09:20–09:23, all SL on a 2.5–4 % premium SL)
 # v272: no "max 4 / stop after 2 SL" any more (01-01 feedback: calls must keep coming on time) — only the opening-range wait stays
-LIMITS = {"radar": dict(start="09:45"), "pat": dict(start="09:45"), "mom": dict(start="09:45"), "fnoadv": dict(start="09:30")}
+LIMITS = {"radar": dict(start="09:45"), "pat": dict(start="09:45"), "mom": dict(start="09:45"), "fnoadv": dict(start="09:30"),
+          "y27": dict(raw=True, max_day=40)}                 # 2027: the research sheet's own premium SL (8–45 %) — not the 12–30 % band
 OPEN = ("OPEN", "T1 HIT", "T2 HIT")
 INDEXES = ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY")
 
@@ -111,7 +112,7 @@ def record(book, mod, rows, day, hm):
             continue
         if _bucket({"time": hm, "side": r.get("side")}) in bad:
             continue
-        r = noise_sl(r)
+        r = r if _lim(mod, "raw") else noise_sl(r)
         k = (mod, str(r["symbol"]).upper(), r["side"])
         if k in have:
             continue
@@ -146,7 +147,7 @@ def track(book, quotes, day, hm):
             x["status"], x["exit_time"] = "TIME EXIT", "EOD"
             ch += 1
             continue
-        if x["status"] == "OPEN" and not x.get("v272"):        # v272: calls opened with a 50 % (daily-chart) SL get the 12–30 % rule once
+        if x["status"] == "OPEN" and not x.get("v272") and not _lim(x["mod"], "raw"):        # v272: calls opened with a 50 % (daily-chart) SL get the 12–30 % rule once
             x["v272"] = True
             y = noise_sl({"symbol": x["symbol"], "entry": x["entry"], "sl": x["sl0"], "targets": x.get("targets"), "why": x.get("why")})
             x.update(sl=y["sl"], sl0=y["sl"], targets=y["targets"], why=y.get("why") or x.get("why"))
